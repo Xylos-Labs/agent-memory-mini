@@ -3,6 +3,7 @@
 import json
 import subprocess
 import sys
+from datetime import datetime, timedelta, timezone
 
 
 def _run(tmp_path, *args):
@@ -81,3 +82,22 @@ def test_cli_summary_counts(tmp_path):
     out = json.loads(r.stdout)
     assert out["total"] == 2
     assert out["by_tag"] == {"bug": 2}
+
+
+def test_cli_list_days(tmp_path):
+    now = datetime.now(timezone.utc)
+    notes = [
+        {"text": text, "timestamp": (now - timedelta(days=age)).isoformat()}
+        for text, age in [("first", 2), ("second", 1), ("old", 20)]
+    ]
+    (tmp_path / "memory.jsonl").write_text(
+        "".join(json.dumps(note) + "\n" for note in notes), encoding="utf-8"
+    )
+    for args, expected in [
+        ([], ["old", "second", "first"]),
+        (["--days", "7"], ["second", "first"]),
+        (["--days", "7", "--limit", "1"], ["second"]),
+    ]:
+        result = _run(tmp_path, "list", *args)
+        assert result.returncode == 0, result.stderr
+        assert [note["text"] for note in json.loads(result.stdout)] == expected

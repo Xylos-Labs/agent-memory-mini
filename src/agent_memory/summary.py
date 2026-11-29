@@ -7,7 +7,7 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 
 
-def summarise(records: list, days: int = 7) -> dict:
+def recent_records(records: list, days: int) -> list:
     now = datetime.now(timezone.utc)
     cutoff = now - timedelta(days=days) if days else None
     recent = []
@@ -18,6 +18,11 @@ def summarise(records: list, days: int = 7) -> dict:
             continue
         if cutoff is None or ts >= cutoff:
             recent.append(r)
+    return recent
+
+
+def summarise(records: list, days: int = 7) -> dict:
+    recent = recent_records(records, days)
     tag_counts = Counter(t for r in recent for t in r.get("tags", []))
     session_counts = Counter(r.get("session", "default") for r in recent)
     return {

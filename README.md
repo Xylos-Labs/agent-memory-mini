@@ -23,6 +23,7 @@ python -m agent_memory recall "login bug"
 # Newest notes, or filtered
 python -m agent_memory list --limit 10
 python -m agent_memory list --tag bug
+python -m agent_memory list --days 7
 
 # Recall within one session or tag only
 python -m agent_memory recall "login" --session auth
