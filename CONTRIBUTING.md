@@ -17,6 +17,7 @@ No server, API key, or GPU is needed.
 
 1. Fork the repo and create a branch from `main` (for example `fix/short-description`).
 2. Make one focused change per pull request.
+   For every user-facing change, add an entry under `Unreleased` in [CHANGELOG.md](CHANGELOG.md).
 3. Run the checks before opening the PR:
 
    ```bash
