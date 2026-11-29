@@ -80,7 +80,8 @@ def cmd_list(args) -> int:
         records = [r for r in records if args.tag.lower() in r.get("tags", [])]
     if args.days is not None:
         records = summary_mod.recent_records(records, args.days)
-    _print_json(records[-args.limit:][::-1])
+    selected = records[-args.limit:]
+    _print_json(selected if args.reverse else selected[::-1])
     return 0
 
 
@@ -147,6 +148,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--session", default=None)
     p.add_argument("--tag", default=None)
     p.add_argument("--days", type=int, help="Only list notes from the last N days.")
+    p.add_argument("--reverse", action="store_true", help="Show the selected notes oldest first.")
     p.set_defaults(func=cmd_list)
 
     p = sub.add_parser("summary", help="Counts by tag and session.")

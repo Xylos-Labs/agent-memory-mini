@@ -141,6 +141,35 @@ def test_cli_summary_counts(tmp_path):
     assert out["by_tag"] == {"bug": 2}
 
 
+def test_cli_list_reverse_with_filters_and_limit(tmp_path):
+    now = datetime.now(timezone.utc)
+    rows = [
+        ("too old", 8, "work", ["bug"]),
+        ("outside limit", 5, "work", ["bug"]),
+        ("older match", 4, "work", ["bug"]),
+        ("another session", 3, "home", ["bug"]),
+        ("another tag", 2, "work", ["docs"]),
+        ("newest match", 1, "work", ["bug"]),
+    ]
+    notes = [
+        {"text": text, "timestamp": (now - timedelta(days=age)).isoformat(),
+         "session": session, "tags": tags}
+        for text, age, session, tags in rows
+    ]
+    (tmp_path / "memory.jsonl").write_text(
+        "".join(json.dumps(note) + "\n" for note in notes), encoding="utf-8"
+    )
+    filters = ["--session", "work", "--tag", "bug", "--days", "7"]
+    for extra, expected in [
+        (["--limit", "2"], ["newest match", "older match"]),
+        (["--reverse", "--limit", "2"], ["older match", "newest match"]),
+        (["--reverse"], ["outside limit", "older match", "newest match"]),
+    ]:
+        result = _run(tmp_path, "list", *filters, *extra)
+        assert result.returncode == 0, result.stderr
+        assert [note["text"] for note in json.loads(result.stdout)] == expected
+
+
 def test_cli_list_days(tmp_path):
     now = datetime.now(timezone.utc)
     notes = [
