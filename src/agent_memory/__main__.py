@@ -18,6 +18,7 @@ import os
 import sys
 from pathlib import Path
 
+from . import __version__
 from . import search as search_mod
 from . import store as store_mod
 from . import summary as summary_mod
@@ -125,6 +126,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="agent-memory",
         description="Tiny file-based session memory for coding agents.",
     )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument("--store", default=None,
                         help="Path to the JSONL store (default .agent-memory/memory.jsonl)")
     sub = parser.add_subparsers(dest="command", required=True)

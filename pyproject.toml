@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agent-memory-mini"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Tiny file-based session memory for coding agents: remember, recall, list, summarise. No server, no API key, no GPU."
 readme = "README.md"
 license = { text = "MIT" }
@@ -27,6 +27,9 @@ dev = [
 
 [project.scripts]
 agent-memory = "agent_memory.__main__:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "agent_memory.__version__" }
 
 [tool.setuptools.packages.find]
 where = ["src"]

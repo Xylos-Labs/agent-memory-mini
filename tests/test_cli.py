@@ -7,6 +7,8 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from agent_memory import __version__
+
 
 def _run(tmp_path, *args):
     store = tmp_path / "memory.jsonl"
@@ -14,6 +16,13 @@ def _run(tmp_path, *args):
         [sys.executable, "-m", "agent_memory", "--store", str(store), *args],
         capture_output=True, text=True, cwd=".",
     )
+
+
+def test_cli_version_without_subcommand(tmp_path):
+    result = _run(tmp_path, "--version")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == f"agent-memory {__version__}"
+    assert not (tmp_path / "memory.jsonl").exists()
 
 
 @pytest.fixture(params=[False, True], ids=["missing-file", "zero-byte-file"])
