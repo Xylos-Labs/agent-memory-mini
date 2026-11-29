@@ -96,6 +96,10 @@ def cmd_export(args) -> int:
         records = [r for r in records if r.get("session") == args.session]
     out = open(args.out, "w", newline="", encoding="utf-8") if args.out else sys.stdout
     try:
+        if args.format == "jsonl":
+            for record in records:
+                print(json.dumps(record, ensure_ascii=False), file=out)
+            return 0
         writer = csv.writer(out)
         writer.writerow(["id", "timestamp", "session", "text", "tags"])
         for r in records:
@@ -149,8 +153,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--days", type=int, default=7)
     p.set_defaults(func=cmd_summary)
 
-    p = sub.add_parser("export", help="Export notes as CSV.")
-    p.add_argument("--out", default=None, help="Write CSV to this file (default: stdout)")
+    p = sub.add_parser("export", help="Export notes as CSV or JSONL.")
+    p.add_argument("--format", choices=("csv", "jsonl"), default="csv")
+    p.add_argument("--out", default=None, help="Write to this file (default: stdout)")
     p.add_argument("--session", default=None)
     p.set_defaults(func=cmd_export)
 

@@ -74,6 +74,24 @@ def test_cli_export_csv(tmp_path):
     assert "fixed login bug" in rows[1] and "auth;bug" in rows[1]
 
 
+def test_cli_export_jsonl(tmp_path):
+    expected = []
+    for text in ("first\nsecond line", "another note"):
+        result = _run(tmp_path, "remember", text, "--tags", "a,b", "--session", "work")
+        expected.append(json.loads(result.stdout))
+    _run(tmp_path, "remember", "personal note", "--session", "home")
+    out = tmp_path / "work.jsonl"
+    result = _run(tmp_path, "export", "--format", "jsonl", "--session", "work", "--out", str(out))
+    assert result.returncode == 0, result.stderr
+    assert [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()] == expected
+
+
+def test_cli_export_unknown_format(tmp_path):
+    result = _run(tmp_path, "export", "--format", "xml")
+    assert result.returncode == 2
+    assert "invalid choice" in result.stderr
+
+
 def test_cli_summary_counts(tmp_path):
     _run(tmp_path, "remember", "a", "--tags", "bug")
     _run(tmp_path, "remember", "b", "--tags", "bug")

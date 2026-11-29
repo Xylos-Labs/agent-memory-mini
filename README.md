@@ -33,6 +33,9 @@ python -m agent_memory recall "login" --tag bug
 python -m agent_memory export --out notes.csv
 python -m agent_memory export --session auth --out auth-notes.csv
 
+# Preserve record fields, including the tags array, as JSON Lines
+python -m agent_memory export --format jsonl --out notes.jsonl
+
 # Counts only, no invented content
 python -m agent_memory summary --days 7
 
