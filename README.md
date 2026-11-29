@@ -74,6 +74,14 @@ src/agent_memory/   package: store (JSONL), search (keyword), summary (counts), 
 tests/              pytest: store, search, CLI subprocess
 ```
 
+## Contributors
+
+Thanks to everyone who has contributed to agent-memory-mini!
+
+[![Contributors](https://contrib.rocks/image?repo=Xylos-Labs/agent-memory-mini)](https://github.com/Xylos-Labs/agent-memory-mini/graphs/contributors)
+
+Want to help? See [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Licence
 
 Code: MIT (see [LICENSE](LICENSE)).
