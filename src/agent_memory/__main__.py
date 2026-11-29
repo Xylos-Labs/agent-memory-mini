@@ -1,10 +1,11 @@
-"""CLI: remember / recall / list / summary / forget.
+"""CLI: remember / recall / list / summary / sessions / forget.
 
 Usage:
   python -m agent_memory remember "fixed login bug" --tags bug,auth
   python -m agent_memory recall "login bug"
   python -m agent_memory list --limit 10
   python -m agent_memory summary --days 7
+  python -m agent_memory sessions
   python -m agent_memory forget a1b2c3d4
 
 Store: JSONL, default .agent-memory/memory.jsonl in the current directory.
@@ -90,6 +91,12 @@ def cmd_summary(args) -> int:
     return 0
 
 
+def cmd_sessions(args) -> int:
+    records = store_mod.load_all(_store_path(args))
+    _print_json(summary_mod.count_sessions(records))
+    return 0
+
+
 def cmd_export(args) -> int:
     records = store_mod.load_all(_store_path(args))
     if args.session:
@@ -152,6 +159,9 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("summary", help="Counts by tag and session.")
     p.add_argument("--days", type=int, default=7)
     p.set_defaults(func=cmd_summary)
+
+    p = sub.add_parser("sessions", help="List sessions and their note counts.")
+    p.set_defaults(func=cmd_sessions)
 
     p = sub.add_parser("export", help="Export notes as CSV or JSONL.")
     p.add_argument("--format", choices=("csv", "jsonl"), default="csv")

@@ -158,3 +158,19 @@ def test_cli_list_days(tmp_path):
         result = _run(tmp_path, "list", *args)
         assert result.returncode == 0, result.stderr
         assert [note["text"] for note in json.loads(result.stdout)] == expected
+
+
+def test_cli_sessions_lists_most_populated_first(tmp_path):
+    for note, session in [("one note", "billing"), ("first task", "auth"), ("second task", "auth")]:
+        saved = _run(tmp_path, "remember", note, "--session", session)
+        assert saved.returncode == 0, saved.stderr
+
+    result = _run(tmp_path, "sessions")
+    assert result.returncode == 0, result.stderr
+    assert list(json.loads(result.stdout).items()) == [("auth", 2), ("billing", 1)]
+
+
+def test_cli_sessions_empty_store(empty_store_dir):
+    result = _run(empty_store_dir, "sessions")
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {}

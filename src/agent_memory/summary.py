@@ -21,15 +21,18 @@ def recent_records(records: list, days: int) -> list:
     return recent
 
 
+def count_sessions(records: list) -> dict[str, int]:
+    return dict(Counter(r.get("session", "default") for r in records).most_common())
+
+
 def summarise(records: list, days: int = 7) -> dict:
     recent = recent_records(records, days)
     tag_counts = Counter(t for r in recent for t in r.get("tags", []))
-    session_counts = Counter(r.get("session", "default") for r in recent)
     return {
         "days": days,
         "total": len(records),
         "recent": len(recent),
         "by_tag": dict(tag_counts.most_common()),
-        "by_session": dict(session_counts.most_common()),
+        "by_session": count_sessions(recent),
         "latest": recent[-5:][::-1],
     }
