@@ -1,10 +1,20 @@
 """Extractive summary: counts only, no LLM, no invented content.
 
-Returns counts by tag and by session, total notes, and the newest notes.
+Returns counts by tag, session, and UTC day, total notes, and the newest notes.
 """
 
 from collections import Counter
 from datetime import datetime, timedelta, timezone
+
+
+def _record_timestamp(record: dict) -> datetime:
+    return datetime.fromisoformat(str(record.get("timestamp", "")).replace("Z", "+00:00"))
+
+
+def _utc_day(timestamp: datetime) -> str:
+    if timestamp.tzinfo is not None:
+        timestamp = timestamp.astimezone(timezone.utc)
+    return timestamp.date().isoformat()
 
 
 def recent_records(records: list, days: int) -> list:
@@ -13,7 +23,7 @@ def recent_records(records: list, days: int) -> list:
     recent = []
     for r in records:
         try:
-            ts = datetime.fromisoformat(str(r.get("timestamp", "")).replace("Z", "+00:00"))
+            ts = _record_timestamp(r)
         except ValueError:
             continue
         if cutoff is None or ts >= cutoff:
@@ -32,4 +42,5 @@ def summarise(records: list, days: int = 7) -> dict:
         "by_tag": dict(tag_counts.most_common()),
         "by_session": dict(session_counts.most_common()),
         "latest": recent[-5:][::-1],
+        "by_day": dict(Counter(_utc_day(_record_timestamp(r)) for r in recent)),
     }
