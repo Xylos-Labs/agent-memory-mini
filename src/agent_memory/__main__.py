@@ -60,11 +60,16 @@ def cmd_recall(args) -> int:
     if not _validate_limit(args.limit):
         print("error: --limit must be a positive integer", file=sys.stderr)
         return 2
+    if args.days is not None and args.days < 1:
+        print("error: --days must be a positive integer", file=sys.stderr)
+        return 2
     records = store_mod.load_all(_store_path(args))
     if args.session:
         records = [r for r in records if r.get("session") == args.session]
     if args.tag:
         records = [r for r in records if args.tag.lower() in r.get("tags", [])]
+    if args.days is not None:
+        records = summary_mod.recent_records(records, args.days)
     _print_json(search_mod.recall(records, args.query, limit=args.limit))
     return 0
 
@@ -140,6 +145,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--limit", type=int, default=5)
     p.add_argument("--session", default=None)
     p.add_argument("--tag", default=None)
+    p.add_argument("--days", type=int, help="Only search notes from the last N days.")
     p.set_defaults(func=cmd_recall)
 
     p = sub.add_parser("list", help="List newest notes.")

@@ -103,6 +103,40 @@ def test_cli_recall_tag_filter(tmp_path):
     assert len(out) == 1 and "bug" in out[0]["tags"]
 
 
+@pytest.mark.parametrize("days", ["0", "-1"])
+def test_cli_recall_rejects_non_positive_days(tmp_path, days):
+    result = _run(tmp_path, "recall", "login", "--days", days)
+    assert result.returncode == 2
+    assert result.stderr.strip() == "error: --days must be a positive integer"
+
+
+def test_cli_recall_days_keeps_filters_and_ranking(tmp_path):
+    now = datetime.now(timezone.utc)
+    rows = [
+        ("old login token", 20, "work", ["auth"]),
+        ("login token", 5, "work", ["auth"]),
+        ("login first", 4, "work", ["auth"]),
+        ("login token elsewhere", 3, "home", ["auth"]),
+        ("login token unrelated tag", 2, "work", ["docs"]),
+        ("login newest", 1, "work", ["auth"]),
+    ]
+    notes = [
+        {"text": text, "timestamp": (now - timedelta(days=age)).isoformat(),
+         "session": session, "tags": tags}
+        for text, age, session, tags in rows
+    ]
+    (tmp_path / "memory.jsonl").write_text(
+        "".join(json.dumps(note) + "\n" for note in notes), encoding="utf-8"
+    )
+
+    result = _run(tmp_path, "recall", "login token", "--days", "7",
+                  "--session", "work", "--tag", "auth")
+    assert result.returncode == 0, result.stderr
+    assert [r["text"] for r in json.loads(result.stdout)] == [
+        "login token", "login newest", "login first",
+    ]
+
+
 def test_cli_export_csv(tmp_path):
     _run(tmp_path, "remember", "fixed login bug", "--tags", "bug,auth")
     out = tmp_path / "out.csv"
