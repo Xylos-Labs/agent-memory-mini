@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Create the store with `agent-memory init` and print its path (#60).
 - Filter `recall` by session or tag before scoring matches (#23).
 - Export notes to CSV (#24) or JSON Lines (#35).
 - Filter `list` to a rolling window with `--days` (#26).

@@ -34,6 +34,12 @@ def load_all(store_path: Path) -> list:
     return records
 
 
+def initialize(store_path: Path) -> None:
+    """Create the store directory and empty file if they are missing."""
+    store_path.parent.mkdir(parents=True, exist_ok=True)
+    store_path.touch(exist_ok=True)
+
+
 def append(store_path: Path, text: str, tags=None, session: str = "default") -> dict:
     """Append one record and return it. Raises ValueError on empty text."""
     text = (text or "").strip()

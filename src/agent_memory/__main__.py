@@ -54,6 +54,13 @@ def cmd_remember(args) -> int:
     return 0
 
 
+def cmd_init(args) -> int:
+    store_path = _store_path(args)
+    store_mod.initialize(store_path)
+    print(f"Store ready at {store_path}")
+    return 0
+
+
 def _validate_limit(limit: int) -> bool:
     return isinstance(limit, int) and limit >= 1
 
@@ -143,6 +150,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--store", default=None,
                         help="Path to the JSONL store (default .agent-memory/memory.jsonl)")
     sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("init", help="Create the memory store.")
+    p.set_defaults(func=cmd_init)
 
     p = sub.add_parser("remember", help="Save a note.")
     p.add_argument("text")

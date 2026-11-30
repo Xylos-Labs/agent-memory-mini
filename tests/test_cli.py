@@ -10,8 +10,8 @@ import pytest
 from agent_memory import __version__
 
 
-def _run(tmp_path, *args):
-    store = tmp_path / "memory.jsonl"
+def _run(tmp_path, *args, store_path=None):
+    store = store_path or tmp_path / "memory.jsonl"
     return subprocess.run(
         [sys.executable, "-m", "agent_memory", "--store", str(store), *args],
         capture_output=True, text=True, cwd=".",
@@ -60,6 +60,32 @@ def test_cli_export_empty_store(empty_store_dir):
     assert out.read_text(encoding="utf-8").splitlines() == [
         "id,timestamp,session,text,tags",
     ]
+
+
+def test_cli_init_creates_store_and_prints_path(tmp_path):
+    store = tmp_path / "new" / "nested" / "memory.jsonl"
+    result = _run(tmp_path, "init", store_path=store)
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == f"Store ready at {store}"
+    assert store.is_file()
+    assert store.read_text(encoding="utf-8") == ""
+
+
+def test_cli_init_is_idempotent_without_losing_data(tmp_path):
+    store = tmp_path / "memory.jsonl"
+    first = _run(tmp_path, "init")
+    assert first.returncode == 0, first.stderr
+
+    saved = _run(tmp_path, "remember", "keep this note")
+    assert saved.returncode == 0, saved.stderr
+    content = store.read_bytes()
+
+    second = _run(tmp_path, "init")
+
+    assert second.returncode == 0, second.stderr
+    assert second.stdout.strip() == f"Store ready at {store}"
+    assert store.read_bytes() == content
 
 
 def test_cli_remember_recall_forget(tmp_path):
