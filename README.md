@@ -12,6 +12,9 @@ Built by [Xylos Labs](https://github.com/Xylos-Labs) as an open-source, reproduc
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 
+# Create the store (optional: `remember` creates it on first use)
+python -m agent_memory init
+
 # Save a note
 python -m agent_memory remember "fixed login bug" --tags bug,auth
 # {"id": "a1b2c3d4", "timestamp": "...", "session": "default",
@@ -24,10 +27,15 @@ python -m agent_memory recall "login bug"
 python -m agent_memory list --limit 10
 python -m agent_memory list --tag bug
 python -m agent_memory list --days 7
+python -m agent_memory list --reverse   # oldest first
+
+# List sessions and their note counts
+python -m agent_memory sessions
 
 # Recall within one session or tag only
 python -m agent_memory recall "login" --session auth
 python -m agent_memory recall "login" --tag bug
+python -m agent_memory recall "login" --days 7
 
 # Export everything as CSV (or one session)
 python -m agent_memory export --out notes.csv
@@ -38,6 +46,7 @@ python -m agent_memory export --format jsonl --out notes.jsonl
 
 # Counts only, no invented content
 python -m agent_memory summary --days 7
+python -m agent_memory summary --session auth
 
 # Delete by id (or unique prefix)
 python -m agent_memory forget a1b2c3d4
@@ -49,7 +58,7 @@ python -m agent_memory forget a1b2c3d4
 
 **Recall.** Keyword search only: score is how many query words appear in the text or tags, ties break newest first. No embeddings, no LLM, so results are explainable and offline.
 
-**Summary.** Counts by tag and by session for the last N days, plus the 5 newest notes. It never invents content.
+**Summary.** Counts by tag, by session and by UTC day for the last N days (default 7), plus the 5 newest notes. It never invents content.
 
 ## Why use it: agent handoff in 30 seconds
 
