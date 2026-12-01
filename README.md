@@ -24,6 +24,10 @@ python -m agent_memory remember "fixed login bug" --tags bug,auth
 # {"id": "a1b2c3d4", "timestamp": "...", "session": "default",
 #  "text": "fixed login bug", "tags": ["auth", "bug"]}
 
+# Read a note from standard input or assign a UTC date
+printf '%s\n' "login review notes" | python -m agent_memory remember --stdin --tags auth --session auth
+python -m agent_memory remember "login rollout" --date 2026-11-25 --tags auth --session auth
+
 # Find it later by keyword (text + tags, best match first)
 python -m agent_memory recall "login bug"
 
@@ -42,6 +46,14 @@ python -m agent_memory recall "login" --session auth
 python -m agent_memory recall "login" --tag bug
 python -m agent_memory recall "login" --days 7
 
+# Sort recall by recency or filter by an inclusive UTC date range
+python -m agent_memory recall "login" --sort recency
+python -m agent_memory recall "login" --after 2026-11-01 --before 2026-11-30
+
+# Count tags across all sessions or in one session
+python -m agent_memory tags
+python -m agent_memory tags --session auth
+
 # Export everything as CSV (or one session)
 python -m agent_memory export --out notes.csv
 python -m agent_memory export --session auth --out auth-notes.csv
@@ -49,9 +61,19 @@ python -m agent_memory export --session auth --out auth-notes.csv
 # Preserve record fields, including the tags array, as JSON Lines
 python -m agent_memory export --format jsonl --out notes.jsonl
 
+# Export a JSON array, or filter exported notes by tag
+python -m agent_memory export --format json --out notes.json
+python -m agent_memory export --tag auth --out auth-tagged.csv
+
 # Counts only, no invented content
 python -m agent_memory summary --days 7
 python -m agent_memory summary --session auth
+
+# Show only the top three tags
+python -m agent_memory summary --top 3
+
+# Preview a date-based deletion without changing the store
+python -m agent_memory forget --before 2026-11-30 --dry-run
 
 # Delete by id (or unique prefix)
 python -m agent_memory forget a1b2c3d4
