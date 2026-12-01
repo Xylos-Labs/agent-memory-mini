@@ -5,6 +5,7 @@ Usage:
   python -m agent_memory recall "login bug"
   python -m agent_memory list --limit 10
   python -m agent_memory summary --days 7
+  python -m agent_memory count
   python -m agent_memory sessions
   python -m agent_memory forget a1b2c3d4
 
@@ -162,6 +163,18 @@ def cmd_summary(args) -> int:
     return 0
 
 
+def cmd_count(args) -> int:
+    records = store_mod.load_all(_store_path(args))
+    if args.session:
+        records = [r for r in records if r.get("session") == args.session]
+    if args.tag:
+        tag = args.tag.lower()
+        records = [r for r in records
+                   if tag in {t.lower() for t in r.get("tags", [])}]
+    print(json.dumps({"count": len(records)}, ensure_ascii=False))
+    return 0
+
+
 def cmd_sessions(args) -> int:
     records = store_mod.load_all(_store_path(args))
     _print_json(summary_mod.count_sessions(records))
@@ -303,6 +316,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--top", type=int, default=None,
                    help="Limit by_tag and by_session to the top N entries.")
     p.set_defaults(func=cmd_summary)
+
+    p = sub.add_parser("count", help="Print the number of notes as JSON.")
+    p.add_argument("--session", default=None)
+    p.add_argument("--tag", default=None, help="Only count notes having this tag.")
+    p.set_defaults(func=cmd_count)
 
     p = sub.add_parser("sessions", help="List sessions and their note counts.")
     p.set_defaults(func=cmd_sessions)

@@ -525,3 +525,64 @@ def test_cli_forget_before_validation_errors(tmp_path):
 
     missing = _run(tmp_path, "forget")
     assert missing.returncode == 2
+def test_cli_count_empty_store(empty_store_dir):
+    result = _run(empty_store_dir, "count")
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {"count": 0}
+    assert result.stdout.strip() == '{"count": 0}'
+
+
+def test_cli_count_store_with_notes(tmp_path):
+    _run(tmp_path, "remember", "fixed login bug", "--tags", "bug,auth", "--session", "work")
+    _run(tmp_path, "remember", "login page copy", "--tags", "copy", "--session", "work")
+    _run(tmp_path, "remember", "fixed logout bug", "--tags", "bug", "--session", "home")
+
+    result = _run(tmp_path, "count")
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {"count": 3}
+
+
+def test_cli_count_session_filter(tmp_path):
+    _run(tmp_path, "remember", "fixed login bug", "--tags", "bug,auth", "--session", "work")
+    _run(tmp_path, "remember", "login page copy", "--tags", "copy", "--session", "work")
+    _run(tmp_path, "remember", "fixed logout bug", "--tags", "bug", "--session", "home")
+
+    result = _run(tmp_path, "count", "--session", "work")
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {"count": 2}
+
+    result = _run(tmp_path, "count", "--session", "missing")
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {"count": 0}
+
+
+def test_cli_count_tag_filter(tmp_path):
+    _run(tmp_path, "remember", "fixed login bug", "--tags", "bug,auth", "--session", "work")
+    _run(tmp_path, "remember", "login page copy", "--tags", "copy", "--session", "work")
+    _run(tmp_path, "remember", "fixed logout bug", "--tags", "bug", "--session", "home")
+
+    result = _run(tmp_path, "count", "--tag", "bug")
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {"count": 2}
+
+    result = _run(tmp_path, "count", "--tag", "Bug")
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {"count": 2}
+
+
+def test_cli_count_session_and_tag_filters(tmp_path):
+    _run(tmp_path, "remember", "fixed login bug", "--tags", "bug,auth", "--session", "work")
+    _run(tmp_path, "remember", "login page copy", "--tags", "copy", "--session", "work")
+    _run(tmp_path, "remember", "fixed logout bug", "--tags", "bug", "--session", "home")
+
+    result = _run(tmp_path, "count", "--session", "work", "--tag", "bug")
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {"count": 1}
+
+    result = _run(tmp_path, "count", "--session", "work", "--tag", "auth")
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {"count": 1}
+
+    result = _run(tmp_path, "count", "--session", "home", "--tag", "auth")
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {"count": 0}
