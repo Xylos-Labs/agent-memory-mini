@@ -485,3 +485,43 @@ def test_cli_tags_session_filter(tmp_path):
     result = _run(tmp_path, "tags", "--session", "work")
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == {"auth": 1, "bug": 1}
+
+
+def test_cli_forget_before_preview_and_delete(tmp_path):
+    notes = [
+        {"id": "old00001", "timestamp": "2025-12-31T23:59:00+00:00",
+         "session": "default", "text": "old note", "tags": []},
+        {"id": "cut00002", "timestamp": "2026-01-01T12:00:00+00:00",
+         "session": "default", "text": "cutoff note", "tags": []},
+        {"id": "new00003", "timestamp": "2026-02-01T09:00:00+00:00",
+         "session": "default", "text": "new note", "tags": []},
+    ]
+    store_file = tmp_path / "memory.jsonl"
+    store_file.write_text("".join(json.dumps(n) + "\n" for n in notes), encoding="utf-8")
+
+    preview = _run(tmp_path, "forget", "--before", "2026-01-01")
+    assert preview.returncode == 0, preview.stderr
+    assert "Would delete 2 notes dated on or before 2026-01-01" in preview.stdout
+    assert "--yes" in preview.stdout
+    # Preview must not delete anything
+    listed = json.loads(_run(tmp_path, "list").stdout)
+    assert len(listed) == 3
+
+    deleted = _run(tmp_path, "forget", "--before", "2026-01-01", "--yes")
+    assert deleted.returncode == 0, deleted.stderr
+    assert "Deleted 2 notes." in deleted.stdout
+    remaining = json.loads(_run(tmp_path, "list").stdout)
+    assert [n["id"] for n in remaining] == ["new00003"]
+
+
+def test_cli_forget_before_validation_errors(tmp_path):
+    bad_date = _run(tmp_path, "forget", "--before", "banana")
+    assert bad_date.returncode == 2
+    assert "--before must be a YYYY-MM-DD date" in bad_date.stderr
+
+    both = _run(tmp_path, "forget", "abc12345", "--before", "2026-01-01")
+    assert both.returncode == 2
+    assert "not both" in both.stderr
+
+    missing = _run(tmp_path, "forget")
+    assert missing.returncode == 2

@@ -72,8 +72,13 @@ def delete(store_path: Path, record_id: str) -> bool:
     removed = len(records) - len(kept)
     if removed > 1:
         return False
+    write_all(store_path, kept)
+    return True
+
+
+def write_all(store_path: Path, records: list) -> None:
+    """Overwrite *store_path* with *records*."""
     store_path.parent.mkdir(parents=True, exist_ok=True)
     with store_path.open("w", encoding="utf-8") as f:
-        for r in kept:
+        for r in records:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
-    return True

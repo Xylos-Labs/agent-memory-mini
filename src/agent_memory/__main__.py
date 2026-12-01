@@ -204,6 +204,39 @@ def cmd_export(args) -> int:
 
 
 def cmd_forget(args) -> int:
+    if args.record_id and args.before:
+        print("error: provide either a record_id or --before, not both", file=sys.stderr)
+        return 2
+    if args.before:
+        cutoff = _parse_date(args.before, "--before")
+        if cutoff is None:
+            return 2
+        store_path = _store_path(args)
+        records = store_mod.load_all(store_path)
+        keep = []
+        matches = 0
+        for r in records:
+            day = date.fromisoformat(
+                summary_mod._utc_day(summary_mod._record_timestamp(r))
+            )
+            if day <= cutoff:
+                matches += 1
+            else:
+                keep.append(r)
+        if not args.yes or args.dry_run:
+            noun = "note" if matches == 1 else "notes"
+            print(
+                f"Would delete {matches} {noun} dated on or before {cutoff.isoformat()}. "
+                "Re-run with --yes to delete."
+            )
+            return 0
+        store_mod.write_all(store_path, keep)
+        noun = "note" if matches == 1 else "notes"
+        print(f"Deleted {matches} {noun}.")
+        return 0
+    if not args.record_id:
+        print("error: forget requires a record_id or --before", file=sys.stderr)
+        return 2
     if args.dry_run:
         records = store_mod.load_all(_store_path(args))
         record = next((r for r in records if r.get("id") == args.record_id), None)
@@ -285,10 +318,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--tag", default=None, help="Only export notes having this tag.")
     p.set_defaults(func=cmd_export)
 
-    p = sub.add_parser("forget", help="Delete a note by id.")
-    p.add_argument("record_id")
+    p = sub.add_parser("forget", help="Delete a note by id or bulk-delete with --before.")
+    p.add_argument("record_id", nargs="?", default=None)
     p.add_argument("--dry-run", action="store_true",
                    help="Print the record that would be deleted, without deleting it.")
+    p.add_argument("--before", default=None,
+                   help="Delete notes dated on or before YYYY-MM-DD.")
+    p.add_argument("--yes", action="store_true",
+                   help="Confirm bulk deletion without prompting.")
     p.set_defaults(func=cmd_forget)
 
     return parser
