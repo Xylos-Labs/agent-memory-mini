@@ -1,5 +1,6 @@
 """CLI tests: run as a subprocess exactly as a user would."""
 
+import csv
 import json
 import subprocess
 import sys
@@ -327,6 +328,48 @@ def test_cli_export_json(tmp_path):
     result = _run(tmp_path, "export", "--format", "json", "--session", "work", "--out", str(out))
     assert result.returncode == 0, result.stderr
     assert json.loads(out.read_text(encoding="utf-8")) == expected
+
+
+@pytest.mark.parametrize("fmt", ["csv", "jsonl", "json"])
+@pytest.mark.parametrize("filters, expected", [
+    ([], ["recent work bug", "recent home bug", "recent work idea"]),
+    (["--session", "work", "--tag", "bug"], ["recent work bug"]),
+])
+def test_cli_export_days(tmp_path, fmt, filters, expected):
+    now = datetime.now(timezone.utc)
+    for age, session, tag, note in [
+        (31, "work", "bug", "old work bug"),
+        (29, "work", "bug", "recent work bug"),
+        (2, "home", "bug", "recent home bug"),
+        (1, "work", "idea", "recent work idea"),
+    ]:
+        written = _run(tmp_path, "remember", note, "--session", session,
+                       "--tags", tag, "--date", (now - timedelta(days=age)).isoformat())
+        assert written.returncode == 0, written.stderr
+
+    result = _run(tmp_path, "export", "--days", "30", "--format", fmt, *filters)
+    assert result.returncode == 0, result.stderr
+    if fmt == "csv":
+        records = list(csv.DictReader(result.stdout.splitlines()))
+    elif fmt == "jsonl":
+        records = [json.loads(line) for line in result.stdout.splitlines()]
+    else:
+        records = json.loads(result.stdout)
+    assert [r["text"] for r in records] == expected
+    if not filters:
+        listed = _run(tmp_path, "list", "--days", "30", "--reverse")
+        assert listed.returncode == 0, listed.stderr
+        assert [r["text"] for r in json.loads(listed.stdout)] == expected
+
+
+@pytest.mark.parametrize("days", ["0", "-1"])
+def test_cli_export_days_rejects_nonpositive_values(tmp_path, days):
+    out = tmp_path / "notes.json"
+    out.write_text("keep this", encoding="utf-8")
+    result = _run(tmp_path, "export", "--days", days, "--out", str(out))
+    assert result.returncode == 2
+    assert result.stderr.strip() == "error: --days must be a positive integer"
+    assert out.read_text(encoding="utf-8") == "keep this"
 
 
 def test_cli_export_unknown_format(tmp_path):

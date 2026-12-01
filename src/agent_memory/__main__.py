@@ -214,11 +214,16 @@ def cmd_tags(args) -> int:
 
 
 def cmd_export(args) -> int:
+    if args.days is not None and args.days < 1:
+        print("error: --days must be a positive integer", file=sys.stderr)
+        return 2
     records = store_mod.load_all(_store_path(args))
     if args.session:
         records = [r for r in records if r.get("session") == args.session]
     if args.tag:
         records = [r for r in records if args.tag.lower() in r.get("tags", [])]
+    if args.days is not None:
+        records = summary_mod.recent_records(records, args.days)
     out = open(args.out, "w", newline="", encoding="utf-8") if args.out else sys.stdout
     try:
         if args.format == "jsonl":
@@ -362,6 +367,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--out", default=None, help="Write to this file (default: stdout)")
     p.add_argument("--session", default=None)
     p.add_argument("--tag", default=None, help="Only export notes having this tag.")
+    p.add_argument("--days", type=int, help="Only export notes from the last N days.")
     p.set_defaults(func=cmd_export)
 
     p = sub.add_parser("forget", help="Delete a note by id or bulk-delete with --before.")
