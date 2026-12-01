@@ -107,6 +107,14 @@ def cmd_summary(args) -> int:
     return 0
 
 
+def cmd_tags(args) -> int:
+    records = store_mod.load_all(_store_path(args))
+    if args.session:
+        records = [r for r in records if r.get("session") == args.session]
+    _print_json(summary_mod.count_tags(records))
+    return 0
+
+
 def cmd_sessions(args) -> int:
     records = store_mod.load_all(_store_path(args))
     _print_json(summary_mod.count_sessions(records))
@@ -182,6 +190,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--days", type=int, default=7)
     p.add_argument("--session", default=None)
     p.set_defaults(func=cmd_summary)
+
+    p = sub.add_parser("tags", help="List tags and their note counts.")
+    p.add_argument("--session", default=None)
+    p.set_defaults(func=cmd_tags)
 
     p = sub.add_parser("sessions", help="List sessions and their note counts.")
     p.set_defaults(func=cmd_sessions)

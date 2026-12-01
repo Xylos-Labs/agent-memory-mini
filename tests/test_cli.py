@@ -39,6 +39,22 @@ def test_cli_empty_store_returns_no_records(empty_store_dir, args):
     assert json.loads(r.stdout) == []
 
 
+def test_cli_tags_empty_store(empty_store_dir):
+    r = _run(empty_store_dir, "tags")
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout) == {}
+
+
+def test_cli_tags_counts_and_filters_by_session(tmp_path):
+    _run(tmp_path, "remember", "a", "--tags", "bug,auth", "--session", "work")
+    _run(tmp_path, "remember", "b", "--tags", "bug", "--session", "work")
+    _run(tmp_path, "remember", "c", "--tags", "auth", "--session", "home")
+    r = _run(tmp_path, "tags")
+    assert json.loads(r.stdout) == {"auth": 2, "bug": 2}
+    r = _run(tmp_path, "tags", "--session", "home")
+    assert json.loads(r.stdout) == {"auth": 1}
+
+
 def test_cli_summary_empty_store(empty_store_dir):
     r = _run(empty_store_dir, "summary")
     assert r.returncode == 0, r.stderr
