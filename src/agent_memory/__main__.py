@@ -5,6 +5,7 @@ Usage:
   python -m agent_memory recall "login bug"
   python -m agent_memory list --limit 10
   python -m agent_memory summary --days 7
+  python -m agent_memory count
   python -m agent_memory sessions
   python -m agent_memory forget a1b2c3d4
 
@@ -162,6 +163,18 @@ def cmd_summary(args) -> int:
     return 0
 
 
+def cmd_count(args) -> int:
+    records = store_mod.load_all(_store_path(args))
+    if args.session:
+        records = [r for r in records if r.get("session") == args.session]
+    if args.tag:
+        tag = args.tag.lower()
+        records = [r for r in records
+                   if tag in {t.lower() for t in r.get("tags", [])}]
+    print(json.dumps({"count": len(records)}, ensure_ascii=False))
+    return 0
+
+
 def cmd_sessions(args) -> int:
     records = store_mod.load_all(_store_path(args))
     _print_json(summary_mod.count_sessions(records))
@@ -209,6 +222,39 @@ def cmd_export(args) -> int:
 
 
 def cmd_forget(args) -> int:
+    if args.record_id and args.before:
+        print("error: provide either a record_id or --before, not both", file=sys.stderr)
+        return 2
+    if args.before:
+        cutoff = _parse_date(args.before, "--before")
+        if cutoff is None:
+            return 2
+        store_path = _store_path(args)
+        records = store_mod.load_all(store_path)
+        keep = []
+        matches = 0
+        for r in records:
+            day = date.fromisoformat(
+                summary_mod._utc_day(summary_mod._record_timestamp(r))
+            )
+            if day <= cutoff:
+                matches += 1
+            else:
+                keep.append(r)
+        if not args.yes or args.dry_run:
+            noun = "note" if matches == 1 else "notes"
+            print(
+                f"Would delete {matches} {noun} dated on or before {cutoff.isoformat()}. "
+                "Re-run with --yes to delete."
+            )
+            return 0
+        store_mod.write_all(store_path, keep)
+        noun = "note" if matches == 1 else "notes"
+        print(f"Deleted {matches} {noun}.")
+        return 0
+    if not args.record_id:
+        print("error: forget requires a record_id or --before", file=sys.stderr)
+        return 2
     if args.dry_run:
         records = store_mod.load_all(_store_path(args))
         record = next((r for r in records if r.get("id") == args.record_id), None)
@@ -276,6 +322,11 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Limit by_tag and by_session to the top N entries.")
     p.set_defaults(func=cmd_summary)
 
+    p = sub.add_parser("count", help="Print the number of notes as JSON.")
+    p.add_argument("--session", default=None)
+    p.add_argument("--tag", default=None, help="Only count notes having this tag.")
+    p.set_defaults(func=cmd_count)
+
     p = sub.add_parser("sessions", help="List sessions and their note counts.")
     p.set_defaults(func=cmd_sessions)
 
@@ -292,10 +343,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--tag", default=None, help="Only export notes having this tag.")
     p.set_defaults(func=cmd_export)
 
-    p = sub.add_parser("forget", help="Delete a note by id.")
-    p.add_argument("record_id")
+    p = sub.add_parser("forget", help="Delete a note by id or bulk-delete with --before.")
+    p.add_argument("record_id", nargs="?", default=None)
     p.add_argument("--dry-run", action="store_true",
                    help="Print the record that would be deleted, without deleting it.")
+    p.add_argument("--before", default=None,
+                   help="Delete notes dated on or before YYYY-MM-DD.")
+    p.add_argument("--yes", action="store_true",
+                   help="Confirm bulk deletion without prompting.")
     p.set_defaults(func=cmd_forget)
 
     return parser
