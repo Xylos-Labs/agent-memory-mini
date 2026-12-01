@@ -485,3 +485,35 @@ def test_cli_tags_session_filter(tmp_path):
     result = _run(tmp_path, "tags", "--session", "work")
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == {"auth": 1, "bug": 1}
+
+
+def test_cli_tags_sort_options_and_default(tmp_path):
+    _run(tmp_path, "remember", "note 1", "--tags", "zeta", "--session", "work")
+    _run(tmp_path, "remember", "note 2", "--tags", "alpha", "--session", "work")
+    _run(tmp_path, "remember", "note 3", "--tags", "mid", "--session", "work")
+    _run(tmp_path, "remember", "note 4", "--tags", "mid", "--session", "work")
+    _run(tmp_path, "remember", "other", "--tags", "other", "--session", "home")
+
+    default_res = _run(tmp_path, "tags", "--session", "work")
+    assert default_res.returncode == 0, default_res.stderr
+    assert list(json.loads(default_res.stdout).items()) == [
+        ("mid", 2), ("zeta", 1), ("alpha", 1),
+    ]
+
+    count_res = _run(tmp_path, "tags", "--session", "work", "--sort", "count")
+    assert count_res.returncode == 0, count_res.stderr
+    assert list(json.loads(count_res.stdout).items()) == [
+        ("mid", 2), ("alpha", 1), ("zeta", 1),
+    ]
+
+    name_res = _run(tmp_path, "tags", "--session", "work", "--sort", "name")
+    assert name_res.returncode == 0, name_res.stderr
+    assert list(json.loads(name_res.stdout).items()) == [
+        ("alpha", 1), ("mid", 2), ("zeta", 1),
+    ]
+
+
+def test_cli_tags_sort_invalid_choice_fails(tmp_path):
+    result = _run(tmp_path, "tags", "--sort", "bogus")
+    assert result.returncode == 2
+    assert "invalid choice" in result.stderr
