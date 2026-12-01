@@ -59,20 +59,36 @@ def append(store_path: Path, text: str, tags=None, session: str = "default",
     return record
 
 
+def _find_record_index(records: list, record_id: str) -> int | None:
+    prefix = (record_id or "").strip().lower()
+    if not prefix:
+        return None
+    match = None
+    for i, record in enumerate(records):
+        if str(record.get("id", "")).lower().startswith(prefix):
+            if match is not None:
+                return None
+            match = i
+    return match
+
+
+def find(store_path: Path, record_id: str) -> dict | None:
+    """Read one record by id or unique id prefix without modifying the store."""
+    records = load_all(store_path)
+    index = _find_record_index(records, record_id)
+    return records[index] if index is not None else None
+
+
 def delete(store_path: Path, record_id: str) -> bool:
     """Delete by id or unique id prefix. Returns True if one was removed."""
-    record_id = (record_id or "").strip().lower()
-    if not record_id:
+    if not (record_id or "").strip():
         return False
     records = load_all(store_path)
-    kept = [r for r in records if not str(r.get("id", "")).lower().startswith(record_id)]
-    if len(kept) == len(records):
+    index = _find_record_index(records, record_id)
+    if index is None:
         return False
-    # A prefix that matches more than one record is ambiguous: refuse.
-    removed = len(records) - len(kept)
-    if removed > 1:
-        return False
-    write_all(store_path, kept)
+    del records[index]
+    write_all(store_path, records)
     return True
 
 

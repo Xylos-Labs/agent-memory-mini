@@ -45,6 +45,39 @@ def test_cli_summary_empty_store(empty_store_dir):
     assert json.loads(r.stdout)["total"] == 0
 
 
+@pytest.mark.parametrize("record_id", ["abc12345", "ABC1"])
+def test_cli_show_one_note(tmp_path, record_id):
+    note = {"id": "abc12345", "timestamp": "2026-01-01T00:00:00+00:00",
+            "session": "work", "text": "one note", "tags": ["bug"]}
+    store = tmp_path / "memory.jsonl"
+    store.write_text(json.dumps(note) + "\n", encoding="utf-8")
+    before = store.read_bytes()
+
+    result = _run(tmp_path, "show", record_id)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == note
+    assert store.read_bytes() == before
+
+
+@pytest.mark.parametrize("record_id", ["deadbeef", "abc"])
+def test_cli_show_requires_a_unique_match(tmp_path, record_id):
+    store = tmp_path / "memory.jsonl"
+    store.write_text('{"id": "abc12345"}\n{"id": "abc23456"}\n', encoding="utf-8")
+    before = store.read_bytes()
+
+    result = _run(tmp_path, "show", record_id)
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert f"no unique note with id {record_id!r}" in result.stderr
+    assert store.read_bytes() == before
+
+
+def test_cli_show_missing_store_does_not_create_it(tmp_path):
+    result = _run(tmp_path, "show", "abc12345")
+    assert result.returncode == 2
+    assert not (tmp_path / "memory.jsonl").exists()
+
+
 def test_cli_forget_empty_store(empty_store_dir):
     record_id = "a1b2c3d4"
     r = _run(empty_store_dir, "forget", record_id)

@@ -15,6 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Filter `recall` by session or tag before scoring matches (#23).
 - Export notes to CSV (#24) or JSON Lines (#35).
 - Filter `list` to a rolling window with `--days` (#26).
+- Read one note by ID or unique prefix with `agent-memory show` (#74).
 - Document a session-handoff example, recall filters, and export in the README (#25).
 
 ## [0.1.0] - 2026-11-29

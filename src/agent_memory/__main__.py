@@ -240,6 +240,15 @@ def cmd_export(args) -> int:
     return 0
 
 
+def cmd_show(args) -> int:
+    record = store_mod.find(_store_path(args), args.record_id)
+    if record is None:
+        print(f"error: no unique note with id {args.record_id!r}", file=sys.stderr)
+        return 2
+    _print_json(record)
+    return 0
+
+
 def cmd_forget(args) -> int:
     if args.record_id and args.before:
         print("error: provide either a record_id or --before, not both", file=sys.stderr)
@@ -363,6 +372,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--session", default=None)
     p.add_argument("--tag", default=None, help="Only export notes having this tag.")
     p.set_defaults(func=cmd_export)
+
+    p = sub.add_parser("show", help="Print one note as JSON.")
+    p.add_argument("record_id", help="Note ID or unique ID prefix.")
+    p.set_defaults(func=cmd_show)
 
     p = sub.add_parser("forget", help="Delete a note by id or bulk-delete with --before.")
     p.add_argument("record_id", nargs="?", default=None)
