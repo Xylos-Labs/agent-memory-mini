@@ -685,3 +685,34 @@ def test_cli_count_session_and_tag_filters(tmp_path):
     result = _run(tmp_path, "count", "--session", "home", "--tag", "auth")
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == {"count": 0}
+
+
+def test_cli_list_table_preserves_selection_and_json(tmp_path):
+    note = "first line\n" + "continued " * 12
+    _run(tmp_path, "remember", note, "--session", "work", "--tags", "bug")
+    _run(tmp_path, "remember", "other", "--session", "home")
+    options = ("--session", "work", "--tag", "bug", "--limit", "1")
+    result = _run(tmp_path, "list", "--format", "table", *options)
+    assert result.returncode == 0, result.stderr
+    header, row = result.stdout.splitlines()
+    assert header.split() == ["ID", "DATE", "SESSION", "TAGS", "TEXT"]
+    default = _run(tmp_path, "list", *options)
+    explicit = _run(tmp_path, "list", "--format", "json", *options)
+    assert default.stdout == explicit.stdout
+    record, = json.loads(default.stdout)
+    assert row.split(maxsplit=4)[:4] == [record["id"], record["timestamp"][:10], "work", "bug"]
+    text = row.split(maxsplit=4)[4]
+    assert text.startswith("first line continued ")
+    assert len(text) == 60
+    assert text.endswith("…")
+    assert _run(tmp_path, "list", "--format", "bogus").returncode == 2
+
+
+def test_cli_list_table_aligns_wide_sessions(tmp_path):
+    for session in ["ascii", "工作会议"]:
+        result = _run(tmp_path, "remember", "same", "--session", session, "--tags", "flag")
+        assert result.returncode == 0, result.stderr
+    result = _run(tmp_path, "list", "--format", "table")
+    assert result.returncode == 0, result.stderr
+    header, wide_row, ascii_row = result.stdout.splitlines()
+    assert wide_row.index("flag") + 4 == ascii_row.index("flag") == header.index("TAGS")

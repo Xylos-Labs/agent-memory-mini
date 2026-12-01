@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Add `list --format table` for a readable terminal view without changing JSON output.
 - Filter `list` by an inclusive UTC date range with `--after` and `--before` (#75).
 - Sort `tags` output by count or name with `--sort` (#79).
 - Add `agent-memory count` to print `{"count": N}` with optional `--session` and `--tag` filters (#78).
