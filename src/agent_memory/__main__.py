@@ -18,6 +18,7 @@ import csv
 import json
 import os
 import sys
+import unicodedata
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -144,6 +145,42 @@ def cmd_recall(args) -> int:
     return 0
 
 
+def _column_width(char: str) -> int:
+    # Use the narrow convention for ambiguous-width characters.
+    if unicodedata.category(char) in {"Mn", "Me"}:
+        return 0
+    return 2 if unicodedata.east_asian_width(char) in {"W", "F"} else 1
+
+
+def _print_note_table(records) -> None:
+    def cell(value, limit):
+        single_line = "".join(char if char.isprintable() else " " for char in value)
+        width = sum(map(_column_width, single_line))
+        if width <= limit:
+            return single_line
+        used = 0
+        for index, char in enumerate(single_line):
+            used += _column_width(char)
+            if used >= limit:
+                return single_line[:index] + "…"
+        return single_line
+
+    rows = [("ID", "DATE", "SESSION", "TAGS", "TEXT")]
+    for record in records:
+        rows.append((
+            cell(record.get("id", ""), 12),
+            cell(record.get("timestamp", "")[:10], 10),
+            cell(record.get("session", ""), 20),
+            cell(",".join(record.get("tags", [])), 24),
+            cell(record.get("text", ""), 60),
+        ))
+    widths = [max(sum(map(_column_width, value)) for value in column)
+              for column in zip(*rows)]
+    for row in rows:
+        print("  ".join(value + " " * (width - sum(map(_column_width, value)))
+                        for value, width in zip(row, widths)).rstrip())
+
+
 def cmd_list(args) -> int:
     if not _validate_limit(args.limit):
         print("error: --limit must be a positive integer", file=sys.stderr)
@@ -167,7 +204,11 @@ def cmd_list(args) -> int:
         records = summary_mod.recent_records(records, args.days)
     records = _filter_by_date(records, after, before)
     selected = records[-args.limit:]
-    _print_json(selected if args.reverse else selected[::-1])
+    ordered = selected if args.reverse else selected[::-1]
+    if args.format == "table":
+        _print_note_table(ordered)
+    else:
+        _print_json(ordered)
     return 0
 
 
@@ -334,6 +375,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--tags", default=None, help="Only list notes having all of these tags.")
     p.add_argument("--days", type=int, help="Only list notes from the last N days.")
     p.add_argument("--reverse", action="store_true", help="Show the selected notes oldest first.")
+    p.add_argument("--format", choices=("json", "table"), default="json",
+                   help="Choose JSON or a table for terminal reading.")
     p.set_defaults(func=cmd_list)
 
     p = sub.add_parser("summary", help="Counts by tag and session.")
