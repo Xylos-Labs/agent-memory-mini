@@ -26,6 +26,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Add ruff, mypy, and pytest-cov to the dev extra; CI quality gates now run lint, type checks, and coverage with a 90% fail-under threshold.
 - Measure coverage in the CLI subprocesses too, so `__main__.py` is covered by `pytest --cov`.
+- Enforce ruff formatting in CI (#30).
 
 ### Fixed
 
