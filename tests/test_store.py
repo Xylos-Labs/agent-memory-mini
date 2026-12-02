@@ -33,10 +33,14 @@ def test_delete_by_prefix(tmp_path):
 
 def test_append_records_recorded_at_and_decision_fields(tmp_path):
     p = tmp_path / "m.jsonl"
-    r = store_mod.append(p, "login limit 5 per minute",
-                         policy_key="login.rate_limit", scope="mobile",
-                         effective_from="2026-12-01T00:00:00+00:00",
-                         valid_until="2026-12-31T00:00:00+00:00")
+    r = store_mod.append(
+        p,
+        "login limit 5 per minute",
+        policy_key="login.rate_limit",
+        scope="mobile",
+        effective_from="2026-12-01T00:00:00+00:00",
+        valid_until="2026-12-31T00:00:00+00:00",
+    )
     assert r["recorded_at"]
     assert r["timestamp"] == r["recorded_at"]
     assert r["policy_key"] == "login.rate_limit"
@@ -48,8 +52,7 @@ def test_append_records_recorded_at_and_decision_fields(tmp_path):
 
 def test_append_decision_defaults_scope_and_effective_from(tmp_path):
     p = tmp_path / "m.jsonl"
-    r = store_mod.append(p, "login limit 5 per minute",
-                         policy_key="login.rate_limit")
+    r = store_mod.append(p, "login limit 5 per minute", policy_key="login.rate_limit")
     assert r["scope"] == "all"
     assert r["effective_from"] == r["recorded_at"]
 

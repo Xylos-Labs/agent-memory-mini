@@ -88,10 +88,12 @@ def resolve(records, policy_key, at=None, scope="all", as_of=None):
     # A note superseded by another applicable note no longer applies.
     superseded_ids = {
         str(r.get("supersedes", "")).strip().lower()
-        for _, _, r in applicable if r.get("supersedes")
+        for _, _, r in applicable
+        if r.get("supersedes")
     }
     applicable = [
-        item for item in applicable
+        item
+        for item in applicable
         if str(item[2].get("id", "")).strip().lower() not in superseded_ids
     ]
 
