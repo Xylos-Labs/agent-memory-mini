@@ -47,26 +47,28 @@ def test_cli_summary_empty_store(empty_store_dir):
 
 
 @pytest.mark.parametrize("record_id", ["abc12345", "ABC1"])
-def test_cli_show_one_note(tmp_path, record_id):
+@pytest.mark.parametrize("command", [("show",), ("forget", "--dry-run")], ids=["show", "preview"])
+def test_cli_preview_one_note(tmp_path, command, record_id):
     note = {"id": "abc12345", "timestamp": "2026-01-01T00:00:00+00:00",
             "session": "work", "text": "one note", "tags": ["bug"]}
     store = tmp_path / "memory.jsonl"
     store.write_text(json.dumps(note) + "\n", encoding="utf-8")
     before = store.read_bytes()
 
-    result = _run(tmp_path, "show", record_id)
+    result = _run(tmp_path, *command, record_id)
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == note
     assert store.read_bytes() == before
 
 
 @pytest.mark.parametrize("record_id", ["deadbeef", "abc"])
-def test_cli_show_requires_a_unique_match(tmp_path, record_id):
+@pytest.mark.parametrize("command", [("show",), ("forget", "--dry-run")], ids=["show", "preview"])
+def test_cli_preview_requires_a_unique_match(tmp_path, command, record_id):
     store = tmp_path / "memory.jsonl"
     store.write_text('{"id": "abc12345"}\n{"id": "abc23456"}\n', encoding="utf-8")
     before = store.read_bytes()
 
-    result = _run(tmp_path, "show", record_id)
+    result = _run(tmp_path, *command, record_id)
     assert result.returncode == 2
     assert result.stdout == ""
     assert f"no unique note with id {record_id!r}" in result.stderr
@@ -181,7 +183,9 @@ def test_cli_forget_dry_run_leaves_record(tmp_path):
 def test_cli_forget_dry_run_missing_id_fails(tmp_path):
     r = _run(tmp_path, "forget", "nope1234", "--dry-run")
     assert r.returncode == 2
-    assert "no record" in r.stderr
+    assert "no unique note with id 'nope1234'" in r.stderr
+
+
 def test_cli_remember_date_backdates_note(tmp_path):
     r = _run(tmp_path, "remember", "met the client",
              "--date", "2026-11-20T10:00:00+00:00")

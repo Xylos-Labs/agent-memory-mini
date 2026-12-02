@@ -29,6 +29,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Accept a unique note ID prefix in `forget --dry-run` (#100).
 - Remove dead code after `return` in `store.append()` (the file-write block repeated verbatim below the return).
 - Fix `for` loop variable reuse in `store.load_all()` (PLW2901).
 - Write export output with a context manager in `cmd_export()` (SIM115).

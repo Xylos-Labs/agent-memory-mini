@@ -352,13 +352,7 @@ def cmd_forget(args) -> int:
         print("error: forget requires a record_id or --before", file=sys.stderr)
         return 2
     if args.dry_run:
-        records = store_mod.load_all(_store_path(args))
-        record = next((r for r in records if r.get("id") == args.record_id), None)
-        if record is None:
-            print(f"error: no record with id {args.record_id}", file=sys.stderr)
-            return 2
-        _print_json(record)
-        return 0
+        return cmd_show(args)
     if store_mod.delete(_store_path(args), args.record_id):
         print(f"forgot {args.record_id}")
         return 0
