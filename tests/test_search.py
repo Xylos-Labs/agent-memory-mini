@@ -1,3 +1,5 @@
+import pytest
+
 from agent_memory import search as search_mod
 
 
@@ -39,3 +41,41 @@ def test_recall_sort_score_is_default():
     assert [r["text"] for r in search_mod.recall(recs, "login bug")] == [
         "login bug fixed", "login page style",
     ]
+
+
+@pytest.mark.parametrize("query", ["login bug", "LOGIN BUG"])
+def test_recall_exact_matches_phrase_in_text_only(query):
+    match = _rec("fixed the Login Bug today")
+    recs = [match, _rec("bug in the login flow"),
+            _rec("login page"), _rec("unrelated", tags=["login bug"])]
+    assert search_mod.recall(recs, query, exact=True) == [match]
+
+
+@pytest.mark.parametrize("query, matching, other", [
+    ("C++", "use C++ here", "use C here"),
+    ("!!!", "done!!!", "done!"),
+    ("CAFÉ", "meet at the café", "meet at the cafe"),
+    ("STRASSE", "die Straße", "die Gasse"),
+    ("login  bug", "fixed login  bug", "fixed login bug"),
+])
+def test_recall_exact_preserves_punctuation_whitespace_and_unicode(query, matching, other):
+    match = _rec(matching)
+    assert search_mod.recall([match, _rec(other)], query, exact=True) == [match]
+
+
+@pytest.mark.parametrize("sort", ["score", "recency"])
+def test_recall_exact_orders_matches_newest_first_and_limits(sort):
+    recs = [_rec("login bug first"), _rec("login bug second"),
+            _rec("login bug third"), _rec("bug in login")]
+    assert search_mod.recall(recs, "login bug", limit=2, sort=sort, exact=True) == [
+        recs[2], recs[1],
+    ]
+
+
+def test_recall_exact_empty_query_lists_newest():
+    recs = [_rec("first"), _rec("second")]
+    assert search_mod.recall(recs, "", exact=True) == recs[::-1]
+
+
+def test_recall_exact_no_match_is_empty():
+    assert search_mod.recall([_rec("hello")], "zzz", exact=True) == []

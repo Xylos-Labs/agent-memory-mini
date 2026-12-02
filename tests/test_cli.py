@@ -208,6 +208,41 @@ def test_cli_recall_sort_invalid_value_fails(tmp_path):
     assert "invalid choice" in r.stderr
 
 
+@pytest.mark.parametrize("sort", ["score", "recency"])
+def test_cli_recall_exact_combines_with_filters(tmp_path, sort):
+    now = datetime.now(timezone.utc)
+    rows = [
+        ("Login Bug first", 5, "work", ["bug", "auth"]),
+        ("LOGIN BUG second", 3, "work", ["bug", "auth"]),
+        ("login bug before range", 10, "work", ["bug", "auth"]),
+        ("login bug outside days", 8, "work", ["bug", "auth"]),
+        ("login bug after range", 1, "work", ["bug", "auth"]),
+        ("login bug other session", 3, "home", ["bug", "auth"]),
+        ("login bug missing tag", 3, "work", ["auth"]),
+        ("login bug missing tags", 3, "work", ["bug"]),
+        ("bug in login flow", 3, "work", ["bug", "auth"]),
+        ("unrelated text", 3, "work", ["bug", "auth", "login bug"]),
+    ]
+    notes = [
+        {"text": text, "timestamp": (now - timedelta(days=age)).isoformat(),
+         "session": session, "tags": tags}
+        for text, age, session, tags in rows
+    ]
+    (tmp_path / "memory.jsonl").write_text(
+        "".join(json.dumps(note) + "\n" for note in notes), encoding="utf-8"
+    )
+    filters = ["--session", "work", "--tag", "bug", "--tags", "auth",
+               "--days", "7", "--sort", sort, "--limit", "20",
+               "--after", (now - timedelta(days=9)).date().isoformat(),
+               "--before", (now - timedelta(days=2)).date().isoformat()]
+
+    result = _run(tmp_path, "recall", "--exact", "login bug", *filters)
+    assert result.returncode == 0, result.stderr
+    assert [note["text"] for note in json.loads(result.stdout)] == [
+        "LOGIN BUG second", "Login Bug first",
+    ]
+
+
 def test_cli_recall_tag_filter(tmp_path):
     _run(tmp_path, "remember", "fixed login bug", "--tags", "bug,auth")
     _run(tmp_path, "remember", "login page copy", "--tags", "copy")

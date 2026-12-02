@@ -140,7 +140,8 @@ def cmd_recall(args) -> int:
     if args.days is not None:
         records = summary_mod.recent_records(records, args.days)
     records = _filter_by_date(records, after, before)
-    _print_json(search_mod.recall(records, args.query, limit=args.limit, sort=args.sort))
+    _print_json(search_mod.recall(records, args.query, limit=args.limit,
+                                sort=args.sort, exact=args.exact))
     return 0
 
 
@@ -317,8 +318,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Backdate the note, ISO 8601 timestamp (default: now).")
     p.set_defaults(func=cmd_remember)
 
-    p = sub.add_parser("recall", help="Search notes by keyword.")
+    p = sub.add_parser("recall", help="Search notes by keyword or exact phrase.")
     p.add_argument("query")
+    p.add_argument("--exact", action="store_true",
+                   help="Match the query as a case-insensitive phrase in note text only.")
     p.add_argument("--limit", type=int, default=5)
     p.add_argument("--session", default=None)
     p.add_argument("--tag", default=None)
