@@ -52,8 +52,10 @@ def _parse_moment(value: str, flag: str) -> str | None:
     try:
         moment = resolve_mod._parse_moment(value)
     except ValueError:
-        print(f"error: {flag} must be an ISO 8601 datetime or YYYY-MM-DD date, "
-              f"got {value!r}", file=sys.stderr)
+        print(
+            f"error: {flag} must be an ISO 8601 datetime or YYYY-MM-DD date, got {value!r}",
+            file=sys.stderr,
+        )
         return None
     return moment.isoformat()
 
@@ -71,17 +73,21 @@ def cmd_remember(args) -> int:
         try:
             parsed = datetime.fromisoformat(args.date)
         except ValueError:
-            print(f"error: --date must be an ISO 8601 timestamp, got {args.date!r}",
-                  file=sys.stderr)
+            print(
+                f"error: --date must be an ISO 8601 timestamp, got {args.date!r}", file=sys.stderr
+            )
             return 2
         if parsed.tzinfo is None:
             parsed = parsed.replace(tzinfo=timezone.utc)
         timestamp = parsed.isoformat()
-    decision = any([args.policy_key, args.scope, args.effective_from,
-                    args.valid_until, args.supersedes])
+    decision = any(
+        [args.policy_key, args.scope, args.effective_from, args.valid_until, args.supersedes]
+    )
     if decision and not args.policy_key:
-        print("error: --scope, --effective-from, --valid-until and --supersedes "
-              "need --policy-key", file=sys.stderr)
+        print(
+            "error: --scope, --effective-from, --valid-until and --supersedes need --policy-key",
+            file=sys.stderr,
+        )
         return 2
     effective_from = valid_until = None
     if args.effective_from:
@@ -96,13 +102,13 @@ def cmd_remember(args) -> int:
     if args.supersedes:
         target = store_mod.find(_store_path(args), args.supersedes)
         if target is None:
-            print(f"error: no unique note with id {args.supersedes!r}",
-                  file=sys.stderr)
+            print(f"error: no unique note with id {args.supersedes!r}", file=sys.stderr)
             return 2
         supersedes = target["id"]
     try:
         record = store_mod.append(
-            _store_path(args), text,
+            _store_path(args),
+            text,
             tags=args.tags.split(",") if args.tags else [],
             session=args.session,
             timestamp=timestamp,
@@ -130,8 +136,7 @@ def cmd_resolve(args) -> int:
         if as_of is None:
             return 2
     records = store_mod.load_all(_store_path(args))
-    _print_json(resolve_mod.resolve(records, args.policy_key, at=at,
-                                   scope=args.scope, as_of=as_of))
+    _print_json(resolve_mod.resolve(records, args.policy_key, at=at, scope=args.scope, as_of=as_of))
     return 0
 
 
@@ -159,8 +164,7 @@ def _filter_by_date(records: list, after: date | None, before: date | None) -> l
         return records
 
     def _in_range(record):
-        day = date.fromisoformat(
-            summary_mod._utc_day(summary_mod._record_timestamp(record)))
+        day = date.fromisoformat(summary_mod._utc_day(summary_mod._record_timestamp(record)))
         return (after is None or day >= after) and (before is None or day <= before)
 
     return [r for r in records if _in_range(r)]
@@ -171,8 +175,7 @@ def _filter_by_tags(records: list, tags_arg) -> list:
     wanted = {t.strip().lower() for t in (tags_arg or "").split(",") if t.strip()}
     if not wanted:
         return records
-    return [r for r in records
-            if wanted <= {t.lower() for t in r.get("tags", [])}]
+    return [r for r in records if wanted <= {t.lower() for t in r.get("tags", [])}]
 
 
 def cmd_recall(args) -> int:
@@ -200,8 +203,9 @@ def cmd_recall(args) -> int:
     if args.days is not None:
         records = summary_mod.recent_records(records, args.days)
     records = _filter_by_date(records, after, before)
-    _print_json(search_mod.recall(records, args.query, limit=args.limit,
-                                sort=args.sort, exact=args.exact))
+    _print_json(
+        search_mod.recall(records, args.query, limit=args.limit, sort=args.sort, exact=args.exact)
+    )
     return 0
 
 
@@ -227,7 +231,7 @@ def cmd_list(args) -> int:
     if args.days is not None:
         records = summary_mod.recent_records(records, args.days)
     records = _filter_by_date(records, after, before)
-    selected = records[-args.limit:]
+    selected = records[-args.limit :]
     _print_json(selected if args.reverse else selected[::-1])
     return 0
 
@@ -249,8 +253,7 @@ def cmd_count(args) -> int:
         records = [r for r in records if r.get("session") == args.session]
     if args.tag:
         tag = args.tag.lower()
-        records = [r for r in records
-                   if tag in {t.lower() for t in r.get("tags", [])}]
+        records = [r for r in records if tag in {t.lower() for t in r.get("tags", [])}]
     print(json.dumps({"count": len(records)}, ensure_ascii=False))
     return 0
 
@@ -302,9 +305,15 @@ def _export_records(args, records, out) -> int:
     writer = csv.writer(out)
     writer.writerow(["id", "timestamp", "session", "text", "tags"])
     for r in records:
-        writer.writerow([r.get("id", ""), r.get("timestamp", ""),
-                         r.get("session", ""), r.get("text", ""),
-                         ";".join(r.get("tags", []))])
+        writer.writerow(
+            [
+                r.get("id", ""),
+                r.get("timestamp", ""),
+                r.get("session", ""),
+                r.get("text", ""),
+                ";".join(r.get("tags", [])),
+            ]
+        )
     return 0
 
 
@@ -330,9 +339,7 @@ def cmd_forget(args) -> int:
         keep = []
         matches = 0
         for r in records:
-            day = date.fromisoformat(
-                summary_mod._utc_day(summary_mod._record_timestamp(r))
-            )
+            day = date.fromisoformat(summary_mod._utc_day(summary_mod._record_timestamp(r)))
             if day <= cutoff:
                 matches += 1
             else:
@@ -366,8 +373,9 @@ def build_parser() -> argparse.ArgumentParser:
         description="Tiny file-based session memory for coding agents.",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
-    parser.add_argument("--store", default=None,
-                        help="Path to the JSONL store (default .agent-memory/memory.jsonl)")
+    parser.add_argument(
+        "--store", default=None, help="Path to the JSONL store (default .agent-memory/memory.jsonl)"
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
     p = sub.add_parser("init", help="Create the memory store.")
@@ -377,36 +385,53 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("text", nargs="?", default=None)
     p.add_argument("--tags", default="")
     p.add_argument("--session", default="default")
-    p.add_argument("--stdin", action="store_true",
-                   help="Read the note text from stdin instead of an argument.")
-    p.add_argument("--date", default=None,
-                   help="Backdate the note, ISO 8601 timestamp (default: now).")
-    p.add_argument("--policy-key", default=None,
-                   help="Mark the note as a decision, e.g. login.rate_limit.")
-    p.add_argument("--scope", default=None,
-                   help="Which app the decision applies to, e.g. mobile, web, all.")
-    p.add_argument("--effective-from", default=None,
-                   help="When the decision takes effect, ISO 8601 datetime or date.")
-    p.add_argument("--valid-until", default=None,
-                   help="When the decision stops applying, ISO 8601 datetime or date.")
-    p.add_argument("--supersedes", default=None,
-                   help="ID or unique prefix of the note this decision replaces.")
+    p.add_argument(
+        "--stdin", action="store_true", help="Read the note text from stdin instead of an argument."
+    )
+    p.add_argument(
+        "--date", default=None, help="Backdate the note, ISO 8601 timestamp (default: now)."
+    )
+    p.add_argument(
+        "--policy-key", default=None, help="Mark the note as a decision, e.g. login.rate_limit."
+    )
+    p.add_argument(
+        "--scope", default=None, help="Which app the decision applies to, e.g. mobile, web, all."
+    )
+    p.add_argument(
+        "--effective-from",
+        default=None,
+        help="When the decision takes effect, ISO 8601 datetime or date.",
+    )
+    p.add_argument(
+        "--valid-until",
+        default=None,
+        help="When the decision stops applying, ISO 8601 datetime or date.",
+    )
+    p.add_argument(
+        "--supersedes", default=None, help="ID or unique prefix of the note this decision replaces."
+    )
     p.set_defaults(func=cmd_remember)
 
     p = sub.add_parser("resolve", help="Look up one decision at a point in time.")
     p.add_argument("policy_key", help="Decision to look up, e.g. login.rate_limit.")
-    p.add_argument("--at", default=None,
-                   help="Time the question is about, ISO 8601 datetime or date.")
-    p.add_argument("--scope", default="all",
-                   help="Which app the question is about (default: all).")
-    p.add_argument("--as-of", default=None,
-                   help="Knowledge cutoff: only evidence recorded by this time counts.")
+    p.add_argument(
+        "--at", default=None, help="Time the question is about, ISO 8601 datetime or date."
+    )
+    p.add_argument("--scope", default="all", help="Which app the question is about (default: all).")
+    p.add_argument(
+        "--as-of",
+        default=None,
+        help="Knowledge cutoff: only evidence recorded by this time counts.",
+    )
     p.set_defaults(func=cmd_resolve)
 
     p = sub.add_parser("recall", help="Search notes by keyword or exact phrase.")
     p.add_argument("query")
-    p.add_argument("--exact", action="store_true",
-                   help="Match the query as a case-insensitive phrase in note text only.")
+    p.add_argument(
+        "--exact",
+        action="store_true",
+        help="Match the query as a case-insensitive phrase in note text only.",
+    )
     p.add_argument("--limit", type=int, default=5)
     p.add_argument("--session", default=None)
     p.add_argument("--tag", default=None)
@@ -414,8 +439,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--days", type=int, help="Only search notes from the last N days.")
     p.add_argument("--after", default=None, help="Only search notes on or after YYYY-MM-DD.")
     p.add_argument("--before", default=None, help="Only search notes on or before YYYY-MM-DD.")
-    p.add_argument("--sort", choices=("score", "recency"), default="score",
-                   help="Order results by score (default) or recency.")
+    p.add_argument(
+        "--sort",
+        choices=("score", "recency"),
+        default="score",
+        help="Order results by score (default) or recency.",
+    )
     p.set_defaults(func=cmd_recall)
 
     p = sub.add_parser("list", help="List newest notes.")
@@ -432,8 +461,9 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("summary", help="Counts by tag and session.")
     p.add_argument("--days", type=int, default=7)
     p.add_argument("--session", default=None)
-    p.add_argument("--top", type=int, default=None,
-                   help="Limit by_tag and by_session to the top N entries.")
+    p.add_argument(
+        "--top", type=int, default=None, help="Limit by_tag and by_session to the top N entries."
+    )
     p.set_defaults(func=cmd_summary)
 
     p = sub.add_parser("count", help="Print the number of notes as JSON.")
@@ -446,8 +476,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("tags", help="List tags and their note counts.")
     p.add_argument("--session", default=None)
-    p.add_argument("--sort", choices=("count", "name"), default=None,
-                   help="Order tags by count (highest first) or name.")
+    p.add_argument(
+        "--sort",
+        choices=("count", "name"),
+        default=None,
+        help="Order tags by count (highest first) or name.",
+    )
     p.set_defaults(func=cmd_tags)
 
     p = sub.add_parser("export", help="Export notes as CSV or JSONL.")
@@ -464,12 +498,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("forget", help="Delete a note by id or bulk-delete with --before.")
     p.add_argument("record_id", nargs="?", default=None)
-    p.add_argument("--dry-run", action="store_true",
-                   help="Print the record that would be deleted, without deleting it.")
-    p.add_argument("--before", default=None,
-                   help="Delete notes dated on or before YYYY-MM-DD.")
-    p.add_argument("--yes", action="store_true",
-                   help="Confirm bulk deletion without prompting.")
+    p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print the record that would be deleted, without deleting it.",
+    )
+    p.add_argument("--before", default=None, help="Delete notes dated on or before YYYY-MM-DD.")
+    p.add_argument("--yes", action="store_true", help="Confirm bulk deletion without prompting.")
     p.set_defaults(func=cmd_forget)
 
     return parser

@@ -15,7 +15,11 @@ def _run(tmp_path, *args, store_path=None, input_text=None):
     store = store_path or tmp_path / "memory.jsonl"
     return subprocess.run(
         [sys.executable, "-m", "agent_memory", "--store", str(store), *args],
-        capture_output=True, text=True, cwd=".", input=input_text, check=False,
+        capture_output=True,
+        text=True,
+        cwd=".",
+        input=input_text,
+        check=False,
     )
 
 
@@ -49,8 +53,13 @@ def test_cli_summary_empty_store(empty_store_dir):
 @pytest.mark.parametrize("record_id", ["abc12345", "ABC1"])
 @pytest.mark.parametrize("command", [("show",), ("forget", "--dry-run")], ids=["show", "preview"])
 def test_cli_preview_one_note(tmp_path, command, record_id):
-    note = {"id": "abc12345", "timestamp": "2026-01-01T00:00:00+00:00",
-            "session": "work", "text": "one note", "tags": ["bug"]}
+    note = {
+        "id": "abc12345",
+      "timestamp": "2026-01-01T00:00:00+00:00",
+      "session": "work",
+      "text": "one note",
+      "tags": ["bug"],
+    }
     store = tmp_path / "memory.jsonl"
     store.write_text(json.dumps(note) + "\n", encoding="utf-8")
     before = store.read_bytes()
@@ -147,8 +156,7 @@ def test_cli_remember_empty_fails(tmp_path):
 
 
 def test_cli_remember_stdin_saves_piped_text(tmp_path):
-    r = _run(tmp_path, "remember", "--stdin", "--tags", "bug",
-             input_text="  fixed login bug\n")
+    r = _run(tmp_path, "remember", "--stdin", "--tags", "bug", input_text="  fixed login bug\n")
     assert r.returncode == 0, r.stderr
     record = json.loads(r.stdout)
     assert record["text"] == "fixed login bug"
@@ -162,10 +170,11 @@ def test_cli_remember_empty_stdin_fails(tmp_path):
 
 
 def test_cli_remember_stdin_with_text_fails(tmp_path):
-    r = _run(tmp_path, "remember", "fixed login bug", "--stdin",
-             input_text="piped text")
+    r = _run(tmp_path, "remember", "fixed login bug", "--stdin", input_text="piped text")
     assert r.returncode == 2
     assert "--stdin cannot be used with a text argument" in r.stderr
+
+
 def test_cli_forget_dry_run_leaves_record(tmp_path):
     r = _run(tmp_path, "remember", "fixed login bug", "--tags", "bug,auth")
     record = json.loads(r.stdout)
@@ -187,8 +196,7 @@ def test_cli_forget_dry_run_missing_id_fails(tmp_path):
 
 
 def test_cli_remember_date_backdates_note(tmp_path):
-    r = _run(tmp_path, "remember", "met the client",
-             "--date", "2026-11-20T10:00:00+00:00")
+    r = _run(tmp_path, "remember", "met the client", "--date", "2026-11-20T10:00:00+00:00")
     assert r.returncode == 0, r.stderr
     assert json.loads(r.stdout)["timestamp"] == "2026-11-20T10:00:00+00:00"
     r = _run(tmp_path, "list", "--days", "30")
@@ -230,12 +238,14 @@ def test_cli_recall_sort_recency(tmp_path):
     r = _run(tmp_path, "recall", "login bug", "--sort", "recency")
     assert r.returncode == 0, r.stderr
     assert [row["text"] for row in json.loads(r.stdout)] == [
-        "login page style", "login bug fixed",
+        "login page style",
+        "login bug fixed",
     ]
     r = _run(tmp_path, "recall", "login bug", "--sort", "score")
     assert r.returncode == 0, r.stderr
     assert [row["text"] for row in json.loads(r.stdout)] == [
-        "login bug fixed", "login page style",
+        "login bug fixed",
+        "login page style",
     ]
 
 
@@ -261,22 +271,41 @@ def test_cli_recall_exact_combines_with_filters(tmp_path, sort):
         ("unrelated text", 3, "work", ["bug", "auth", "login bug"]),
     ]
     notes = [
-        {"text": text, "timestamp": (now - timedelta(days=age)).isoformat(),
-         "session": session, "tags": tags}
+        {
+            "text": text,
+            "timestamp": (now - timedelta(days=age)).isoformat(),
+            "session": session,
+            "tags": tags,
+        }
         for text, age, session, tags in rows
     ]
     (tmp_path / "memory.jsonl").write_text(
         "".join(json.dumps(note) + "\n" for note in notes), encoding="utf-8"
     )
-    filters = ["--session", "work", "--tag", "bug", "--tags", "auth",
-               "--days", "7", "--sort", sort, "--limit", "20",
-               "--after", (now - timedelta(days=9)).date().isoformat(),
-               "--before", (now - timedelta(days=2)).date().isoformat()]
+    filters = [
+        "--session",
+        "work",
+        "--tag",
+        "bug",
+        "--tags",
+        "auth",
+        "--days",
+        "7",
+        "--sort",
+        sort,
+        "--limit",
+        "20",
+        "--after",
+        (now - timedelta(days=9)).date().isoformat(),
+        "--before",
+        (now - timedelta(days=2)).date().isoformat(),
+    ]
 
     result = _run(tmp_path, "recall", "--exact", "login bug", *filters)
     assert result.returncode == 0, result.stderr
     assert [note["text"] for note in json.loads(result.stdout)] == [
-        "LOGIN BUG second", "Login Bug first",
+        "LOGIN BUG second",
+        "Login Bug first",
     ]
 
 
@@ -317,15 +346,31 @@ def test_cli_recall_rejects_non_positive_days(tmp_path, days):
 
 def test_cli_recall_before_after_date_filters(tmp_path):
     notes = [
-        {"id": "aaaa0001", "timestamp": "2026-11-01T09:00:00+00:00",
-         "session": "work", "text": "login on first", "tags": ["auth"]},
-        {"id": "aaaa0002", "timestamp": "2026-11-15T09:00:00+00:00",
-         "session": "work", "text": "login mid month", "tags": ["auth"]},
-        {"id": "aaaa0003", "timestamp": "2026-11-30T09:00:00+00:00",
-         "session": "work", "text": "login end of month", "tags": ["auth"]},
+        {
+            "id": "aaaa0001",
+            "timestamp": "2026-11-01T09:00:00+00:00",
+            "session": "work",
+            "text": "login on first",
+            "tags": ["auth"],
+        },
+        {
+            "id": "aaaa0002",
+            "timestamp": "2026-11-15T09:00:00+00:00",
+            "session": "work",
+            "text": "login mid month",
+            "tags": ["auth"],
+        },
+        {
+            "id": "aaaa0003",
+            "timestamp": "2026-11-30T09:00:00+00:00",
+            "session": "work",
+            "text": "login end of month",
+            "tags": ["auth"],
+        },
     ]
     (tmp_path / "memory.jsonl").write_text(
-        "".join(json.dumps(n) + "\n" for n in notes), encoding="utf-8")
+        "".join(json.dumps(n) + "\n" for n in notes), encoding="utf-8"
+    )
     r = _run(tmp_path, "recall", "login", "--after", "2026-11-01", "--before", "2026-11-30")
     assert r.returncode == 0, r.stderr
     assert {n["id"] for n in json.loads(r.stdout)} == {"aaaa0001", "aaaa0002", "aaaa0003"}
@@ -352,19 +397,26 @@ def test_cli_recall_days_keeps_filters_and_ranking(tmp_path):
         ("login newest", 1, "work", ["auth"]),
     ]
     notes = [
-        {"text": text, "timestamp": (now - timedelta(days=age)).isoformat(),
-         "session": session, "tags": tags}
+        {
+            "text": text,
+            "timestamp": (now - timedelta(days=age)).isoformat(),
+            "session": session,
+            "tags": tags,
+        }
         for text, age, session, tags in rows
     ]
     (tmp_path / "memory.jsonl").write_text(
         "".join(json.dumps(note) + "\n" for note in notes), encoding="utf-8"
     )
 
-    result = _run(tmp_path, "recall", "login token", "--days", "7",
-                  "--session", "work", "--tag", "auth")
+    result = _run(
+        tmp_path, "recall", "login token", "--days", "7", "--session", "work", "--tag", "auth"
+    )
     assert result.returncode == 0, result.stderr
     assert [r["text"] for r in json.loads(result.stdout)] == [
-        "login token", "login newest", "login first",
+        "login token",
+        "login newest",
+        "login first",
     ]
 
 
@@ -403,10 +455,13 @@ def test_cli_export_json(tmp_path):
 
 
 @pytest.mark.parametrize("fmt", ["csv", "jsonl", "json"])
-@pytest.mark.parametrize("filters, expected", [
-    ([], ["recent work bug", "recent home bug", "recent work idea"]),
-    (["--session", "work", "--tag", "bug"], ["recent work bug"]),
-])
+@pytest.mark.parametrize(
+    "filters, expected",
+    [
+        ([], ["recent work bug", "recent home bug", "recent work idea"]),
+        (["--session", "work", "--tag", "bug"], ["recent work bug"]),
+    ],
+)
 def test_cli_export_days(tmp_path, fmt, filters, expected):
     now = datetime.now(timezone.utc)
     for age, session, tag, note in [
@@ -415,8 +470,17 @@ def test_cli_export_days(tmp_path, fmt, filters, expected):
         (2, "home", "bug", "recent home bug"),
         (1, "work", "idea", "recent work idea"),
     ]:
-        written = _run(tmp_path, "remember", note, "--session", session,
-                       "--tags", tag, "--date", (now - timedelta(days=age)).isoformat())
+        written = _run(
+            tmp_path,
+            "remember",
+            note,
+            "--session",
+            session,
+            "--tags",
+            tag,
+            "--date",
+            (now - timedelta(days=age)).isoformat(),
+        )
         assert written.returncode == 0, written.stderr
 
     result = _run(tmp_path, "export", "--days", "30", "--format", fmt, *filters)
@@ -524,8 +588,12 @@ def test_cli_list_reverse_with_filters_and_limit(tmp_path):
         ("newest match", 1, "work", ["bug"]),
     ]
     notes = [
-        {"text": text, "timestamp": (now - timedelta(days=age)).isoformat(),
-         "session": session, "tags": tags}
+        {
+            "text": text,
+            "timestamp": (now - timedelta(days=age)).isoformat(),
+            "session": session,
+            "tags": tags,
+        }
         for text, age, session, tags in rows
     ]
     (tmp_path / "memory.jsonl").write_text(
@@ -561,13 +629,16 @@ def test_cli_list_days(tmp_path):
         assert [note["text"] for note in json.loads(result.stdout)] == expected
 
 
-@pytest.mark.parametrize("args, expected", [
-    ([], ["after", "upper", "lower", "before"]),
-    (["--after", "2026-11-01", "--before", "2026-11-30"], ["upper", "lower"]),
-    (["--after", "2026-11-01"], ["after", "upper", "lower"]),
-    (["--before", "2026-11-30"], ["upper", "lower", "before"]),
-    (["--after", "2026-12-01", "--before", "2026-11-01"], []),
-])
+@pytest.mark.parametrize(
+    "args, expected",
+    [
+        ([], ["after", "upper", "lower", "before"]),
+        (["--after", "2026-11-01", "--before", "2026-11-30"], ["upper", "lower"]),
+        (["--after", "2026-11-01"], ["after", "upper", "lower"]),
+        (["--before", "2026-11-30"], ["upper", "lower", "before"]),
+        (["--after", "2026-12-01", "--before", "2026-11-01"], []),
+    ],
+)
 def test_cli_list_date_filters_use_inclusive_utc_days(tmp_path, args, expected):
     notes = [
         {"id": record_id, "text": record_id, "timestamp": timestamp}
@@ -610,17 +681,33 @@ def test_cli_list_date_filters_combine_before_limit_and_reverse(tmp_path):
         ("after date range", 1, "work", ["bug", "auth"]),
     ]
     notes = [
-        {"text": text, "timestamp": (now - timedelta(days=age)).isoformat(),
-         "session": session, "tags": tags}
+        {
+            "text": text,
+            "timestamp": (now - timedelta(days=age)).isoformat(),
+            "session": session,
+            "tags": tags,
+        }
         for text, age, session, tags in rows
     ]
     (tmp_path / "memory.jsonl").write_text(
         "".join(json.dumps(note) + "\n" for note in notes), encoding="utf-8"
     )
-    filters = ["--after", (now - timedelta(days=9)).date().isoformat(),
-               "--before", (now - timedelta(days=2)).date().isoformat(),
-               "--session", "work", "--tag", "bug", "--tags", "bug,auth",
-               "--days", "7", "--limit", "2"]
+    filters = [
+        "--after",
+        (now - timedelta(days=9)).date().isoformat(),
+        "--before",
+        (now - timedelta(days=2)).date().isoformat(),
+        "--session",
+        "work",
+        "--tag",
+        "bug",
+        "--tags",
+        "bug,auth",
+        "--days",
+        "7",
+        "--limit",
+        "2",
+    ]
     for extra, expected in [
         ([], ["newest match", "older match"]),
         (["--reverse"], ["older match", "newest match"]),
@@ -653,7 +740,9 @@ def test_cli_tags_lists_most_used_first(tmp_path):
     result = _run(tmp_path, "tags")
     assert result.returncode == 0, result.stderr
     assert list(json.loads(result.stdout).items()) == [
-        ("auth", 2), ("bug", 2), ("copy", 1),
+        ("auth", 2),
+        ("bug", 2),
+        ("copy", 1),
     ]
 
 
@@ -681,19 +770,25 @@ def test_cli_tags_sort_options_and_default(tmp_path):
     default_res = _run(tmp_path, "tags", "--session", "work")
     assert default_res.returncode == 0, default_res.stderr
     assert list(json.loads(default_res.stdout).items()) == [
-        ("mid", 2), ("zeta", 1), ("alpha", 1),
+        ("mid", 2),
+        ("zeta", 1),
+        ("alpha", 1),
     ]
 
     count_res = _run(tmp_path, "tags", "--session", "work", "--sort", "count")
     assert count_res.returncode == 0, count_res.stderr
     assert list(json.loads(count_res.stdout).items()) == [
-        ("mid", 2), ("alpha", 1), ("zeta", 1),
+        ("mid", 2),
+        ("alpha", 1),
+        ("zeta", 1),
     ]
 
     name_res = _run(tmp_path, "tags", "--session", "work", "--sort", "name")
     assert name_res.returncode == 0, name_res.stderr
     assert list(json.loads(name_res.stdout).items()) == [
-        ("alpha", 1), ("mid", 2), ("zeta", 1),
+        ("alpha", 1),
+        ("mid", 2),
+        ("zeta", 1),
     ]
 
 
@@ -701,14 +796,31 @@ def test_cli_tags_sort_invalid_choice_fails(tmp_path):
     result = _run(tmp_path, "tags", "--sort", "bogus")
     assert result.returncode == 2
     assert "invalid choice" in result.stderr
+
+
 def test_cli_forget_before_preview_and_delete(tmp_path):
     notes = [
-        {"id": "old00001", "timestamp": "2025-12-31T23:59:00+00:00",
-         "session": "default", "text": "old note", "tags": []},
-        {"id": "cut00002", "timestamp": "2026-01-01T12:00:00+00:00",
-         "session": "default", "text": "cutoff note", "tags": []},
-        {"id": "new00003", "timestamp": "2026-02-01T09:00:00+00:00",
-         "session": "default", "text": "new note", "tags": []},
+        {
+            "id": "old00001",
+            "timestamp": "2025-12-31T23:59:00+00:00",
+            "session": "default",
+            "text": "old note",
+            "tags": [],
+        },
+        {
+            "id": "cut00002",
+            "timestamp": "2026-01-01T12:00:00+00:00",
+            "session": "default",
+            "text": "cutoff note",
+            "tags": [],
+        },
+        {
+            "id": "new00003",
+            "timestamp": "2026-02-01T09:00:00+00:00",
+            "session": "default",
+            "text": "new note",
+            "tags": [],
+        },
     ]
     store_file = tmp_path / "memory.jsonl"
     store_file.write_text("".join(json.dumps(n) + "\n" for n in notes), encoding="utf-8")
@@ -739,6 +851,8 @@ def test_cli_forget_before_validation_errors(tmp_path):
 
     missing = _run(tmp_path, "forget")
     assert missing.returncode == 2
+
+
 def test_cli_count_empty_store(empty_store_dir):
     result = _run(empty_store_dir, "count")
     assert result.returncode == 0, result.stderr
@@ -805,25 +919,47 @@ def test_cli_count_session_and_tag_filters(tmp_path):
 def _login_decision_store(tmp_path):
     """Store file for the login-limit scenarios: limit 5 for all apps, and a
     notice received Dec 10 that makes the mobile limit 3 from Dec 12."""
-    original = {"id": "aaaa0001", "timestamp": "2026-12-01T00:00:00+00:00",
-                "recorded_at": "2026-12-01T00:00:00+00:00", "session": "default",
-                "text": "5", "tags": [], "policy_key": "login.rate_limit",
-                "scope": "all", "effective_from": "2026-12-01T00:00:00+00:00"}
-    notice = {"id": "aaaa0002", "timestamp": "2026-12-10T00:00:00+00:00",
-              "recorded_at": "2026-12-10T00:00:00+00:00", "session": "default",
-              "text": "3", "tags": [], "policy_key": "login.rate_limit",
-              "scope": "mobile", "effective_from": "2026-12-12T00:00:00+00:00"}
+    original = {
+        "id": "aaaa0001",
+        "timestamp": "2026-12-01T00:00:00+00:00",
+        "recorded_at": "2026-12-01T00:00:00+00:00",
+        "session": "default",
+        "text": "5",
+        "tags": [],
+        "policy_key": "login.rate_limit",
+        "scope": "all",
+        "effective_from": "2026-12-01T00:00:00+00:00",
+    }
+    notice = {
+        "id": "aaaa0002",
+        "timestamp": "2026-12-10T00:00:00+00:00",
+        "recorded_at": "2026-12-10T00:00:00+00:00",
+        "session": "default",
+        "text": "3",
+        "tags": [],
+        "policy_key": "login.rate_limit",
+        "scope": "mobile",
+        "effective_from": "2026-12-12T00:00:00+00:00",
+    }
     store = tmp_path / "memory.jsonl"
-    store.write_text("\n".join(json.dumps(r) for r in (original, notice)) + "\n",
-                     encoding="utf-8")
+    store.write_text("\n".join(json.dumps(r) for r in (original, notice)) + "\n", encoding="utf-8")
     return store
 
 
 def test_cli_remember_decision_fields(tmp_path):
-    result = _run(tmp_path, "remember", "login limit 3 per minute",
-                  "--policy-key", "login.rate_limit", "--scope", "mobile",
-                  "--effective-from", "2026-12-12",
-                  "--valid-until", "2026-12-31")
+    result = _run(
+        tmp_path,
+        "remember",
+        "login limit 3 per minute",
+        "--policy-key",
+        "login.rate_limit",
+        "--scope",
+        "mobile",
+        "--effective-from",
+        "2026-12-12",
+        "--valid-until",
+        "2026-12-31",
+    )
     assert result.returncode == 0, result.stderr
     record = json.loads(result.stdout)
     assert record["policy_key"] == "login.rate_limit"
@@ -835,8 +971,7 @@ def test_cli_remember_decision_fields(tmp_path):
 
 
 def test_cli_remember_date_does_not_change_recorded_at(tmp_path):
-    result = _run(tmp_path, "remember", "old login note",
-                  "--date", "2026-01-01T00:00:00+00:00")
+    result = _run(tmp_path, "remember", "old login note", "--date", "2026-01-01T00:00:00+00:00")
     assert result.returncode == 0, result.stderr
     record = json.loads(result.stdout)
     assert record["timestamp"] == "2026-01-01T00:00:00+00:00"
@@ -845,35 +980,57 @@ def test_cli_remember_date_does_not_change_recorded_at(tmp_path):
 
 
 def test_cli_remember_decision_flags_need_policy_key(tmp_path):
-    result = _run(tmp_path, "remember", "login limit 3 per minute",
-                  "--scope", "mobile")
+    result = _run(tmp_path, "remember", "login limit 3 per minute", "--scope", "mobile")
     assert result.returncode == 2
     assert "need --policy-key" in result.stderr
 
 
 def test_cli_remember_bad_effective_from_fails(tmp_path):
-    result = _run(tmp_path, "remember", "login limit 3 per minute",
-                  "--policy-key", "login.rate_limit",
-                  "--effective-from", "not-a-date")
+    result = _run(
+        tmp_path,
+        "remember",
+        "login limit 3 per minute",
+        "--policy-key",
+        "login.rate_limit",
+        "--effective-from",
+        "not-a-date",
+    )
     assert result.returncode == 2
     assert "--effective-from" in result.stderr
 
 
 def test_cli_remember_supersedes(tmp_path):
-    first = _run(tmp_path, "remember", "login limit 5 per minute",
-                 "--policy-key", "login.rate_limit")
+    first = _run(
+        tmp_path, "remember", "login limit 5 per minute", "--policy-key", "login.rate_limit"
+    )
     assert first.returncode == 0, first.stderr
     first_id = json.loads(first.stdout)["id"]
 
-    unknown = _run(tmp_path, "remember", "login limit 3 per minute",
-                   "--policy-key", "login.rate_limit", "--scope", "mobile",
-                   "--supersedes", "deadbeef")
+    unknown = _run(
+        tmp_path,
+        "remember",
+        "login limit 3 per minute",
+        "--policy-key",
+        "login.rate_limit",
+        "--scope",
+        "mobile",
+        "--supersedes",
+        "deadbeef",
+    )
     assert unknown.returncode == 2
     assert "no unique note with id" in unknown.stderr
 
-    second = _run(tmp_path, "remember", "login limit 3 per minute",
-                  "--policy-key", "login.rate_limit", "--scope", "mobile",
-                  "--supersedes", first_id[:4])
+    second = _run(
+        tmp_path,
+        "remember",
+        "login limit 3 per minute",
+        "--policy-key",
+        "login.rate_limit",
+        "--scope",
+        "mobile",
+        "--supersedes",
+        first_id[:4],
+    )
     assert second.returncode == 0, second.stderr
     assert json.loads(second.stdout)["supersedes"] == first_id
 
@@ -882,9 +1039,17 @@ def test_cli_resolve_login_scenarios(tmp_path):
     _login_decision_store(tmp_path)
 
     # 1. Mobile at Dec 11: notice received, change not yet effective.
-    result = _run(tmp_path, "resolve", "login.rate_limit",
-                  "--at", "2026-12-11", "--scope", "mobile",
-                  "--as-of", "2026-12-15")
+    result = _run(
+        tmp_path,
+        "resolve",
+        "login.rate_limit",
+        "--at",
+        "2026-12-11",
+        "--scope",
+        "mobile",
+        "--as-of",
+        "2026-12-15",
+    )
     assert result.returncode == 0, result.stderr
     out = json.loads(result.stdout)
     assert out["status"] == "resolved"
@@ -892,9 +1057,17 @@ def test_cli_resolve_login_scenarios(tmp_path):
     assert out["source_id"] == "aaaa0001"
 
     # 2. Mobile at Dec 12: new notice applies.
-    result = _run(tmp_path, "resolve", "login.rate_limit",
-                  "--at", "2026-12-12", "--scope", "mobile",
-                  "--as-of", "2026-12-15")
+    result = _run(
+        tmp_path,
+        "resolve",
+        "login.rate_limit",
+        "--at",
+        "2026-12-12",
+        "--scope",
+        "mobile",
+        "--as-of",
+        "2026-12-15",
+    )
     assert result.returncode == 0, result.stderr
     out = json.loads(result.stdout)
     assert out["status"] == "resolved"
@@ -902,9 +1075,17 @@ def test_cli_resolve_login_scenarios(tmp_path):
     assert out["source_id"] == "aaaa0002"
 
     # 3. Web at Dec 12: original note still applies.
-    result = _run(tmp_path, "resolve", "login.rate_limit",
-                  "--at", "2026-12-12", "--scope", "web",
-                  "--as-of", "2026-12-15")
+    result = _run(
+        tmp_path,
+        "resolve",
+        "login.rate_limit",
+        "--at",
+        "2026-12-12",
+        "--scope",
+        "web",
+        "--as-of",
+        "2026-12-15",
+    )
     assert result.returncode == 0, result.stderr
     out = json.loads(result.stdout)
     assert out["status"] == "resolved"
@@ -912,9 +1093,17 @@ def test_cli_resolve_login_scenarios(tmp_path):
     assert out["source_id"] == "aaaa0001"
 
     # 4. As of Dec 9, mobile at Dec 12: only the original note was known.
-    result = _run(tmp_path, "resolve", "login.rate_limit",
-                  "--at", "2026-12-12", "--scope", "mobile",
-                  "--as-of", "2026-12-09")
+    result = _run(
+        tmp_path,
+        "resolve",
+        "login.rate_limit",
+        "--at",
+        "2026-12-12",
+        "--scope",
+        "mobile",
+        "--as-of",
+        "2026-12-09",
+    )
     assert result.returncode == 0, result.stderr
     out = json.loads(result.stdout)
     assert out["status"] == "resolved"
@@ -925,32 +1114,48 @@ def test_cli_resolve_login_scenarios(tmp_path):
 def test_cli_resolve_insufficient_evidence_and_bad_date(tmp_path):
     _login_decision_store(tmp_path)
 
-    result = _run(tmp_path, "resolve", "login.timeout",
-                  "--at", "2026-12-12", "--as-of", "2026-12-15")
+    result = _run(
+        tmp_path, "resolve", "login.timeout", "--at", "2026-12-12", "--as-of", "2026-12-15"
+    )
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout)["status"] == "insufficient_evidence"
 
-    result = _run(tmp_path, "resolve", "login.rate_limit",
-                  "--at", "not-a-date")
+    result = _run(tmp_path, "resolve", "login.rate_limit", "--at", "not-a-date")
     assert result.returncode == 2
     assert "--at" in result.stderr
 
 
 def test_cli_resolve_round_trip(tmp_path):
-    _run(tmp_path, "remember", "5", "--policy-key", "login.rate_limit",
-         "--effective-from", "2026-01-01")
-    _run(tmp_path, "remember", "3", "--policy-key", "login.rate_limit",
-         "--scope", "mobile", "--effective-from", "2026-02-01")
+    _run(
+        tmp_path,
+        "remember",
+        "5",
+        "--policy-key",
+        "login.rate_limit",
+        "--effective-from",
+        "2026-01-01",
+    )
+    _run(
+        tmp_path,
+        "remember",
+        "3",
+        "--policy-key",
+        "login.rate_limit",
+        "--scope",
+        "mobile",
+        "--effective-from",
+        "2026-02-01",
+    )
 
-    result = _run(tmp_path, "resolve", "login.rate_limit",
-                  "--at", "2026-06-01", "--scope", "mobile")
+    result = _run(
+        tmp_path, "resolve", "login.rate_limit", "--at", "2026-06-01", "--scope", "mobile"
+    )
     assert result.returncode == 0, result.stderr
     out = json.loads(result.stdout)
     assert out["status"] == "resolved"
     assert out["value"] == "3"
 
-    result = _run(tmp_path, "resolve", "login.rate_limit",
-                  "--at", "2026-06-01", "--scope", "web")
+    result = _run(tmp_path, "resolve", "login.rate_limit", "--at", "2026-06-01", "--scope", "web")
     assert result.returncode == 0, result.stderr
     out = json.loads(result.stdout)
     assert out["status"] == "resolved"

@@ -45,10 +45,18 @@ def initialize(store_path: Path) -> None:
     store_path.touch(exist_ok=True)
 
 
-def append(store_path: Path, text: str, tags=None, session: str = "default",
-           timestamp: str | None = None, policy_key: str | None = None,
-           scope: str | None = None, effective_from: str | None = None,
-           valid_until: str | None = None, supersedes: str | None = None) -> dict:
+def append(
+    store_path: Path,
+    text: str,
+    tags=None,
+    session: str = "default",
+    timestamp: str | None = None,
+    policy_key: str | None = None,
+    scope: str | None = None,
+    effective_from: str | None = None,
+    valid_until: str | None = None,
+    supersedes: str | None = None,
+) -> dict:
     """Append one record and return it. Raises ValueError on empty text.
 
     `recorded_at` is always set to now: it is when the evidence was actually

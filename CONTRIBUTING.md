@@ -23,6 +23,7 @@ No server, API key, or GPU is needed.
    ```bash
    python -m pytest -q --cov=agent_memory --cov-report=term-missing
    python -m ruff check src tests
+   python -m ruff format src tests
    python -m mypy src
    ```
 

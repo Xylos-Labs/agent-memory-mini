@@ -12,10 +12,20 @@ Built by [Xylos Labs](https://github.com/Xylos-Labs) as an open-source, reproduc
 
 ## Quick start
 
+Install from PyPI:
+
+```bash
+pip install agent-memory-mini
+```
+
+Or install from source for development:
+
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
+```
 
+```bash
 # Create the store (optional: `remember` creates it on first use)
 python -m agent_memory init
 
@@ -60,6 +70,9 @@ python -m agent_memory tags --session auth
 # Export everything as CSV (or one session)
 python -m agent_memory export --out notes.csv
 python -m agent_memory export --session auth --out auth-notes.csv
+
+# Export only notes from the last 30 days
+python -m agent_memory export --days 30 --out recent-notes.csv
 
 # Preserve record fields, including the tags array, as JSON Lines
 python -m agent_memory export --format jsonl --out notes.jsonl

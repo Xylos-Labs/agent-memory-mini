@@ -19,8 +19,9 @@ def score_record(record: dict, query_tokens: list) -> int:
     return sum(1 for t in query_tokens if t in hay)
 
 
-def recall(records: list, query: str, limit: int = 5, sort: str = "score",
-           exact: bool = False) -> list:
+def recall(
+    records: list, query: str, limit: int = 5, sort: str = "score", exact: bool = False
+) -> list:
     """Return up to `limit` records.
 
     sort="score": best score first, newest first on ties (default).

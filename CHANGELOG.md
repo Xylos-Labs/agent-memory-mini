@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- Enforce ruff formatting in CI (#30).
+
+## [0.2.0] - 2026-12-02
+
 ### Added
 
 - Look up one decision at a point in time with `agent-memory resolve` (#104).
@@ -21,11 +27,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Filter `list` to a rolling window with `--days` (#26).
 - Read one note by ID or unique prefix with `agent-memory show` (#74).
 - Document a session-handoff example, recall filters, and export in the README (#25).
+- Add SECURITY.md and a Code of Conduct, and document a `resolve` example in the README (#106).
+- Add a pre-commit config with ruff and basic hooks (#107).
 
 ### Changed
 
 - Add ruff, mypy, and pytest-cov to the dev extra; CI quality gates now run lint, type checks, and coverage with a 90% fail-under threshold.
 - Measure coverage in the CLI subprocesses too, so `__main__.py` is covered by `pytest --cov`.
+- Run CI on Python 3.10, 3.11, 3.12, and 3.13 with ruff and mypy jobs and a 90% coverage gate.
 
 ### Fixed
 
@@ -44,5 +53,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Validate that `recall --limit` and `list --limit` are positive integers (#21).
 - Run the test suite in CI on Python 3.10, 3.11, and 3.12 (#22).
 
-[Unreleased]: https://github.com/Xylos-Labs/agent-memory-mini/compare/v0.1.0...main
+[Unreleased]: https://github.com/Xylos-Labs/agent-memory-mini/compare/v0.2.0...main
+[0.2.0]: https://github.com/Xylos-Labs/agent-memory-mini/releases/tag/v0.2.0
 [0.1.0]: https://github.com/Xylos-Labs/agent-memory-mini/releases/tag/v0.1.0
