@@ -2,9 +2,10 @@
 
 ## Supported Versions
 
-agent-memory-mini is a small project with a single supported line: the latest
-release on `main`. If you find a vulnerability in an older version, check
-whether it still affects `main` before reporting.
+agent-memory-mini maintains one release line on `main`. See the
+[latest GitHub release](https://github.com/Xylos-Labs/agent-memory-mini/releases/latest) for the current version.
+If you find a vulnerability in an older version, check whether it still affects
+`main` before reporting.
 
 ## Reporting a Vulnerability
 
