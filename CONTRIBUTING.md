@@ -4,6 +4,8 @@ Thanks for helping improve this project. It is a small, CPU-only, offline projec
 
 ## Setup
 
+Use Python 3.10 or newer for the development environment. Check `python --version` before creating the virtual environment below.
+
 ```bash
 git clone https://github.com/Xylos-Labs/agent-memory-mini.git
 cd agent-memory-mini
