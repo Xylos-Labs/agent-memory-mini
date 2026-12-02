@@ -61,6 +61,9 @@ python -m agent_memory tags --session auth
 python -m agent_memory export --out notes.csv
 python -m agent_memory export --session auth --out auth-notes.csv
 
+# Export only notes from the last 30 days
+python -m agent_memory export --days 30 --out recent-notes.csv
+
 # Preserve record fields, including the tags array, as JSON Lines
 python -m agent_memory export --format jsonl --out notes.jsonl
 
