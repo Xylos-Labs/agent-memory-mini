@@ -55,10 +55,10 @@ def test_cli_summary_empty_store(empty_store_dir):
 def test_cli_preview_one_note(tmp_path, command, record_id):
     note = {
         "id": "abc12345",
-      "timestamp": "2026-01-01T00:00:00+00:00",
-      "session": "work",
-      "text": "one note",
-      "tags": ["bug"],
+        "timestamp": "2026-01-01T00:00:00+00:00",
+        "session": "work",
+        "text": "one note",
+        "tags": ["bug"],
     }
     store = tmp_path / "memory.jsonl"
     store.write_text(json.dumps(note) + "\n", encoding="utf-8")
