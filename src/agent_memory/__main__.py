@@ -1,4 +1,4 @@
-"""CLI: remember / recall / list / summary / sessions / forget.
+"""CLI: remember / recall / list / summary / sessions / forget / compact.
 
 Usage:
   python -m agent_memory remember "fixed login bug" --tags bug,auth
@@ -10,6 +10,7 @@ Usage:
   python -m agent_memory forget a1b2c3d4
   python -m agent_memory resolve login.rate_limit --at 2026-12-12 --scope mobile
   python -m agent_memory completion bash > ~/.bash_completion.d/agent-memory
+  python -m agent_memory compact --before 2026-01-01
   python -m agent_memory mcp
 
 Store: JSONL, default .agent-memory/memory.jsonl in the current directory.
@@ -25,6 +26,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 from . import __version__
+from . import compact as compact_mod
 from . import mcp as mcp_mod
 from . import resolve as resolve_mod
 from . import search as search_mod
@@ -615,6 +617,72 @@ def generate_completion(parser, shell: str) -> str:
     raise ValueError(f"unsupported shell {shell!r} (supported: {', '.join(SUPPORTED_SHELLS)})")
 
 
+def cmd_compact(args) -> int:
+    before = _parse_date(args.before, "--before")
+    if before is None:
+        return 2
+    store_path = _store_path(args)
+    archive = compact_mod.archive_path(store_path)
+    records = store_mod.load_all(store_path)
+    plans = compact_mod.plan_groups(records, before, args.group_by)
+    old = compact_mod.old_records(records, before)
+    groups = [
+        {
+            "group": plan["group"],
+            "count": plan["count"],
+            "source_ids": plan["source_ids"],
+            "summary_id": None,
+        }
+        for plan in plans
+    ]
+    if args.dry_run:
+        _print_json(
+            {
+                "before": before.isoformat(),
+                "group_by": args.group_by,
+                "dry_run": True,
+                "groups": groups,
+                "summaries_created": 0,
+                "archived": 0,
+                "deleted_originals": False,
+                "archive_path": str(archive),
+            }
+        )
+        return 0
+    archived = compact_mod.archive_records(archive, old) if old else 0
+    for plan, group in zip(plans, groups):
+        record = store_mod.append(
+            store_path,
+            plan["text"],
+            tags=plan["tags"],
+            session=plan["session"],
+            extra={
+                "compacted_from": plan["source_ids"],
+                "compacted_before": before.isoformat(),
+            },
+        )
+        group["summary_id"] = record["id"]
+    deleted = False
+    if args.delete_originals and old:
+        old_ids = {r.get("id") for r in old}
+        current = store_mod.load_all(store_path)
+        store_mod.write_all(store_path, [r for r in current if r.get("id") not in old_ids])
+        deleted = True
+    _print_json(
+        {
+            "before": before.isoformat(),
+            "group_by": args.group_by,
+            "dry_run": False,
+            "groups": groups,
+            "summaries_created": len(plans),
+            "archived": archived,
+            "deleted_originals": deleted,
+            "archive_path": str(archive),
+        }
+    )
+    return 0
+
+
 def cmd_mcp(args) -> int:
     return mcp_mod.serve(_store_path(args))
 
@@ -796,6 +864,30 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--before", default=None, help="Delete notes dated on or before YYYY-MM-DD.")
     p.add_argument("--yes", action="store_true", help="Confirm bulk deletion without prompting.")
     p.set_defaults(func=cmd_forget)
+
+    p = sub.add_parser("compact", help="Summarise old notes into one note per session or tag.")
+    p.add_argument(
+        "--before",
+        required=True,
+        help="Compact notes dated strictly before YYYY-MM-DD.",
+    )
+    p.add_argument(
+        "--group-by",
+        choices=("session", "tag"),
+        default="session",
+        help="One summary note per session (default) or per tag.",
+    )
+    p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Show what would be compacted, without changing anything.",
+    )
+    p.add_argument(
+        "--delete-originals",
+        action="store_true",
+        help="Remove the originals from the store after archiving them (default: keep them).",
+    )
+    p.set_defaults(func=cmd_compact)
 
     p = sub.add_parser("mcp", help="Serve the store as an MCP server on stdio.")
     p.set_defaults(func=cmd_mcp)

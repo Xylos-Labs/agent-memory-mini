@@ -121,6 +121,15 @@ python -m agent_memory forget a1b2 --dry-run
 # Delete by id (or unique prefix)
 python -m agent_memory forget a1b2c3d4
 
+# Preview compacting notes dated before a date (changes nothing)
+python -m agent_memory compact --before 2026-01-01 --dry-run
+
+# Summarise old notes into one note per session and archive the originals
+python -m agent_memory compact --before 2026-01-01
+
+# One summary note per tag instead, and remove the originals from the store
+python -m agent_memory compact --before 2026-01-01 --group-by tag --delete-originals
+
 # Record a decision with when it was received and when it takes effect
 python -m agent_memory remember "5" --policy-key login.rate_limit --scope all
 python -m agent_memory remember "3" --policy-key login.rate_limit --scope mobile \
@@ -195,6 +204,8 @@ claude mcp add agent-memory -- agent-memory mcp
 
 **Summary.** Counts by tag, by session and by UTC day for the last N days (default 7), plus the 5 newest notes. It never invents content.
 
+**Compact.** `compact --before DATE` summarises notes dated strictly before the date (a note dated on the date itself is kept) into one extractive summary note per session, or per tag with `--group-by tag`. Each summary note lists the note texts it covers and records their ids in its text and in a `compacted_from` field, and it carries the `compacted` tag. The originals are copied to an archive file next to the store (`memory.archive.jsonl` for the default store) and stay in the live store unless `--delete-originals` is passed, so nothing is lost either way. `--dry-run` prints what would be compacted and changes nothing.
+
 **Resolve.** `resolve <policy_key>` answers "what did we know on this date, for this app, at that time?" A decision note carries `recorded_at` (set automatically when the note is stored, never changed by `remember --date`), `effective_from` (when it takes effect, defaults to `recorded_at`), an optional `valid_until`, a `scope` (`mobile`, `web`, or `all`), and an optional `supersedes` id. `resolve` only trusts notes with these fields, picks the applicable note with the latest `effective_from`, and returns its text plus `source_id`. `--as-of` limits the evidence to what was recorded by that time. If two applicable notes conflict it returns `ambiguous` with both notes; if none applies it returns `insufficient_evidence`.
 
 ## Why use it: agent handoff in 30 seconds
@@ -216,7 +227,7 @@ The file is plain JSONL, so the next agent (or you) can read it with `cat`, `gre
 ## Project layout
 
 ```
-src/agent_memory/   package: store (JSONL), search (keyword), summary (counts), CLI
+src/agent_memory/   package: store (JSONL), search (keyword), summary (counts), compact, CLI
 tests/              pytest: store, search, CLI subprocess
 ```
 
