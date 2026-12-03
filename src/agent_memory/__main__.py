@@ -25,6 +25,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 from . import __version__
+from . import gitsync as gitsync_mod
 from . import mcp as mcp_mod
 from . import resolve as resolve_mod
 from . import search as search_mod
@@ -45,6 +46,24 @@ def _store_path(args) -> Path:
 
 def _print_json(obj) -> None:
     print(json.dumps(obj, indent=2, ensure_ascii=False))
+
+
+def _short_text(text: str, limit: int = 60) -> str:
+    """One line of *text*, truncated, for a commit message."""
+    single = " ".join((text or "").split())
+    return single if len(single) <= limit else single[: limit - 3] + "..."
+
+
+def _maybe_commit_store(store_path: Path, message: str) -> None:
+    """Commit the store after a write when it is git-backed.
+
+    A failed commit never loses the note: the write already happened, so
+    only a warning is printed and the user can commit by hand or sync.
+    """
+    try:
+        gitsync_mod.commit_store(store_path, message)
+    except gitsync_mod.GitError as exc:
+        print(f"warning: could not commit memory store: {exc}", file=sys.stderr)
 
 
 def _parse_moment(value: str, flag: str) -> str | None:
@@ -124,6 +143,7 @@ def cmd_remember(args) -> int:
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    _maybe_commit_store(_store_path(args), f"remember {record['id']}: {_short_text(text)}")
     _print_json(record)
     return 0
 
@@ -145,6 +165,9 @@ def cmd_resolve(args) -> int:
 
 def cmd_init(args) -> int:
     store_path = _store_path(args)
+    if args.remote and not args.git:
+        print("error: --remote needs --git", file=sys.stderr)
+        return 2
     if args.force:
         records = store_mod.load_all(store_path)
         count = len(records)
@@ -154,9 +177,33 @@ def cmd_init(args) -> int:
             return 0
         store_mod.write_all(store_path, [])
         print(f"Cleared {count} {noun}.")
+        if args.git:
+            return _cmd_init_git(args, store_path, "Clear memory store")
         return 0
     store_mod.initialize(store_path)
+    if args.git:
+        return _cmd_init_git(args, store_path, "Initial memory store")
     print(f"Store ready at {store_path}")
+    return 0
+
+
+def _cmd_init_git(args, store_path: Path, message: str) -> int:
+    """Set up git backing for the store; *message* is used when a commit is made."""
+    try:
+        gitsync_mod.init_git(store_path, remote=args.remote, message=message)
+    except gitsync_mod.GitError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(f"Store ready at {store_path} (git-backed)")
+    return 0
+
+
+def cmd_sync(args) -> int:
+    try:
+        print(gitsync_mod.sync_store(_store_path(args)))
+    except gitsync_mod.GitError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -404,6 +451,7 @@ def cmd_forget(args) -> int:
         store_mod.write_all(store_path, keep)
         noun = "note" if matches == 1 else "notes"
         print(f"Deleted {matches} {noun}.")
+        _maybe_commit_store(store_path, f"forget notes before {cutoff.isoformat()}")
         return 0
     if not args.record_id:
         print("error: forget requires a record_id or --before", file=sys.stderr)
@@ -412,6 +460,7 @@ def cmd_forget(args) -> int:
         return cmd_show(args)
     if store_mod.delete(_store_path(args), args.record_id):
         print(f"forgot {args.record_id}")
+        _maybe_commit_store(_store_path(args), f"forget {args.record_id}")
         return 0
     print(f"error: no record with id {args.record_id}", file=sys.stderr)
     return 2
@@ -647,7 +696,22 @@ def build_parser() -> argparse.ArgumentParser:
         help="Clear all notes in the store (preview only, unless --yes is given).",
     )
     p.add_argument("--yes", action="store_true", help="Confirm clearing the store with --force.")
+    p.add_argument(
+        "--git",
+        action="store_true",
+        help="Keep the store in a git repo (created in the store directory) "
+        "and commit every write.",
+    )
+    p.add_argument(
+        "--remote",
+        default=None,
+        help="Remote URL for the git-backed store, e.g. a bare repo path "
+        "or git@github.com:user/memory.git (needs --git).",
+    )
     p.set_defaults(func=cmd_init)
+
+    p = sub.add_parser("sync", help="Pull and push a git-backed store (needs init --git).")
+    p.set_defaults(func=cmd_sync)
 
     p = sub.add_parser("remember", help="Save a note.")
     p.add_argument("text", nargs="?", default=None)

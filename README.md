@@ -29,6 +29,10 @@ pip install -e ".[dev]"
 # Create the store (optional: `remember` creates it on first use)
 python -m agent_memory init
 
+# Keep the store in a git repo and sync it to a remote (see Git-backed sync)
+python -m agent_memory init --git --remote /path/to/remote.git
+python -m agent_memory sync
+
 # Clear all notes: preview first, then confirm (plain `init` never deletes notes)
 python -m agent_memory init --force
 python -m agent_memory init --force --yes
@@ -185,9 +189,26 @@ claude mcp add agent-memory -- agent-memory mcp
 }
 ```
 
+## Git-backed sync
+
+Memory should follow you across machines. Git is the sync transport, and history comes free:
+
+```bash
+# On the first machine: keep the store in a git repo, one commit per write
+python -m agent_memory init --git --remote /path/to/remote.git
+python -m agent_memory remember "decided: use sqlite for the prototype"
+python -m agent_memory sync   # pulls, then pushes
+
+# On the second machine: clone the store as .agent-memory and sync
+git clone /path/to/remote.git .agent-memory
+python -m agent_memory sync
+```
+
+The repo lives in the store's directory (`.agent-memory/` for the default store), and only the store file is ever committed, so a store inside a project repo never commits into that project. Every write commits: `remember`, `forget`, `init --force --yes`, and the MCP `remember` tool each create one commit. If a commit fails (for example git was removed after setup) the note is still saved and a warning is printed. `sync` commits any uncommitted store change, fetches `origin`, fast-forwards when one side is ahead, and when both sides added notes it merges them (notes are matched by id, a note deleted on one side stays deleted). If the same note was edited differently on both sides, sync stops with a clear conflict error naming the note id and leaves the local notes untouched, so nothing is silently overwritten; resolve it by hand with git and sync again. Without a remote, `sync` says so instead of failing obscurely. If `user.name` / `user.email` are not set anywhere, the store repo gets a local identity of `agent-memory` / `agent-memory@localhost` so auto-commits work out of the box. Git must be installed: without it, `init --git` and `sync` fail with a clear error. Stdlib only, no new dependency.
+
 ## How it works
 
-**Store.** Default `.agent-memory/memory.jsonl` in the current directory. Override with `--store PATH` or `AGENT_MEMORY_STORE`. Each record has `id`, `timestamp`, `session`, `text`, `tags`. See [STORE.md](STORE.md) for the full file format. `init --force` without `--yes` only previews how many notes would be cleared; add `--yes` to clear them. Plain `init` never deletes notes.
+**Store.** Default `.agent-memory/memory.jsonl` in the current directory. Override with `--store PATH` or `AGENT_MEMORY_STORE`. Each record has `id`, `timestamp`, `session`, `text`, `tags`. See [STORE.md](STORE.md) for the full file format. `init --force` without `--yes` only previews how many notes would be cleared; add `--yes` to clear them. Plain `init` never deletes notes. With `init --git`, the store is git-backed: the repo lives in the store directory, every write commits, and `sync` pulls and pushes it (see Git-backed sync).
 
 **List date range.** `--after` and `--before` include their boundary dates, using each note's UTC day. Use either flag alone or both together; they combine with the other filters before `--limit` and `--reverse`.
 
@@ -216,8 +237,9 @@ The file is plain JSONL, so the next agent (or you) can read it with `cat`, `gre
 ## Project layout
 
 ```
-src/agent_memory/   package: store (JSONL), search (keyword), summary (counts), CLI
-tests/              pytest: store, search, CLI subprocess
+src/agent_memory/   package: store (JSONL), search (keyword), summary (counts),
+                resolve (decisions), gitsync (git sync), mcp (MCP server), CLI
+tests/              pytest: store, search, resolve, CLI subprocess, MCP client, git sync
 ```
 
 ## Contributors

@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - Serve the store as an MCP server with `agent-memory mcp`, exposing remember, recall, resolve, list and summary as tools over stdio (#113).
+- Git-backed sync: `init --git` keeps the store in a git repo with one commit per write, and `agent-memory sync` pulls and pushes it to a remote, merging notes added on both sides and reporting a same-note edit as a conflict instead of overwriting it (#118).
 
 ## [0.3.0] - 2026-12-03
 
