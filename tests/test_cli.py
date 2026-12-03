@@ -2057,6 +2057,8 @@ def test_cli_init_force_yes_encrypt_on_plain_store(tmp_path, monkeypatch):
     result = _run(tmp_path, "count", input_text="")
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == {"count": 0}
+
+
 def test_cli_export_handoff_content(tmp_path):
     _run(tmp_path, "remember", "use sqlite for the prototype", "--tags", "decision,db")
     _run(
