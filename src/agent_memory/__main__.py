@@ -11,13 +11,19 @@ Usage:
   python -m agent_memory resolve login.rate_limit --at 2026-12-12 --scope mobile
   python -m agent_memory completion bash > ~/.bash_completion.d/agent-memory
   python -m agent_memory mcp
+  python -m agent_memory init --encrypt
+  python -m agent_memory encrypt
+  python -m agent_memory decrypt
 
 Store: JSONL, default .agent-memory/memory.jsonl in the current directory.
-Override with --store PATH or AGENT_MEMORY_STORE.
+Override with --store PATH or AGENT_MEMORY_STORE. An encrypted store
+needs its passphrase: set AGENT_MEMORY_PASSPHRASE, or run in a terminal
+and answer the prompt. See crypto.py for how encryption works.
 """
 
 import argparse
 import csv
+import getpass
 import json
 import os
 import sys
@@ -25,6 +31,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 from . import __version__
+from . import crypto as crypto_mod
 from . import mcp as mcp_mod
 from . import resolve as resolve_mod
 from . import search as search_mod
@@ -32,6 +39,90 @@ from . import store as store_mod
 from . import summary as summary_mod
 
 DEFAULT_STORE = Path(".agent-memory") / "memory.jsonl"
+PASSPHRASE_ENV = "AGENT_MEMORY_PASSPHRASE"
+
+
+class _NeedsExit(Exception):
+    """Internal: stop the command with this exit code (error already printed)."""
+
+    def __init__(self, code: int = 2):
+        super().__init__()
+        self.code = code
+
+
+def _env_passphrase() -> str | None:
+    """Passphrase from the environment, or None when it is not set."""
+    value = os.environ.get(PASSPHRASE_ENV, "")
+    return value if value else None
+
+
+def _prompt_passphrase(prompt: str) -> str | None:
+    """Prompt once with getpass; None when stdin is not a terminal."""
+    try:
+        is_tty = sys.stdin.isatty()
+    except (AttributeError, ValueError):
+        is_tty = False
+    if not is_tty:
+        return None
+    try:
+        return getpass.getpass(prompt)
+    except (EOFError, KeyboardInterrupt):
+        return None
+
+
+def _passphrase_for(store_path: Path) -> str | None:
+    """Passphrase to unlock *store_path*, or None for a plain store.
+
+    An encrypted store uses AGENT_MEMORY_PASSPHRASE when set, else prompts
+    on a terminal. When neither is available, prints an error and raises
+    _NeedsExit.
+    """
+    if not store_mod.is_encrypted(store_path):
+        return None
+    env = _env_passphrase()
+    if env is not None:
+        return env
+    value = _prompt_passphrase("Passphrase for the encrypted store: ")
+    if value is None:
+        print(
+            "error: store is encrypted; set AGENT_MEMORY_PASSPHRASE or run in a terminal",
+            file=sys.stderr,
+        )
+        raise _NeedsExit(2)
+    if value == "":
+        print("error: passphrase must not be empty", file=sys.stderr)
+        raise _NeedsExit(2)
+    return value
+
+
+def _new_passphrase() -> str:
+    """Passphrase for a store being encrypted now.
+
+    AGENT_MEMORY_PASSPHRASE when set, else prompt twice on a terminal and
+    require the two entries to match. Prints an error and raises _NeedsExit
+    when neither is available, the passphrase is empty, or the entries differ.
+    """
+    env = _env_passphrase()
+    if env is not None:
+        return env
+    first = _prompt_passphrase("New passphrase for the store: ")
+    if first is None:
+        print(
+            "error: set AGENT_MEMORY_PASSPHRASE or run in a terminal to choose a passphrase",
+            file=sys.stderr,
+        )
+        raise _NeedsExit(2)
+    if first == "":
+        print("error: passphrase must not be empty", file=sys.stderr)
+        raise _NeedsExit(2)
+    second = _prompt_passphrase("Repeat the passphrase: ")
+    if second is None:
+        print("error: passphrase entry cancelled", file=sys.stderr)
+        raise _NeedsExit(2)
+    if second != first:
+        print("error: passphrases do not match", file=sys.stderr)
+        raise _NeedsExit(2)
+    return first
 
 
 def _store_path(args) -> Path:
@@ -64,6 +155,8 @@ def _parse_moment(value: str, flag: str) -> str | None:
 
 
 def cmd_remember(args) -> int:
+    store_path = _store_path(args)
+    passphrase = _passphrase_for(store_path)
     if args.stdin and args.text is not None:
         print("error: --stdin cannot be used with a text argument", file=sys.stderr)
         return 2
@@ -103,14 +196,14 @@ def cmd_remember(args) -> int:
             return 2
     supersedes = None
     if args.supersedes:
-        target = store_mod.find(_store_path(args), args.supersedes)
+        target = store_mod.find(store_path, args.supersedes, passphrase=passphrase)
         if target is None:
             print(f"error: no unique note with id {args.supersedes!r}", file=sys.stderr)
             return 2
         supersedes = target["id"]
     try:
         record = store_mod.append(
-            _store_path(args),
+            store_path,
             text,
             tags=args.tags.split(",") if args.tags else [],
             session=args.session,
@@ -120,6 +213,7 @@ def cmd_remember(args) -> int:
             effective_from=effective_from,
             valid_until=valid_until,
             supersedes=supersedes,
+            passphrase=passphrase,
         )
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -138,7 +232,7 @@ def cmd_resolve(args) -> int:
         as_of = _parse_moment(args.as_of, "--as-of")
         if as_of is None:
             return 2
-    records = store_mod.load_all(_store_path(args))
+    records = store_mod.load_all(_store_path(args), passphrase=_passphrase_for(_store_path(args)))
     _print_json(resolve_mod.resolve(records, args.policy_key, at=at, scope=args.scope, as_of=as_of))
     return 0
 
@@ -146,17 +240,59 @@ def cmd_resolve(args) -> int:
 def cmd_init(args) -> int:
     store_path = _store_path(args)
     if args.force:
-        records = store_mod.load_all(store_path)
+        passphrase = _passphrase_for(store_path)
+        records = store_mod.load_all(store_path, passphrase=passphrase)
         count = len(records)
         noun = "note" if count == 1 else "notes"
         if not args.yes:
             print(f"Would clear {count} {noun}. Re-run with --yes to clear.")
             return 0
-        store_mod.write_all(store_path, [])
+        store_mod.write_all(store_path, [], passphrase=passphrase)
         print(f"Cleared {count} {noun}.")
+        if not args.encrypt:
+            return 0
+        if store_mod.is_encrypted(store_path):
+            # The store is encrypted, so a passphrase was resolved above.
+            assert passphrase is not None
+            store_mod.decrypt_store(store_path, passphrase)
+        # Fall through to encrypt the now-empty plain store below.
+    if args.encrypt:
+        if store_mod.is_encrypted(store_path):
+            print(f"Store is already encrypted at {store_path}")
+            return 0
+        passphrase = _new_passphrase()
+        if store_path.exists() and store_path.stat().st_size > 0:
+            store_mod.encrypt_store(store_path, passphrase)
+        else:
+            store_mod.initialize(store_path, passphrase=passphrase)
+        print(f"Encrypted store ready at {store_path}")
         return 0
     store_mod.initialize(store_path)
     print(f"Store ready at {store_path}")
+    return 0
+
+
+def cmd_encrypt(args) -> int:
+    store_path = _store_path(args)
+    if store_mod.is_encrypted(store_path):
+        print(f"error: store is already encrypted at {store_path}", file=sys.stderr)
+        return 2
+    passphrase = _new_passphrase()
+    store_mod.encrypt_store(store_path, passphrase)
+    print(f"Store encrypted at {store_path}")
+    return 0
+
+
+def cmd_decrypt(args) -> int:
+    store_path = _store_path(args)
+    if not store_mod.is_encrypted(store_path):
+        print(f"error: store is not encrypted at {store_path}", file=sys.stderr)
+        return 2
+    passphrase = _passphrase_for(store_path)
+    # The store is encrypted, so a passphrase was resolved above.
+    assert passphrase is not None
+    store_mod.decrypt_store(store_path, passphrase)
+    print(f"Store decrypted at {store_path}")
     return 0
 
 
@@ -188,7 +324,7 @@ def cmd_recall(args) -> int:
         before = _parse_date(args.before, "--before")
         if before is None:
             return 2
-    records = store_mod.load_all(_store_path(args))
+    records = store_mod.load_all(_store_path(args), passphrase=_passphrase_for(_store_path(args)))
     if args.session:
         records = [r for r in records if r.get("session") == args.session]
     if args.tag:
@@ -219,7 +355,7 @@ def cmd_list(args) -> int:
         before = _parse_date(args.before, "--before")
         if before is None:
             return 2
-    records = store_mod.load_all(_store_path(args))
+    records = store_mod.load_all(_store_path(args), passphrase=_passphrase_for(_store_path(args)))
     if args.session:
         records = [r for r in records if r.get("session") == args.session]
     if args.tag:
@@ -240,7 +376,7 @@ def cmd_summary(args) -> int:
     if args.top is not None and args.top < 1:
         print("error: --top must be a positive integer", file=sys.stderr)
         return 2
-    records = store_mod.load_all(_store_path(args))
+    records = store_mod.load_all(_store_path(args), passphrase=_passphrase_for(_store_path(args)))
     if args.session:
         records = [r for r in records if r.get("session") == args.session]
     _print_json(summary_mod.summarise(records, days=args.days, top=args.top))
@@ -251,7 +387,7 @@ def cmd_count(args) -> int:
     if args.days is not None and args.days < 1:
         print("error: --days must be a positive integer", file=sys.stderr)
         return 2
-    records = store_mod.load_all(_store_path(args))
+    records = store_mod.load_all(_store_path(args), passphrase=_passphrase_for(_store_path(args)))
     if args.session:
         records = [r for r in records if r.get("session") == args.session]
     if args.tag:
@@ -264,7 +400,7 @@ def cmd_count(args) -> int:
 
 
 def cmd_sessions(args) -> int:
-    records = store_mod.load_all(_store_path(args))
+    records = store_mod.load_all(_store_path(args), passphrase=_passphrase_for(_store_path(args)))
     counts = summary_mod.count_sessions(records)
     if args.sort == "count":
         counts = dict(sorted(counts.items(), key=lambda item: (-item[1], item[0])))
@@ -275,7 +411,7 @@ def cmd_sessions(args) -> int:
 
 
 def cmd_tags(args) -> int:
-    records = store_mod.load_all(_store_path(args))
+    records = store_mod.load_all(_store_path(args), passphrase=_passphrase_for(_store_path(args)))
     if args.session:
         records = [r for r in records if r.get("session") == args.session]
     counts = summary_mod.count_tags(records)
@@ -303,7 +439,7 @@ def cmd_export(args) -> int:
         before = _parse_date(args.before, "--before")
         if before is None:
             return 2
-    records = store_mod.load_all(_store_path(args))
+    records = store_mod.load_all(_store_path(args), passphrase=_passphrase_for(_store_path(args)))
     if args.session:
         records = [r for r in records if r.get("session") == args.session]
     if args.tag:
@@ -365,7 +501,9 @@ def _export_records(args, records, out, columns) -> int:
 
 
 def cmd_show(args) -> int:
-    record = store_mod.find(_store_path(args), args.record_id)
+    record = store_mod.find(
+        _store_path(args), args.record_id, passphrase=_passphrase_for(_store_path(args))
+    )
     if record is None:
         print(f"error: no unique note with id {args.record_id!r}", file=sys.stderr)
         return 2
@@ -385,7 +523,8 @@ def cmd_forget(args) -> int:
         if cutoff is None:
             return 2
         store_path = _store_path(args)
-        records = store_mod.load_all(store_path)
+        passphrase = _passphrase_for(store_path)
+        records = store_mod.load_all(store_path, passphrase=passphrase)
         keep = []
         matches = 0
         for r in records:
@@ -401,7 +540,7 @@ def cmd_forget(args) -> int:
                 "Re-run with --yes to delete."
             )
             return 0
-        store_mod.write_all(store_path, keep)
+        store_mod.write_all(store_path, keep, passphrase=passphrase)
         noun = "note" if matches == 1 else "notes"
         print(f"Deleted {matches} {noun}.")
         return 0
@@ -410,7 +549,9 @@ def cmd_forget(args) -> int:
         return 2
     if args.dry_run:
         return cmd_show(args)
-    if store_mod.delete(_store_path(args), args.record_id):
+    if store_mod.delete(
+        _store_path(args), args.record_id, passphrase=_passphrase_for(_store_path(args))
+    ):
         print(f"forgot {args.record_id}")
         return 0
     print(f"error: no record with id {args.record_id}", file=sys.stderr)
@@ -616,7 +757,9 @@ def generate_completion(parser, shell: str) -> str:
 
 
 def cmd_mcp(args) -> int:
-    return mcp_mod.serve(_store_path(args))
+    # Stdio is the MCP protocol channel, so the MCP server can never prompt:
+    # an encrypted store is unlocked only from AGENT_MEMORY_PASSPHRASE.
+    return mcp_mod.serve(_store_path(args), passphrase=_env_passphrase())
 
 
 def cmd_completion(args) -> int:
@@ -647,7 +790,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="Clear all notes in the store (preview only, unless --yes is given).",
     )
     p.add_argument("--yes", action="store_true", help="Confirm clearing the store with --force.")
+    p.add_argument(
+        "--encrypt",
+        action="store_true",
+        help="Encrypt the store with a passphrase (prompts, or set AGENT_MEMORY_PASSPHRASE).",
+    )
     p.set_defaults(func=cmd_init)
+
+    p = sub.add_parser("encrypt", help="Encrypt a plain store with a passphrase.")
+    p.set_defaults(func=cmd_encrypt)
+
+    p = sub.add_parser("decrypt", help="Decrypt an encrypted store back to plain JSONL.")
+    p.set_defaults(func=cmd_decrypt)
 
     p = sub.add_parser("remember", help="Save a note.")
     p.add_argument("text", nargs="?", default=None)
@@ -809,7 +963,19 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
-    return args.func(args)
+    try:
+        return args.func(args)
+    except _NeedsExit as exc:
+        return exc.code
+    except store_mod.EncryptedStoreError:
+        print(
+            "error: store is encrypted; set AGENT_MEMORY_PASSPHRASE or run in a terminal",
+            file=sys.stderr,
+        )
+        return 2
+    except crypto_mod.DecryptionError:
+        print("error: wrong passphrase for the encrypted store", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

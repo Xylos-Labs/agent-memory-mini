@@ -58,6 +58,12 @@ Older notes written before `recorded_at` existed may lack that field. `resolve` 
 
 A line that is not valid JSON makes the whole store fail to load: loading stops with an error and no records are returned, so every command that reads the store fails until the line is fixed. There is no partial load and no skipped bad line. Loading checks only that each line is valid JSON, not the field types or values, so a well-formed line with a wrong field type still loads.
 
+## Encrypted stores
+
+`init --encrypt` or `encrypt` turns the store into one line: a JSON envelope holding base64 fields (`format`, `kdf`, `iterations`, `salt`, `nonce`, `ciphertext`, `tag`). The note text, tags, sessions and ids are inside the ciphertext, so the file is not readable as plain JSONL; only the size and the fact that it is encrypted are visible. `decrypt` turns it back into plain JSONL. See `src/agent_memory/crypto.py` for the construction (PBKDF2-HMAC-SHA256 key derivation, HMAC-SHA256 counter-mode encryption, encrypt-then-MAC authentication) and its limits: it is not AES, there is no passphrase recovery, and a wrong passphrase fails before anything is written, so the file is never corrupted by a bad unlock attempt.
+
+An encrypted store needs its passphrase for every command: `AGENT_MEMORY_PASSPHRASE` when set, else an interactive prompt. Without either, commands fail with exit code 2. A plain store never asks for a passphrase, and no command silently changes a store from encrypted to plain or back: writing an encrypted store without a passphrase is refused, and encrypting or decrypting is only done by `init --encrypt`, `encrypt` or `decrypt`.
+
 To fix a bad line, open the file, find the line the error points to, and either correct the JSON or delete the line. Keep a backup copy of the file before editing, so a mistake can be undone.
 
 ## Hand-editing

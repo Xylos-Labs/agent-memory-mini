@@ -7,6 +7,11 @@ so a client can parse every line as a response.
 
 Tools: remember, recall, resolve, list, summary. Each tool mirrors the
 matching CLI command and returns the same JSON the CLI prints.
+
+An encrypted store works over MCP only when the passphrase is available
+without prompting: set AGENT_MEMORY_PASSPHRASE before starting the server.
+Stdio is the protocol channel, so the server can never prompt for it; a
+tool call on a locked store returns an error instead.
 """
 
 import json
@@ -16,6 +21,7 @@ from pathlib import Path
 from typing import TextIO
 
 from . import __version__
+from . import crypto as crypto_mod
 from . import resolve as resolve_mod
 from . import search as search_mod
 from . import store as store_mod
@@ -101,7 +107,7 @@ def _apply_filters(records, args):
     return records
 
 
-def _tool_remember(store_path, args):
+def _tool_remember(store_path, args, passphrase=None):
     text = args.get("text")
     if not isinstance(text, str) or not text.strip():
         raise ToolError("remember requires text")
@@ -125,7 +131,7 @@ def _tool_remember(store_path, args):
         )
     supersedes = None
     if supersedes_arg:
-        target = store_mod.find(store_path, supersedes_arg)
+        target = store_mod.find(store_path, supersedes_arg, passphrase=passphrase)
         if target is None:
             raise ToolError(f"no unique note with id {supersedes_arg!r}")
         supersedes = target["id"]
@@ -141,12 +147,13 @@ def _tool_remember(store_path, args):
             effective_from=effective_from,
             valid_until=valid_until,
             supersedes=supersedes,
+            passphrase=passphrase,
         )
     except ValueError as exc:
         raise ToolError(str(exc)) from None
 
 
-def _tool_recall(store_path, args):
+def _tool_recall(store_path, args, passphrase=None):
     query = args.get("query")
     if not isinstance(query, str):
         raise ToolError("recall requires a query string")
@@ -164,14 +171,14 @@ def _tool_recall(store_path, args):
     if sort not in ("score", "recency"):
         raise ToolError("--sort must be 'score' or 'recency'")
     exact = _as_bool(args.get("exact", False), "--exact")
-    records = _apply_filters(store_mod.load_all(store_path), args)
+    records = _apply_filters(store_mod.load_all(store_path, passphrase=passphrase), args)
     if days is not None:
         records = summary_mod.recent_records(records, days)
     records = summary_mod.filter_by_date(records, after, before)
     return search_mod.recall(records, query, limit=limit, sort=sort, exact=exact)
 
 
-def _tool_list(store_path, args):
+def _tool_list(store_path, args, passphrase=None):
     limit = _as_int(args.get("limit", 10), "--limit")
     days = args.get("days")
     if days is not None:
@@ -183,7 +190,7 @@ def _tool_list(store_path, args):
     if args.get("before") is not None:
         before = _parse_day(args["before"], "--before")
     reverse = _as_bool(args.get("reverse", False), "--reverse")
-    records = _apply_filters(store_mod.load_all(store_path), args)
+    records = _apply_filters(store_mod.load_all(store_path, passphrase=passphrase), args)
     if days is not None:
         records = summary_mod.recent_records(records, days)
     records = summary_mod.filter_by_date(records, after, before)
@@ -191,19 +198,19 @@ def _tool_list(store_path, args):
     return selected if reverse else selected[::-1]
 
 
-def _tool_summary(store_path, args):
+def _tool_summary(store_path, args, passphrase=None):
     days = _as_int(args.get("days", 7), "--days")
     top = args.get("top")
     if top is not None:
         top = _as_int(top, "--top")
-    records = store_mod.load_all(store_path)
+    records = store_mod.load_all(store_path, passphrase=passphrase)
     session = _as_str(args.get("session"), "--session")
     if session is not None:
         records = [r for r in records if r.get("session") == session]
     return summary_mod.summarise(records, days=days, top=top)
 
 
-def _tool_resolve(store_path, args):
+def _tool_resolve(store_path, args, passphrase=None):
     policy_key = args.get("policy_key")
     if not isinstance(policy_key, str) or not policy_key.strip():
         raise ToolError("resolve requires a policy_key string")
@@ -214,7 +221,7 @@ def _tool_resolve(store_path, args):
     if args.get("as_of") is not None:
         as_of = _parse_moment(args["as_of"], "--as-of")
     scope = _as_str(args.get("scope"), "--scope") or "all"
-    records = store_mod.load_all(store_path)
+    records = store_mod.load_all(store_path, passphrase=passphrase)
     return resolve_mod.resolve(records, policy_key, at=at, scope=scope, as_of=as_of)
 
 
@@ -401,7 +408,7 @@ def _params(request):
     return params if isinstance(params, dict) else {}
 
 
-def _handle(store_path, request):
+def _handle(store_path, request, passphrase=None):
     """Handle one decoded JSON-RPC message. Returns a response dict or None."""
     if not isinstance(request, dict):
         return _error(None, -32600, "Invalid Request")
@@ -437,8 +444,13 @@ def _handle(store_path, request):
         if not isinstance(arguments, dict):
             return _error(request_id, -32602, "tool arguments must be an object")
         try:
-            result = handler(store_path, arguments)
+            result = handler(store_path, arguments, passphrase)
         except ToolError as exc:
+            return _result(
+                request_id,
+                {"content": [{"type": "text", "text": str(exc)}], "isError": True},
+            )
+        except (store_mod.EncryptedStoreError, crypto_mod.DecryptionError) as exc:
             return _result(
                 request_id,
                 {"content": [{"type": "text", "text": str(exc)}], "isError": True},
@@ -458,8 +470,17 @@ def _write(out_stream, response) -> None:
     out_stream.flush()
 
 
-def serve(store_path: Path, stdin: TextIO | None = None, stdout: TextIO | None = None) -> int:
-    """Serve MCP over stdio until EOF. Returns 0."""
+def serve(
+    store_path: Path,
+    stdin: TextIO | None = None,
+    stdout: TextIO | None = None,
+    passphrase: str | None = None,
+) -> int:
+    """Serve MCP over stdio until EOF. Returns 0.
+
+    `passphrase` unlocks an encrypted store; without it, tool calls on an
+    encrypted store fail with an error instead of prompting.
+    """
     in_stream = stdin if stdin is not None else sys.stdin
     out_stream = stdout if stdout is not None else sys.stdout
     for raw_line in in_stream:
@@ -471,7 +492,7 @@ def serve(store_path: Path, stdin: TextIO | None = None, stdout: TextIO | None =
         except json.JSONDecodeError:
             _write(out_stream, _error(None, -32700, "Parse error"))
             continue
-        response = _handle(store_path, request)
+        response = _handle(store_path, request, passphrase)
         if response is not None:
             _write(out_stream, response)
     return 0

@@ -64,3 +64,135 @@ def test_append_plain_note_has_no_decision_fields(tmp_path):
     assert "policy_key" not in r
     assert "scope" not in r
     assert "effective_from" not in r
+
+
+# --- Encryption -----------------------------------------------------------
+
+PASS = "correct horse battery staple"
+
+
+@pytest.fixture
+def fast_kdf(monkeypatch):
+    monkeypatch.setattr("agent_memory.crypto.PBKDF2_ITERATIONS", 1000)
+
+
+def test_encrypted_append_and_load(tmp_path, fast_kdf):
+    p = tmp_path / "memory.jsonl"
+    store_mod.initialize(p, passphrase=PASS)
+    assert store_mod.is_encrypted(p)
+    assert store_mod.load_all(p, passphrase=PASS) == []
+    r1 = store_mod.append(p, "fixed login bug", tags=["bug"], passphrase=PASS)
+    r2 = store_mod.append(p, "second note", passphrase=PASS)
+    assert store_mod.load_all(p, passphrase=PASS) == [r1, r2]
+    raw = p.read_text(encoding="utf-8")
+    assert "fixed login bug" not in raw
+    assert "second note" not in raw
+    assert "agent-memory-encrypted-v1" in raw
+
+
+def test_load_encrypted_without_passphrase_raises(tmp_path, fast_kdf):
+    p = tmp_path / "memory.jsonl"
+    store_mod.initialize(p, passphrase=PASS)
+    store_mod.append(p, "fixed login bug", passphrase=PASS)
+    with pytest.raises(store_mod.EncryptedStoreError):
+        store_mod.load_all(p)
+
+
+def test_load_encrypted_wrong_passphrase_leaves_file_unchanged(tmp_path, fast_kdf):
+    p = tmp_path / "memory.jsonl"
+    store_mod.initialize(p, passphrase=PASS)
+    store_mod.append(p, "fixed login bug", passphrase=PASS)
+    before = p.read_bytes()
+    with pytest.raises(store_mod.crypto_mod.DecryptionError):
+        store_mod.load_all(p, passphrase="wrong passphrase")
+    assert p.read_bytes() == before
+
+
+def test_append_to_encrypted_without_passphrase_raises(tmp_path, fast_kdf):
+    p = tmp_path / "memory.jsonl"
+    store_mod.initialize(p, passphrase=PASS)
+    with pytest.raises(store_mod.EncryptedStoreError):
+        store_mod.append(p, "fixed login bug")
+
+
+def test_write_all_without_passphrase_refuses_encrypted_store(tmp_path, fast_kdf):
+    p = tmp_path / "memory.jsonl"
+    store_mod.initialize(p, passphrase=PASS)
+    store_mod.append(p, "fixed login bug", passphrase=PASS)
+    before = p.read_bytes()
+    with pytest.raises(store_mod.EncryptedStoreError):
+        store_mod.write_all(p, [])
+    assert p.read_bytes() == before
+
+
+def test_find_and_delete_on_encrypted_store(tmp_path, fast_kdf):
+    p = tmp_path / "memory.jsonl"
+    store_mod.initialize(p, passphrase=PASS)
+    r1 = store_mod.append(p, "one", passphrase=PASS)
+    store_mod.append(p, "two", passphrase=PASS)
+    assert store_mod.find(p, r1["id"], passphrase=PASS) == r1
+    with pytest.raises(store_mod.EncryptedStoreError):
+        store_mod.find(p, r1["id"])
+    assert store_mod.delete(p, r1["id"], passphrase=PASS) is True
+    assert store_mod.is_encrypted(p)
+    assert [r["text"] for r in store_mod.load_all(p, passphrase=PASS)] == ["two"]
+
+
+def test_encrypt_and_decrypt_store_round_trip(tmp_path, fast_kdf):
+    p = tmp_path / "memory.jsonl"
+    store_mod.append(p, "fixed login bug")
+    store_mod.append(p, "second note")
+    store_mod.encrypt_store(p, PASS)
+    assert store_mod.is_encrypted(p)
+    assert "fixed login bug" not in p.read_text(encoding="utf-8")
+    assert [r["text"] for r in store_mod.load_all(p, passphrase=PASS)] == [
+        "fixed login bug",
+        "second note",
+    ]
+    store_mod.decrypt_store(p, PASS)
+    assert not store_mod.is_encrypted(p)
+    assert [r["text"] for r in store_mod.load_all(p)] == ["fixed login bug", "second note"]
+
+
+def test_encrypt_store_twice_and_decrypt_plain_raise(tmp_path, fast_kdf):
+    p = tmp_path / "memory.jsonl"
+    store_mod.append(p, "fixed login bug")
+    with pytest.raises(ValueError, match="not encrypted"):
+        store_mod.decrypt_store(p, PASS)
+    store_mod.encrypt_store(p, PASS)
+    with pytest.raises(ValueError, match="already encrypted"):
+        store_mod.encrypt_store(p, PASS)
+
+
+def test_decrypt_store_wrong_passphrase_leaves_file_unchanged(tmp_path, fast_kdf):
+    p = tmp_path / "memory.jsonl"
+    store_mod.append(p, "fixed login bug")
+    store_mod.encrypt_store(p, PASS)
+    before = p.read_bytes()
+    with pytest.raises(store_mod.crypto_mod.DecryptionError):
+        store_mod.decrypt_store(p, "wrong passphrase")
+    assert p.read_bytes() == before
+    assert store_mod.is_encrypted(p)
+
+
+def test_encrypt_missing_file_creates_encrypted_empty_store(tmp_path, fast_kdf):
+    p = tmp_path / "memory.jsonl"
+    store_mod.encrypt_store(p, PASS)
+    assert store_mod.is_encrypted(p)
+    assert store_mod.load_all(p, passphrase=PASS) == []
+
+
+def test_initialize_plain_file_is_unchanged(tmp_path, fast_kdf):
+    p = tmp_path / "memory.jsonl"
+    store_mod.append(p, "fixed login bug")
+    store_mod.initialize(p, passphrase=PASS)
+    assert not store_mod.is_encrypted(p)
+    assert [r["text"] for r in store_mod.load_all(p)] == ["fixed login bug"]
+
+
+def test_initialize_empty_file_with_passphrase_encrypts_it(tmp_path, fast_kdf):
+    p = tmp_path / "memory.jsonl"
+    p.touch()
+    store_mod.initialize(p, passphrase=PASS)
+    assert store_mod.is_encrypted(p)
+    assert store_mod.load_all(p, passphrase=PASS) == []

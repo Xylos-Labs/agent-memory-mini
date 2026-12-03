@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Encrypt the store at rest with `init --encrypt`, `encrypt` and `decrypt` (#122). An encrypted store prompts for a passphrase, or uses `AGENT_MEMORY_PASSPHRASE`; a wrong passphrase errors without changing the file. Stdlib-only construction (PBKDF2-HMAC-SHA256, HMAC counter mode, encrypt-then-MAC), documented in `src/agent_memory/crypto.py`.
 - Serve the store as an MCP server with `agent-memory mcp`, exposing remember, recall, resolve, list and summary as tools over stdio (#113).
 
 ## [0.3.0] - 2026-12-03

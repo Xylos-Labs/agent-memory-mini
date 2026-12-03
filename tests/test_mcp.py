@@ -7,6 +7,8 @@ import sys
 import pytest
 
 from agent_memory import __version__
+from agent_memory import mcp as mcp_mod
+from agent_memory import store as store_mod
 
 
 class McpClient:
@@ -408,3 +410,60 @@ def test_mcp_completion_lists_mcp_command():
     )
     assert result.returncode == 0
     assert "mcp" in result.stdout
+
+
+# --- Encryption -----------------------------------------------------------
+
+MCP_PASS = "correct horse battery staple"
+
+
+def _tool_call(store, name, arguments, request_id=1, passphrase=None):
+    return mcp_mod._handle(
+        store,
+        {
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "method": "tools/call",
+            "params": {"name": name, "arguments": arguments},
+        },
+        passphrase,
+    )
+
+
+def _tool_text(response):
+    result = response["result"]
+    assert result["isError"] is False, result
+    return json.loads(result["content"][0]["text"])
+
+
+def test_mcp_encrypted_store_with_passphrase(tmp_path, monkeypatch):
+    monkeypatch.setattr("agent_memory.crypto.PBKDF2_ITERATIONS", 1000)
+    store = tmp_path / "memory.jsonl"
+    store_mod.initialize(store, passphrase=MCP_PASS)
+    _tool_text(_tool_call(store, "remember", {"text": "fixed login bug"}, passphrase=MCP_PASS))
+    found = _tool_text(
+        _tool_call(store, "recall", {"query": "login"}, request_id=2, passphrase=MCP_PASS)
+    )
+    assert [r["text"] for r in found] == ["fixed login bug"]
+
+
+def test_mcp_encrypted_store_without_passphrase_is_tool_error(tmp_path, monkeypatch):
+    monkeypatch.setattr("agent_memory.crypto.PBKDF2_ITERATIONS", 1000)
+    store = tmp_path / "memory.jsonl"
+    store_mod.initialize(store, passphrase=MCP_PASS)
+    store_mod.append(store, "fixed login bug", passphrase=MCP_PASS)
+    response = _tool_call(store, "recall", {"query": "login"})
+    result = response["result"]
+    assert result["isError"] is True
+    assert "encrypted" in result["content"][0]["text"]
+
+
+def test_mcp_encrypted_store_wrong_passphrase_is_tool_error(tmp_path, monkeypatch):
+    monkeypatch.setattr("agent_memory.crypto.PBKDF2_ITERATIONS", 1000)
+    store = tmp_path / "memory.jsonl"
+    store_mod.initialize(store, passphrase=MCP_PASS)
+    store_mod.append(store, "fixed login bug", passphrase=MCP_PASS)
+    response = _tool_call(store, "recall", {"query": "login"}, passphrase="wrong passphrase")
+    result = response["result"]
+    assert result["isError"] is True
+    assert "wrong passphrase" in result["content"][0]["text"]

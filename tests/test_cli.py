@@ -1690,3 +1690,144 @@ def test_completion_zsh_script_loads(tmp_path):
     assert check.returncode == 0, check.stderr
     assert "_agent-memory: function" in check.stdout
     assert "_describe -t commands" in check.stdout
+
+
+# --- Encryption -----------------------------------------------------------
+
+ENCRYPT_PASS = "correct horse battery staple"
+
+
+def _encrypted_store(tmp_path, monkeypatch):
+    """Create an encrypted store with one note; return its path."""
+    monkeypatch.setenv("AGENT_MEMORY_PASSPHRASE", ENCRYPT_PASS)
+    store = tmp_path / "memory.jsonl"
+    result = _run(tmp_path, "init", "--encrypt", input_text="")
+    assert result.returncode == 0, result.stderr
+    result = _run(tmp_path, "remember", "fixed login bug", "--tags", "bug,auth", input_text="")
+    assert result.returncode == 0, result.stderr
+    return store
+
+
+def test_cli_init_encrypt_creates_encrypted_store(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_MEMORY_PASSPHRASE", ENCRYPT_PASS)
+    result = _run(tmp_path, "init", "--encrypt", input_text="")
+    assert result.returncode == 0, result.stderr
+    assert "Encrypted store ready" in result.stdout
+    store = tmp_path / "memory.jsonl"
+    raw = store.read_text(encoding="utf-8")
+    assert "agent-memory-encrypted-v1" in raw
+    result = _run(tmp_path, "list", input_text="")
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == []
+
+
+def test_cli_encrypted_remember_and_recall(tmp_path, monkeypatch):
+    _encrypted_store(tmp_path, monkeypatch)
+    result = _run(tmp_path, "recall", "login", input_text="")
+    assert result.returncode == 0, result.stderr
+    found = json.loads(result.stdout)
+    assert [r["text"] for r in found] == ["fixed login bug"]
+    result = _run(tmp_path, "count", input_text="")
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {"count": 1}
+
+
+def test_cli_encrypted_store_without_passphrase_errors(tmp_path, monkeypatch):
+    store = _encrypted_store(tmp_path, monkeypatch)
+    before = store.read_bytes()
+    monkeypatch.delenv("AGENT_MEMORY_PASSPHRASE")
+    result = _run(tmp_path, "recall", "login", input_text="")
+    assert result.returncode == 2
+    assert "store is encrypted" in result.stderr
+    assert store.read_bytes() == before
+
+
+def test_cli_encrypted_store_wrong_passphrase_errors(tmp_path, monkeypatch):
+    store = _encrypted_store(tmp_path, monkeypatch)
+    before = store.read_bytes()
+    monkeypatch.setenv("AGENT_MEMORY_PASSPHRASE", "wrong passphrase")
+    result = _run(tmp_path, "recall", "login", input_text="")
+    assert result.returncode == 2
+    assert "wrong passphrase" in result.stderr
+    assert store.read_bytes() == before
+
+
+def test_cli_encrypt_and_decrypt_commands(tmp_path, monkeypatch):
+    result = _run(tmp_path, "remember", "fixed login bug", input_text="")
+    assert result.returncode == 0, result.stderr
+    store = tmp_path / "memory.jsonl"
+    assert "fixed login bug" in store.read_text(encoding="utf-8")
+
+    monkeypatch.setenv("AGENT_MEMORY_PASSPHRASE", ENCRYPT_PASS)
+    result = _run(tmp_path, "encrypt", input_text="")
+    assert result.returncode == 0, result.stderr
+    assert "Store encrypted" in result.stdout
+    assert "fixed login bug" not in store.read_text(encoding="utf-8")
+    result = _run(tmp_path, "recall", "login", input_text="")
+    assert result.returncode == 0, result.stderr
+    assert [r["text"] for r in json.loads(result.stdout)] == ["fixed login bug"]
+
+    result = _run(tmp_path, "decrypt", input_text="")
+    assert result.returncode == 0, result.stderr
+    assert "Store decrypted" in result.stdout
+    assert "fixed login bug" in store.read_text(encoding="utf-8")
+    monkeypatch.delenv("AGENT_MEMORY_PASSPHRASE")
+    result = _run(tmp_path, "recall", "login", input_text="")
+    assert result.returncode == 0, result.stderr
+    assert [r["text"] for r in json.loads(result.stdout)] == ["fixed login bug"]
+
+
+def test_cli_encrypt_already_encrypted_errors(tmp_path, monkeypatch):
+    _encrypted_store(tmp_path, monkeypatch)
+    result = _run(tmp_path, "encrypt", input_text="")
+    assert result.returncode == 2
+    assert "already encrypted" in result.stderr
+
+
+def test_cli_decrypt_plain_store_errors(tmp_path, monkeypatch):
+    result = _run(tmp_path, "remember", "fixed login bug", input_text="")
+    assert result.returncode == 0, result.stderr
+    monkeypatch.setenv("AGENT_MEMORY_PASSPHRASE", ENCRYPT_PASS)
+    result = _run(tmp_path, "decrypt", input_text="")
+    assert result.returncode == 2
+    assert "not encrypted" in result.stderr
+
+
+def test_cli_init_encrypt_without_passphrase_and_no_tty_errors(tmp_path, monkeypatch):
+    monkeypatch.delenv("AGENT_MEMORY_PASSPHRASE", raising=False)
+    result = _run(tmp_path, "init", "--encrypt", input_text="")
+    assert result.returncode == 2
+    assert "AGENT_MEMORY_PASSPHRASE" in result.stderr
+    assert not (tmp_path / "memory.jsonl").exists()
+
+
+def test_cli_init_encrypt_on_existing_plain_store(tmp_path, monkeypatch):
+    result = _run(tmp_path, "remember", "fixed login bug", input_text="")
+    assert result.returncode == 0, result.stderr
+    monkeypatch.setenv("AGENT_MEMORY_PASSPHRASE", ENCRYPT_PASS)
+    result = _run(tmp_path, "init", "--encrypt", input_text="")
+    assert result.returncode == 0, result.stderr
+    assert "Encrypted store ready" in result.stdout
+    store = tmp_path / "memory.jsonl"
+    assert "fixed login bug" not in store.read_text(encoding="utf-8")
+    result = _run(tmp_path, "recall", "login", input_text="")
+    assert result.returncode == 0, result.stderr
+    assert [r["text"] for r in json.loads(result.stdout)] == ["fixed login bug"]
+    result = _run(tmp_path, "init", "--encrypt", input_text="")
+    assert result.returncode == 0, result.stderr
+    assert "already encrypted" in result.stdout
+
+
+def test_cli_init_force_yes_encrypt_on_plain_store(tmp_path, monkeypatch):
+    result = _run(tmp_path, "remember", "fixed login bug", input_text="")
+    assert result.returncode == 0, result.stderr
+    monkeypatch.setenv("AGENT_MEMORY_PASSPHRASE", ENCRYPT_PASS)
+    result = _run(tmp_path, "init", "--force", "--yes", "--encrypt", input_text="")
+    assert result.returncode == 0, result.stderr
+    assert "Cleared 1 note." in result.stdout
+    assert "Encrypted store ready" in result.stdout
+    store = tmp_path / "memory.jsonl"
+    assert "agent-memory-encrypted-v1" in store.read_text(encoding="utf-8")
+    result = _run(tmp_path, "count", input_text="")
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {"count": 0}

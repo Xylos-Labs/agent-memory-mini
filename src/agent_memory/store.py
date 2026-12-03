@@ -10,12 +10,54 @@ note may also carry `policy_key`, `scope`, `effective_from`, `valid_until`,
 and `supersedes` (see resolve.py).
 
 No server, no database, no API key. The file is the memory.
+
+An encrypted store holds one envelope line instead of JSONL (see
+crypto.py). The store functions take an optional `passphrase`: loading or
+writing an encrypted store without one raises EncryptedStoreError, and a
+wrong one raises crypto.DecryptionError. Writing never silently
+downgrades an encrypted store to plain text: write_all without a
+passphrase refuses an encrypted file, and a wrong passphrase fails
+before anything is written, so the file is never corrupted by a bad
+unlock attempt.
 """
 
 import json
 import secrets
 from datetime import datetime, timezone
 from pathlib import Path
+
+from . import crypto as crypto_mod
+
+
+class EncryptedStoreError(ValueError):
+    """The store is encrypted and no passphrase was provided."""
+
+
+def is_encrypted(store_path: Path) -> bool:
+    """True when the store file holds an encryption envelope."""
+    if not store_path.exists():
+        return False
+    return crypto_mod.is_encrypted_text(store_path.read_text(encoding="utf-8"))
+
+
+def _read_text(store_path: Path) -> str:
+    if not store_path.exists():
+        return ""
+    return store_path.read_text(encoding="utf-8")
+
+
+def _parse_jsonl(text: str) -> list:
+    records = []
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        records.append(json.loads(line))
+    return records
+
+
+def _dump_jsonl(records: list) -> str:
+    return "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records)
 
 
 def _now_iso() -> str:
@@ -26,23 +68,37 @@ def _new_id() -> str:
     return secrets.token_hex(4)
 
 
-def load_all(store_path: Path) -> list:
-    """Return all records in file order. Missing file means no records."""
-    if not store_path.exists():
-        return []
-    records = []
-    for raw_line in store_path.read_text(encoding="utf-8").splitlines():
-        line = raw_line.strip()
-        if not line:
-            continue
-        records.append(json.loads(line))
-    return records
+def load_all(store_path: Path, passphrase: str | None = None) -> list:
+    """Return all records in file order. Missing file means no records.
+
+    An encrypted store needs its passphrase: without one this raises
+    EncryptedStoreError, with a wrong one crypto.DecryptionError.
+    A passphrase is ignored for a plain store.
+    """
+    text = _read_text(store_path)
+    if crypto_mod.is_encrypted_text(text):
+        if passphrase is None:
+            raise EncryptedStoreError("store is encrypted; a passphrase is required")
+        text = crypto_mod.decrypt_text(text.strip().splitlines()[0], passphrase)
+    return _parse_jsonl(text)
 
 
-def initialize(store_path: Path) -> None:
-    """Create the store directory and empty file if they are missing."""
+def initialize(store_path: Path, passphrase: str | None = None) -> None:
+    """Create the store directory and empty file if they are missing.
+
+    With a passphrase the new file is an encrypted empty store. An
+    existing empty plain file is replaced with an encrypted empty one;
+    a file that already holds notes is left alone.
+    """
     store_path.parent.mkdir(parents=True, exist_ok=True)
-    store_path.touch(exist_ok=True)
+    if not store_path.exists():
+        if passphrase is None:
+            store_path.touch(exist_ok=True)
+        else:
+            _write_encrypted(store_path, [], passphrase)
+        return
+    if passphrase is not None and not is_encrypted(store_path) and store_path.stat().st_size == 0:
+        _write_encrypted(store_path, [], passphrase)
 
 
 def append(
@@ -56,6 +112,7 @@ def append(
     effective_from: str | None = None,
     valid_until: str | None = None,
     supersedes: str | None = None,
+    passphrase: str | None = None,
 ) -> dict:
     """Append one record and return it. Raises ValueError on empty text.
 
@@ -64,6 +121,11 @@ def append(
     it. Decision fields are stored only when supplied; `effective_from`
     defaults to `recorded_at` and `scope` defaults to "all" for a decision
     note.
+
+    An encrypted store is rewritten whole (decrypt, append, re-encrypt)
+    instead of appending one line, so the file never holds a mix of plain
+    and encrypted data. A missing passphrase, or a wrong one, raises
+    before anything is written.
     """
     text = (text or "").strip()
     if not text:
@@ -86,6 +148,13 @@ def append(
         if supersedes:
             record["supersedes"] = supersedes
     store_path.parent.mkdir(parents=True, exist_ok=True)
+    if is_encrypted(store_path):
+        if passphrase is None:
+            raise EncryptedStoreError("store is encrypted; a passphrase is required")
+        records = load_all(store_path, passphrase=passphrase)
+        records.append(record)
+        write_all(store_path, records, passphrase=passphrase)
+        return record
     with store_path.open("a", encoding="utf-8") as f:
         f.write(json.dumps(record, ensure_ascii=False) + "\n")
     return record
@@ -104,28 +173,72 @@ def _find_record_index(records: list, record_id: str) -> int | None:
     return match
 
 
-def find(store_path: Path, record_id: str) -> dict | None:
+def find(store_path: Path, record_id: str, passphrase: str | None = None) -> dict | None:
     """Read one record by id or unique id prefix without modifying the store."""
-    records = load_all(store_path)
+    records = load_all(store_path, passphrase=passphrase)
     index = _find_record_index(records, record_id)
     return records[index] if index is not None else None
 
 
-def delete(store_path: Path, record_id: str) -> bool:
+def delete(store_path: Path, record_id: str, passphrase: str | None = None) -> bool:
     """Delete by id or unique id prefix. Returns True if one was removed."""
     if not (record_id or "").strip():
         return False
-    records = load_all(store_path)
+    records = load_all(store_path, passphrase=passphrase)
     index = _find_record_index(records, record_id)
     if index is None:
         return False
     del records[index]
-    write_all(store_path, records)
+    write_all(store_path, records, passphrase=passphrase)
     return True
 
 
-def write_all(store_path: Path, records: list) -> None:
-    """Overwrite *store_path* with *records*."""
+def _write_encrypted(store_path: Path, records: list, passphrase: str) -> None:
+    """Write *records* as one encryption envelope line."""
+    store_path.parent.mkdir(parents=True, exist_ok=True)
+    envelope = crypto_mod.encrypt_text(_dump_jsonl(records), passphrase)
+    store_path.write_text(envelope + "\n", encoding="utf-8")
+
+
+def write_all(store_path: Path, records: list, passphrase: str | None = None) -> None:
+    """Overwrite *store_path* with *records*, keeping its current form.
+
+    An encrypted store stays encrypted and needs its passphrase; without
+    one this raises EncryptedStoreError rather than silently downgrading
+    the file to plain text. A plain store stays plain and a passphrase
+    passed for it is ignored. Use encrypt_store to change the form.
+    """
+    store_path.parent.mkdir(parents=True, exist_ok=True)
+    if is_encrypted(store_path):
+        if passphrase is None:
+            raise EncryptedStoreError("store is encrypted; a passphrase is required")
+        _write_encrypted(store_path, records, passphrase)
+        return
+    with store_path.open("w", encoding="utf-8") as f:
+        for r in records:
+            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+
+
+def encrypt_store(store_path: Path, passphrase: str) -> None:
+    """Encrypt a plain store in place. Raises ValueError if already encrypted.
+
+    A missing file becomes an encrypted empty store.
+    """
+    if is_encrypted(store_path):
+        raise ValueError("store is already encrypted")
+    records = load_all(store_path)
+    _write_encrypted(store_path, records, passphrase)
+
+
+def decrypt_store(store_path: Path, passphrase: str) -> None:
+    """Decrypt an encrypted store in place. Raises ValueError if not encrypted.
+
+    The passphrase is verified by decrypting first; a wrong passphrase
+    raises crypto.DecryptionError and the file is left untouched.
+    """
+    if not is_encrypted(store_path):
+        raise ValueError("store is not encrypted")
+    records = load_all(store_path, passphrase=passphrase)
     store_path.parent.mkdir(parents=True, exist_ok=True)
     with store_path.open("w", encoding="utf-8") as f:
         for r in records:

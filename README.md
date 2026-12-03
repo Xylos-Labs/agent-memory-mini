@@ -197,6 +197,21 @@ claude mcp add agent-memory -- agent-memory mcp
 
 **Resolve.** `resolve <policy_key>` answers "what did we know on this date, for this app, at that time?" A decision note carries `recorded_at` (set automatically when the note is stored, never changed by `remember --date`), `effective_from` (when it takes effect, defaults to `recorded_at`), an optional `valid_until`, a `scope` (`mobile`, `web`, or `all`), and an optional `supersedes` id. `resolve` only trusts notes with these fields, picks the applicable note with the latest `effective_from`, and returns its text plus `source_id`. `--as-of` limits the evidence to what was recorded by that time. If two applicable notes conflict it returns `ambiguous` with both notes; if none applies it returns `insufficient_evidence`.
 
+## Encryption
+
+Notes can contain secrets and private decisions. Encrypt the store so it is safe to back up and sync:
+
+```bash
+agent-memory init --encrypt
+# prompts for a passphrase (twice), store is encrypted from then on
+agent-memory recall "login"
+# prompts for the passphrase, then works as today
+```
+
+`encrypt` encrypts an existing plain store in place, and `decrypt` reverses it. Every command that reads or writes an encrypted store unlocks it the same way. For scripts, MCP clients and other non-interactive use, set `AGENT_MEMORY_PASSPHRASE` instead of prompting; the MCP server can only use that variable, because stdio is its protocol channel and it can never prompt. A wrong passphrase errors with exit code 2 and never changes the file. There is no passphrase recovery: lose it and the notes are unreadable.
+
+How it works, in brief: PBKDF2-HMAC-SHA256 with 600,000 iterations derives separate encryption and authentication keys from the passphrase and a random salt; the notes are encrypted with HMAC-SHA256 in counter mode under a fresh random nonce, and authenticated with encrypt-then-MAC, verified before any decryption. This is a documented standard-library construction, not AES: Python's standard library has no AES, and this project has no runtime dependencies. See `src/agent_memory/crypto.py` for the construction and its limits, and [STORE.md](STORE.md) for the encrypted file format.
+
 ## Why use it: agent handoff in 30 seconds
 
 A coding agent's context ends when the session ends. This keeps the decisions:
@@ -216,8 +231,8 @@ The file is plain JSONL, so the next agent (or you) can read it with `cat`, `gre
 ## Project layout
 
 ```
-src/agent_memory/   package: store (JSONL), search (keyword), summary (counts), CLI
-tests/              pytest: store, search, CLI subprocess
+src/agent_memory/   package: store (JSONL), crypto (encryption), search (keyword), summary (counts), resolve (decisions), mcp (server), CLI
+tests/              pytest: store, crypto, search, CLI subprocess, MCP client
 ```
 
 ## Contributors
