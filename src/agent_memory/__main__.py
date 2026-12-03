@@ -799,7 +799,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Knowledge cutoff: only evidence recorded by this time counts.",
     )
-p.set_defaults(func=cmd_resolve)
+    p.set_defaults(func=cmd_resolve)
     p = sub.add_parser(
         "conflicts", help="List decision notes that contradict each other for one policy key."
     )
@@ -809,7 +809,7 @@ p.set_defaults(func=cmd_resolve)
         default="all",
         help="Only check notes applying to this app (default: all scopes).",
     )
-p.set_defaults(func=cmd_conflicts)
+    p.set_defaults(func=cmd_conflicts)
 
     p = sub.add_parser("recall", help="Search notes by keyword, fuzzy match, regex.")
     p.add_argument("query")
