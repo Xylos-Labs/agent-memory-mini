@@ -9,6 +9,7 @@ Usage:
   python -m agent_memory sessions
   python -m agent_memory forget a1b2c3d4
   python -m agent_memory resolve login.rate_limit --at 2026-12-12 --scope mobile
+  python -m agent_memory conflicts login.rate_limit
   python -m agent_memory completion bash > ~/.bash_completion.d/agent-memory
   python -m agent_memory mcp
 
@@ -140,6 +141,20 @@ def cmd_resolve(args) -> int:
             return 2
     records = store_mod.load_all(_store_path(args))
     _print_json(resolve_mod.resolve(records, args.policy_key, at=at, scope=args.scope, as_of=as_of))
+    return 0
+
+
+def cmd_conflicts(args) -> int:
+    records = store_mod.load_all(_store_path(args))
+    found = resolve_mod.find_conflicts(records, args.policy_key, scope=args.scope)
+    _print_json(
+        {
+            "policy_key": args.policy_key,
+            "scope": args.scope,
+            "conflicts": found,
+            "count": len(found),
+        }
+    )
     return 0
 
 
@@ -692,6 +707,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="Knowledge cutoff: only evidence recorded by this time counts.",
     )
     p.set_defaults(func=cmd_resolve)
+
+    p = sub.add_parser(
+        "conflicts", help="List decision notes that contradict each other for one policy key."
+    )
+    p.add_argument("policy_key", help="Decision to check, e.g. login.rate_limit.")
+    p.add_argument(
+        "--scope",
+        default="all",
+        help="Only check notes applying to this app (default: all scopes).",
+    )
+    p.set_defaults(func=cmd_conflicts)
 
     p = sub.add_parser("recall", help="Search notes by keyword or exact phrase.")
     p.add_argument("query")

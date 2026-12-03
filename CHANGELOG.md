@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - Serve the store as an MCP server with `agent-memory mcp`, exposing remember, recall, resolve, list and summary as tools over stdio (#113).
+- Check decision notes for contradictions with `agent-memory conflicts <policy_key>`, listing each conflicting pair with both source ids and the overlap window, ignoring superseded notes (#124).
 
 ## [0.3.0] - 2026-12-03
 

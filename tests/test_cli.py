@@ -1584,6 +1584,70 @@ def test_cli_resolve_round_trip(tmp_path):
     assert out["value"] == "5"
 
 
+def test_cli_conflicts_lists_both_source_ids(tmp_path):
+    _login_decision_store(tmp_path)
+    # The stored notice (mobile, 3 from Dec 12) overlaps the original
+    # (all, 5 from Dec 1) with a different text, so they conflict.
+    result = _run(tmp_path, "conflicts", "login.rate_limit")
+    assert result.returncode == 0, result.stderr
+    out = json.loads(result.stdout)
+    assert out["policy_key"] == "login.rate_limit"
+    assert out["count"] == 1
+    assert out["conflicts"][0]["source_ids"] == ["aaaa0001", "aaaa0002"]
+
+
+def test_cli_conflicts_empty_store_has_no_conflicts(tmp_path):
+    result = _run(tmp_path, "conflicts", "login.rate_limit")
+    assert result.returncode == 0, result.stderr
+    out = json.loads(result.stdout)
+    assert out["conflicts"] == []
+    assert out["count"] == 0
+
+
+def test_cli_conflicts_ignores_superseded_note(tmp_path):
+    first = _run(
+        tmp_path,
+        "remember",
+        "5",
+        "--policy-key",
+        "login.rate_limit",
+        "--effective-from",
+        "2026-12-01",
+    )
+    first_id = json.loads(first.stdout)["id"]
+    _run(
+        tmp_path,
+        "remember",
+        "3",
+        "--policy-key",
+        "login.rate_limit",
+        "--scope",
+        "mobile",
+        "--effective-from",
+        "2026-12-01",
+        "--supersedes",
+        first_id,
+    )
+
+    result = _run(tmp_path, "conflicts", "login.rate_limit")
+    assert result.returncode == 0, result.stderr
+    out = json.loads(result.stdout)
+    assert out["conflicts"] == []
+    assert out["count"] == 0
+
+
+def test_cli_conflicts_scope_filter(tmp_path):
+    _login_decision_store(tmp_path)
+
+    result = _run(tmp_path, "conflicts", "login.rate_limit", "--scope", "web")
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["count"] == 0
+
+    result = _run(tmp_path, "conflicts", "login.rate_limit", "--scope", "mobile")
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["count"] == 1
+
+
 def _parser_commands():
     """Map each subcommand name to its option strings, from the live parser."""
     commands = {}

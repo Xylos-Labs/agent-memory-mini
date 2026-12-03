@@ -131,6 +131,10 @@ python -m agent_memory resolve login.rate_limit --at 2026-12-11 --scope mobile
 
 # Ask what the limit was for mobile on Dec 12 (answer: 3, change now effective)
 python -m agent_memory resolve login.rate_limit --at 2026-12-12 --scope mobile
+
+# Proactively check whether two decision notes contradict each other
+python -m agent_memory conflicts login.rate_limit
+# lists each conflicting pair with both source ids and the overlap window
 ```
 
 ## Shell completion
@@ -196,6 +200,8 @@ claude mcp add agent-memory -- agent-memory mcp
 **Summary.** Counts by tag, by session and by UTC day for the last N days (default 7), plus the 5 newest notes. It never invents content.
 
 **Resolve.** `resolve <policy_key>` answers "what did we know on this date, for this app, at that time?" A decision note carries `recorded_at` (set automatically when the note is stored, never changed by `remember --date`), `effective_from` (when it takes effect, defaults to `recorded_at`), an optional `valid_until`, a `scope` (`mobile`, `web`, or `all`), and an optional `supersedes` id. `resolve` only trusts notes with these fields, picks the applicable note with the latest `effective_from`, and returns its text plus `source_id`. `--as-of` limits the evidence to what was recorded by that time. If two applicable notes conflict it returns `ambiguous` with both notes; if none applies it returns `insufficient_evidence`.
+
+**Conflicts.** `conflicts <policy_key>` finds contradicting decision notes before they bite: pairs with the same `policy_key` whose scopes can apply to the same app (equal scopes, or one of them `all`) and whose effective windows overlap, but with different text. Notes superseded by another note are ignored, and `--scope` narrows the check to one app (default: all scopes). Each conflict lists both `source_ids`, the two notes, and the overlap window (`overlap_from`, `overlap_until`, null when the overlap never ends); with no conflicts it prints an empty list and `count` 0.
 
 ## Why use it: agent handoff in 30 seconds
 
