@@ -304,7 +304,7 @@ def cmd_init(args) -> int:
         store_mod.write_all(store_path, [], passphrase=passphrase)
         print(f"Cleared {count} {noun}.")
         if args.git and not args.encrypt:
-          return _cmd_init_git(args, store_path, "Clear memory store")
+            return _cmd_init_git(args, store_path, "Clear memory store")
         if not args.encrypt:
             return 0
         if store_mod.is_encrypted(store_path):
@@ -1010,9 +1010,9 @@ def build_parser() -> argparse.ArgumentParser:
         "or git@github.com:user/memory.git (needs --git).",
     )
     p.add_argument(
-      "--encrypt",
-      action="store_true",
-      help="Encrypt the store with a passphrase (prompts, or set AGENT_MEMORY_PASSPHRASE).",
+        "--encrypt",
+        action="store_true",
+        help="Encrypt the store with a passphrase (prompts, or set AGENT_MEMORY_PASSPHRASE).",
     )
     p.set_defaults(func=cmd_init)
 
