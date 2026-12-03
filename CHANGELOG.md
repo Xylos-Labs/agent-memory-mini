@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - Serve the store as an MCP server with `agent-memory mcp`, exposing remember, recall, resolve, list and summary as tools over stdio (#113).
+- Weight recall results by recency as well as keyword count, so a recent note can outrank an older note with one more keyword hit (#117).
 
 ## [0.3.0] - 2026-12-03
 

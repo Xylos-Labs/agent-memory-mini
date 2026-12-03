@@ -1,3 +1,5 @@
+from datetime import datetime, timedelta, timezone
+
 import pytest
 
 from agent_memory import search as search_mod
@@ -11,6 +13,12 @@ def _rec(text, tags=None):
         "text": text,
         "tags": tags or [],
     }
+
+
+def _rec_at(text, when, tags=None):
+    rec = _rec(text, tags)
+    rec["timestamp"] = when.isoformat()
+    return rec
 
 
 def test_recall_ranks_best_match_first():
@@ -97,3 +105,77 @@ def test_recall_exact_empty_query_lists_newest():
 
 def test_recall_exact_no_match_is_empty():
     assert search_mod.recall([_rec("hello")], "zzz", exact=True) == []
+
+
+def test_recall_recency_ranks_newer_first_on_equal_keyword_score():
+    now = datetime.now(timezone.utc)
+    recs = [
+        _rec_at("old login note", now - timedelta(days=90)),
+        _rec_at("new login note", now),
+    ]
+    out = search_mod.recall(recs, "login", now=now)
+    assert [r["text"] for r in out] == ["new login note", "old login note"]
+
+
+def test_recall_recency_bonus_halves_every_30_days():
+    now = datetime.now(timezone.utc)
+    assert search_mod.score_record(_rec_at("login note", now), ["login"], now) == 3.0
+    assert (
+        search_mod.score_record(_rec_at("login note", now - timedelta(days=30)), ["login"], now)
+        == 2.0
+    )
+    assert (
+        search_mod.score_record(_rec_at("login note", now - timedelta(days=90)), ["login"], now)
+        == 1.25
+    )
+
+
+def test_recall_recency_outranks_older_note_with_more_keyword_hits():
+    now = datetime.now(timezone.utc)
+    recs = [
+        _rec_at("login bug fixed long ago", now - timedelta(days=90)),
+        _rec_at("login page style", now),
+    ]
+    out = search_mod.recall(recs, "login bug", now=now)
+    assert [r["text"] for r in out] == ["login page style", "login bug fixed long ago"]
+
+
+def test_recall_recency_bonus_never_creates_a_match():
+    now = datetime.now(timezone.utc)
+    recs = [_rec_at("unrelated note", now)]
+    assert search_mod.recall(recs, "login", now=now) == []
+
+
+def test_recall_recency_sort_ignores_score_and_bonus():
+    now = datetime.now(timezone.utc)
+    recs = [
+        _rec_at("login page style", now),
+        _rec_at("login bug fixed long ago", now - timedelta(days=90)),
+    ]
+    out = search_mod.recall(recs, "login bug", sort="recency", now=now)
+    assert [r["text"] for r in out] == [
+        "login bug fixed long ago",
+        "login page style",
+    ]
+
+
+def test_recall_record_without_timestamp_ranks_on_keywords_only():
+    now = datetime.now(timezone.utc)
+    undated = {"id": "x", "session": "default", "text": "login page", "tags": []}
+    assert search_mod.score_record(undated, ["login"], now) == 1.0
+    assert search_mod.recall([undated], "login", now=now) == [undated]
+
+
+def test_recall_recency_falls_back_to_recorded_at():
+    now = datetime.now(timezone.utc)
+    rec = _rec_at("login page", now)
+    rec["timestamp"] = "not-a-date"
+    rec["recorded_at"] = now.isoformat()
+    assert search_mod.score_record(rec, ["login"], now) == 3.0
+
+
+def test_recall_recency_treats_naive_timestamp_as_utc():
+    now = datetime(2026, 11, 29, tzinfo=timezone.utc)
+    rec = _rec_at("login page", now)
+    rec["timestamp"] = "2026-11-29T00:00:00"
+    assert search_mod.score_record(rec, ["login"], now) == 3.0

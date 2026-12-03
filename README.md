@@ -191,7 +191,7 @@ claude mcp add agent-memory -- agent-memory mcp
 
 **List date range.** `--after` and `--before` include their boundary dates, using each note's UTC day. Use either flag alone or both together; they combine with the other filters before `--limit` and `--reverse`.
 
-**Recall.** By default, score is how many query words appear in the text or tags, ties break newest first. With `--exact`, the whole query must appear in the note text, ignoring case but preserving punctuation and whitespace. Tags do not count as phrase matches. Exact matches have equal scores and appear newest first with either `--sort` mode; an empty query lists newest notes. All existing filters and `--limit` still apply. No embeddings, no LLM, so results are explainable and offline.
+**Recall.** By default, score is how many query words appear in the text or tags, plus a recency bonus: 2 points for a note from today, halving every 30 days (1 at 30 days, 0.5 at 60 days, 0.25 at 90 days). The bonus is based on the note's `timestamp`, so a recent note can outrank an older note with one more keyword hit, while notes of a similar age still rank by keyword matches. With `--exact`, the whole query must appear in the note text, ignoring case but preserving punctuation and whitespace. Tags do not count as phrase matches. Exact matches are not recency-weighted: they have equal scores and appear newest first with either `--sort` mode; an empty query lists newest notes. `--sort recency` lists newest stored notes first and ignores score entirely. All existing filters and `--limit` still apply. No embeddings, no LLM, so results are explainable and offline.
 
 **Summary.** Counts by tag, by session and by UTC day for the last N days (default 7), plus the 5 newest notes. It never invents content.
 

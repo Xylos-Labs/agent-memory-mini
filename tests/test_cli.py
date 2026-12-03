@@ -354,6 +354,24 @@ def test_cli_recall_sort_recency(tmp_path):
     ]
 
 
+def test_cli_recall_recency_ranks_newer_note_first(tmp_path):
+    old_date = (datetime.now(timezone.utc) - timedelta(days=90)).isoformat()
+    _run(tmp_path, "remember", "old login note", "--date", old_date)
+    _run(tmp_path, "remember", "new login note")
+    r = _run(tmp_path, "recall", "login")
+    assert r.returncode == 0, r.stderr
+    assert [row["text"] for row in json.loads(r.stdout)] == [
+        "new login note",
+        "old login note",
+    ]
+    r = _run(tmp_path, "recall", "login", "--sort", "recency")
+    assert r.returncode == 0, r.stderr
+    assert [row["text"] for row in json.loads(r.stdout)] == [
+        "new login note",
+        "old login note",
+    ]
+
+
 def test_cli_recall_sort_invalid_value_fails(tmp_path):
     r = _run(tmp_path, "recall", "login", "--sort", "oldest")
     assert r.returncode == 2
