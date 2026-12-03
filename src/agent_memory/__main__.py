@@ -766,6 +766,8 @@ def cmd_workspace_list(args) -> int:
         marker = "*" if name == current else " "
         print(f"{marker} {name} ({store})")
     return 0
+
+
 def cmd_tui(args) -> int:
     return tui_mod.run_tui(_store_path(args))
 
