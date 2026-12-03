@@ -1,3 +1,5 @@
+import re
+
 import pytest
 
 from agent_memory import search as search_mod
@@ -97,3 +99,102 @@ def test_recall_exact_empty_query_lists_newest():
 
 def test_recall_exact_no_match_is_empty():
     assert search_mod.recall([_rec("hello")], "zzz", exact=True) == []
+
+
+@pytest.mark.parametrize(
+    "a, b, distance",
+    [
+        ("logni", "login", 1),
+        ("login", "logout", 3),
+        ("kitten", "sitting", 3),
+        ("bug", "bog", 1),
+        ("same", "same", 0),
+        ("", "abc", 3),
+    ],
+)
+def test_edit_distance_counts_transposition_as_one(a, b, distance):
+    assert search_mod.edit_distance(a, b) == distance
+
+
+def test_recall_fuzzy_matches_transposed_typo():
+    recs = [_rec("login bug fixed"), _rec("database migration")]
+    assert search_mod.recall(recs, "logni bug", fuzzy=True) == [recs[0]]
+
+
+def test_recall_fuzzy_matches_substituted_typo():
+    recs = [_rec("login bug fixed"), _rec("database migration")]
+    assert search_mod.recall(recs, "bog", fuzzy=True) == [recs[0]]
+
+
+def test_recall_fuzzy_matches_tags():
+    recs = [_rec("something else", tags=["auth"])]
+    assert search_mod.recall(recs, "auht", fuzzy=True) == recs
+
+
+def test_recall_fuzzy_is_case_insensitive():
+    recs = [_rec("login bug fixed")]
+    assert search_mod.recall(recs, "LOGNI BUG", fuzzy=True) == recs
+
+
+def test_recall_fuzzy_ranks_best_match_first():
+    recs = [_rec("login page style"), _rec("login bug fixed")]
+    out = search_mod.recall(recs, "logni bug", fuzzy=True)
+    assert [r["text"] for r in out] == ["login bug fixed", "login page style"]
+
+
+def test_recall_fuzzy_no_match_is_empty():
+    assert search_mod.recall([_rec("hello")], "zzz", fuzzy=True) == []
+
+
+def test_recall_fuzzy_short_tokens_need_exact_match():
+    # One edit in two letters is a different word, not a typo.
+    assert search_mod.recall([_rec("go to the shop")], "og", fuzzy=True) == []
+
+
+def test_recall_fuzzy_empty_query_lists_newest():
+    recs = [_rec("first"), _rec("second")]
+    assert search_mod.recall(recs, "", fuzzy=True) == recs[::-1]
+
+
+def test_recall_fuzzy_sort_recency_newest_first_ignoring_score():
+    recs = [_rec("login page style"), _rec("login bug fixed")]
+    out = search_mod.recall(recs, "logni bug", sort="recency", fuzzy=True)
+    assert [r["text"] for r in out] == ["login bug fixed", "login page style"]
+
+
+def test_recall_regex_matches_pattern_in_text():
+    recs = [_rec("fixed bug #42 in login"), _rec("login page style")]
+    assert search_mod.recall(recs, "bug #[0-9]+", regex=True) == [recs[0]]
+
+
+def test_recall_regex_is_case_insensitive():
+    recs = [_rec("fixed Bug #42 in login")]
+    assert search_mod.recall(recs, "BUG #[0-9]+", regex=True) == recs
+
+
+def test_recall_regex_does_not_search_tags():
+    recs = [_rec("nothing here", tags=["bug #42"])]
+    assert search_mod.recall(recs, "bug #[0-9]+", regex=True) == []
+
+
+def test_recall_regex_no_match_is_empty():
+    assert search_mod.recall([_rec("hello")], "bug #[0-9]+", regex=True) == []
+
+
+@pytest.mark.parametrize("sort", ["score", "recency"])
+def test_recall_regex_orders_matches_newest_first_and_limits(sort):
+    recs = [
+        _rec("fixed bug #1 first"),
+        _rec("fixed bug #2 second"),
+        _rec("fixed bug #3 third"),
+        _rec("bug without number"),
+    ]
+    assert search_mod.recall(recs, "bug #[0-9]+", limit=2, sort=sort, regex=True) == [
+        recs[2],
+        recs[1],
+    ]
+
+
+def test_recall_regex_invalid_pattern_raises():
+    with pytest.raises(re.error):
+        search_mod.recall([_rec("hello")], "bug [", regex=True)

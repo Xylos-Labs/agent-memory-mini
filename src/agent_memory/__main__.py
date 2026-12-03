@@ -20,6 +20,7 @@ import argparse
 import csv
 import json
 import os
+import re
 import sys
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -197,9 +198,20 @@ def cmd_recall(args) -> int:
     if args.days is not None:
         records = summary_mod.recent_records(records, args.days)
     records = summary_mod.filter_by_date(records, after, before)
-    _print_json(
-        search_mod.recall(records, args.query, limit=args.limit, sort=args.sort, exact=args.exact)
-    )
+    try:
+        results = search_mod.recall(
+            records,
+            args.query,
+            limit=args.limit,
+            sort=args.sort,
+            exact=args.exact,
+            fuzzy=args.fuzzy,
+            regex=args.regex,
+        )
+    except re.error as exc:
+        print(f"error: invalid regex {args.query!r}: {exc}", file=sys.stderr)
+        return 2
+    _print_json(results)
     return 0
 
 
@@ -693,12 +705,25 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.set_defaults(func=cmd_resolve)
 
-    p = sub.add_parser("recall", help="Search notes by keyword or exact phrase.")
+    p = sub.add_parser(
+        "recall", help="Search notes by keyword, fuzzy match, regex or exact phrase."
+    )
     p.add_argument("query")
-    p.add_argument(
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument(
         "--exact",
         action="store_true",
         help="Match the query as a case-insensitive phrase in note text only.",
+    )
+    mode.add_argument(
+        "--fuzzy",
+        action="store_true",
+        help="Match query words tolerantly, so a small typo still matches.",
+    )
+    mode.add_argument(
+        "--regex",
+        action="store_true",
+        help="Match the query as a regular expression over note text, ignoring case.",
     )
     p.add_argument("--limit", type=int, default=5)
     p.add_argument("--session", default=None)

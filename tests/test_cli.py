@@ -414,6 +414,150 @@ def test_cli_recall_exact_combines_with_filters(tmp_path, sort):
     ]
 
 
+def test_cli_recall_fuzzy_matches_typo(tmp_path):
+    _run(tmp_path, "remember", "fixed login bug", "--tags", "bug,auth")
+    _run(tmp_path, "remember", "login page style")
+    r = _run(tmp_path, "recall", "--fuzzy", "logni bug")
+    assert r.returncode == 0, r.stderr
+    assert [row["text"] for row in json.loads(r.stdout)] == [
+        "fixed login bug",
+        "login page style",
+    ]
+
+
+def test_cli_recall_regex_matches_pattern(tmp_path):
+    _run(tmp_path, "remember", "fixed bug #42 in login", "--tags", "bug")
+    _run(tmp_path, "remember", "login page style")
+    r = _run(tmp_path, "recall", "--regex", "bug #[0-9]+")
+    assert r.returncode == 0, r.stderr
+    assert [row["text"] for row in json.loads(r.stdout)] == ["fixed bug #42 in login"]
+
+
+@pytest.mark.parametrize("sort", ["score", "recency"])
+def test_cli_recall_fuzzy_combines_with_filters(tmp_path, sort):
+    now = datetime.now(timezone.utc)
+    rows = [
+        ("Login Bug first", 5, "work", ["bug", "auth"]),
+        ("LOGIN BUG second", 3, "work", ["bug", "auth"]),
+        ("login bug before range", 10, "work", ["bug", "auth"]),
+        ("login bug outside days", 8, "work", ["bug", "auth"]),
+        ("login bug after range", 1, "work", ["bug", "auth"]),
+        ("login bug other session", 3, "home", ["bug", "auth"]),
+        ("login bug missing tag", 3, "work", ["auth"]),
+        ("login bug missing tags", 3, "work", ["bug"]),
+        ("bug in login flow", 3, "work", ["bug", "auth"]),
+        ("unrelated text", 3, "work", ["bug", "auth", "login bug"]),
+    ]
+    notes = [
+        {
+            "text": text,
+            "timestamp": (now - timedelta(days=age)).isoformat(),
+            "session": session,
+            "tags": tags,
+        }
+        for text, age, session, tags in rows
+    ]
+    (tmp_path / "memory.jsonl").write_text(
+        "".join(json.dumps(note) + "\n" for note in notes), encoding="utf-8"
+    )
+    filters = [
+        "--session",
+        "work",
+        "--tag",
+        "bug",
+        "--tags",
+        "auth",
+        "--days",
+        "7",
+        "--sort",
+        sort,
+        "--limit",
+        "20",
+        "--after",
+        (now - timedelta(days=9)).date().isoformat(),
+        "--before",
+        (now - timedelta(days=2)).date().isoformat(),
+    ]
+
+    result = _run(tmp_path, "recall", "--fuzzy", "logni bug", *filters)
+    assert result.returncode == 0, result.stderr
+    # "unrelated text" still matches: its "login bug" tag fuzzy-matches both words.
+    assert [note["text"] for note in json.loads(result.stdout)] == [
+        "unrelated text",
+        "bug in login flow",
+        "LOGIN BUG second",
+        "Login Bug first",
+    ]
+
+
+@pytest.mark.parametrize("sort", ["score", "recency"])
+def test_cli_recall_regex_combines_with_filters(tmp_path, sort):
+    now = datetime.now(timezone.utc)
+    rows = [
+        ("fixed bug #42 first", 5, "work", ["bug", "auth"]),
+        ("fixed bug #7 second", 3, "work", ["bug", "auth"]),
+        ("fixed bug #99 before range", 10, "work", ["bug", "auth"]),
+        ("fixed bug #1 outside days", 8, "work", ["bug", "auth"]),
+        ("fixed bug #3 after range", 1, "work", ["bug", "auth"]),
+        ("fixed bug #5 other session", 3, "home", ["bug", "auth"]),
+        ("fixed bug #8 missing tag", 3, "work", ["auth"]),
+        ("fixed bug #9 missing tags", 3, "work", ["bug"]),
+        ("bug without number", 3, "work", ["bug", "auth"]),
+        ("unrelated text", 3, "work", ["bug", "auth"]),
+    ]
+    notes = [
+        {
+            "text": text,
+            "timestamp": (now - timedelta(days=age)).isoformat(),
+            "session": session,
+            "tags": tags,
+        }
+        for text, age, session, tags in rows
+    ]
+    (tmp_path / "memory.jsonl").write_text(
+        "".join(json.dumps(note) + "\n" for note in notes), encoding="utf-8"
+    )
+    filters = [
+        "--session",
+        "work",
+        "--tag",
+        "bug",
+        "--tags",
+        "auth",
+        "--days",
+        "7",
+        "--sort",
+        sort,
+        "--limit",
+        "20",
+        "--after",
+        (now - timedelta(days=9)).date().isoformat(),
+        "--before",
+        (now - timedelta(days=2)).date().isoformat(),
+    ]
+
+    result = _run(tmp_path, "recall", "--regex", "bug #[0-9]+", *filters)
+    assert result.returncode == 0, result.stderr
+    assert [note["text"] for note in json.loads(result.stdout)] == [
+        "fixed bug #7 second",
+        "fixed bug #42 first",
+    ]
+
+
+def test_cli_recall_invalid_regex_fails(tmp_path):
+    _run(tmp_path, "remember", "fixed login bug")
+    r = _run(tmp_path, "recall", "--regex", "bug [")
+    assert r.returncode == 2
+    assert "error: invalid regex 'bug [': unterminated character set" in r.stderr
+
+
+@pytest.mark.parametrize("flags", [["--fuzzy", "--regex"], ["--exact", "--fuzzy"]])
+def test_cli_recall_search_modes_conflict(tmp_path, flags):
+    r = _run(tmp_path, "recall", *flags, "login")
+    assert r.returncode == 2
+    assert "not allowed with" in r.stderr
+
+
 def test_cli_recall_tag_filter(tmp_path):
     _run(tmp_path, "remember", "fixed login bug", "--tags", "bug,auth")
     _run(tmp_path, "remember", "login page copy", "--tags", "copy")
@@ -1657,7 +1801,7 @@ def test_completion_bash_script_completes(tmp_path):
         assert flag in remember_flags, f"{flag} not completed for remember"
 
     recall_flags = _bash_complete(script, ["agent-memory", "recall", "--"])
-    for flag in ("--limit", "--sort", "--exact", "--days"):
+    for flag in ("--limit", "--sort", "--exact", "--fuzzy", "--regex", "--days"):
         assert flag in recall_flags, f"{flag} not completed for recall"
 
     shells = _bash_complete(script, ["agent-memory", "completion", ""])

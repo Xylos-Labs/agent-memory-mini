@@ -53,6 +53,10 @@ python -m agent_memory recall "login bug"
 # Match a phrase in note text, ignoring case (newest match first)
 python -m agent_memory recall --exact "login bug"
 
+# Tolerate a typo, or match a pattern in note text (ignoring case)
+python -m agent_memory recall --fuzzy "logni bug"
+python -m agent_memory recall --regex "bug #[0-9]+"
+
 # Newest notes, or filtered
 python -m agent_memory list --limit 10
 python -m agent_memory list --tag bug
@@ -191,7 +195,7 @@ claude mcp add agent-memory -- agent-memory mcp
 
 **List date range.** `--after` and `--before` include their boundary dates, using each note's UTC day. Use either flag alone or both together; they combine with the other filters before `--limit` and `--reverse`.
 
-**Recall.** By default, score is how many query words appear in the text or tags, ties break newest first. With `--exact`, the whole query must appear in the note text, ignoring case but preserving punctuation and whitespace. Tags do not count as phrase matches. Exact matches have equal scores and appear newest first with either `--sort` mode; an empty query lists newest notes. All existing filters and `--limit` still apply. No embeddings, no LLM, so results are explainable and offline.
+**Recall.** By default, score is how many query words appear in the text or tags, ties break newest first. With `--exact`, the whole query must appear in the note text, ignoring case but preserving punctuation and whitespace. Tags do not count as phrase matches. Exact matches have equal scores and appear newest first with either `--sort` mode; an empty query lists newest notes. With `--fuzzy`, each query word scores 1 when it matches a word in the text or tags exactly or with a small typo (one edit, or two edits for words of 6 or more letters, where an insert, delete, substitute or swapped pair of letters each count as one edit; words shorter than 3 letters must match exactly). With `--regex`, the query is a regular expression searched over note text only, ignoring case; tags do not count, matches have equal scores and appear newest first, and an invalid pattern fails with a clear error and exit code 2. `--exact`, `--fuzzy` and `--regex` cannot be combined. All existing filters and `--limit` still apply. No embeddings, no LLM, so results are explainable and offline.
 
 **Summary.** Counts by tag, by session and by UTC day for the last N days (default 7), plus the 5 newest notes. It never invents content.
 

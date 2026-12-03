@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Search notes tolerantly with `recall --fuzzy`, so a small typo still matches, and by pattern with `recall --regex`, a case-insensitive regular-expression search over note text (#116).
 - Serve the store as an MCP server with `agent-memory mcp`, exposing remember, recall, resolve, list and summary as tools over stdio (#113).
 
 ## [0.3.0] - 2026-12-03
