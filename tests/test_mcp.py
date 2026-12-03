@@ -1,0 +1,410 @@
+"""MCP server tests: a minimal client speaks JSON-RPC over stdio."""
+
+import json
+import subprocess
+import sys
+
+import pytest
+
+from agent_memory import __version__
+
+
+class McpClient:
+    """A minimal MCP client driving the server subprocess over stdio."""
+
+    def __init__(self, tmp_path):
+        self.store = tmp_path / "memory.jsonl"
+        self.proc = subprocess.Popen(
+            [sys.executable, "-m", "agent_memory", "--store", str(self.store), "mcp"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            bufsize=1,
+            cwd=".",
+        )
+        self._next_id = 1
+
+    def send_raw(self, line):
+        self.proc.stdin.write(line + "\n")
+        self.proc.stdin.flush()
+
+    def send(self, message):
+        self.send_raw(json.dumps(message))
+
+    def read(self):
+        line = self.proc.stdout.readline()
+        assert line, "server closed stdout without a response"
+        return json.loads(line)
+
+    def request(self, method, params=None):
+        request_id = self._next_id
+        self._next_id += 1
+        message = {"jsonrpc": "2.0", "id": request_id, "method": method}
+        if params is not None:
+            message["params"] = params
+        self.send(message)
+        response = self.read()
+        assert response["id"] == request_id
+        return response
+
+    def notify(self, method, params=None):
+        message = {"jsonrpc": "2.0", "method": method}
+        if params is not None:
+            message["params"] = params
+        self.send(message)
+
+    def initialize(self, version="2025-06-18"):
+        return self.request(
+            "initialize",
+            {
+                "protocolVersion": version,
+                "capabilities": {},
+                "clientInfo": {"name": "test-client", "version": "0"},
+            },
+        )
+
+    def call_tool(self, name, arguments):
+        response = self.request("tools/call", {"name": name, "arguments": arguments})
+        assert "error" not in response, response
+        return response["result"]
+
+    def tool_text(self, name, arguments):
+        result = self.call_tool(name, arguments)
+        assert result["isError"] is False, result
+        assert len(result["content"]) == 1
+        assert result["content"][0]["type"] == "text"
+        return json.loads(result["content"][0]["text"])
+
+    def close(self):
+        if self.proc.poll() is None:
+            self.proc.stdin.close()
+            self.proc.wait(timeout=10)
+        assert self.proc.returncode == 0
+
+
+@pytest.fixture
+def client(tmp_path):
+    client = McpClient(tmp_path)
+    yield client
+    client.close()
+
+
+def test_mcp_initialize(client):
+    response = client.initialize()
+    assert "error" not in response
+    result = response["result"]
+    assert result["protocolVersion"] == "2025-06-18"
+    assert "tools" in result["capabilities"]
+    assert result["serverInfo"]["name"] == "agent-memory-mini"
+    assert result["serverInfo"]["version"] == __version__
+
+
+def test_mcp_initialize_unknown_version_falls_back(client):
+    response = client.initialize(version="1900-01-01")
+    assert response["result"]["protocolVersion"] == "2025-06-18"
+
+
+def test_mcp_ping(client):
+    client.initialize()
+    response = client.request("ping")
+    assert response["result"] == {}
+
+
+def test_mcp_tools_list(client):
+    client.initialize()
+    response = client.request("tools/list")
+    tools = response["result"]["tools"]
+    assert {t["name"] for t in tools} == {"remember", "recall", "resolve", "list", "summary"}
+    for tool in tools:
+        assert tool["description"]
+        assert tool["inputSchema"]["type"] == "object"
+        assert isinstance(tool["inputSchema"]["properties"], dict)
+
+
+def test_mcp_notification_gets_no_response(client):
+    client.initialize()
+    client.notify("notifications/initialized")
+    response = client.request("tools/list")
+    assert "tools" in response["result"]
+
+
+def test_mcp_remember_and_recall_end_to_end(client):
+    client.initialize()
+    client.notify("notifications/initialized")
+    record = client.tool_text("remember", {"text": "fixed login bug", "tags": ["bug", "auth"]})
+    assert record["text"] == "fixed login bug"
+    assert record["tags"] == ["auth", "bug"]
+    assert record["session"] == "default"
+    assert record["id"]
+    found = client.tool_text("recall", {"query": "login bug"})
+    assert [r["id"] for r in found] == [record["id"]]
+    stored = json.loads(client.store.read_text(encoding="utf-8").strip().splitlines()[0])
+    assert stored["id"] == record["id"]
+
+
+def test_mcp_recall_filters(client):
+    client.initialize()
+    client.tool_text("remember", {"text": "fixed login bug", "tags": ["bug"], "session": "auth"})
+    client.tool_text("remember", {"text": "login page copy", "tags": ["copy"], "session": "web"})
+    by_session = client.tool_text("recall", {"query": "login", "session": "auth"})
+    assert [r["text"] for r in by_session] == ["fixed login bug"]
+    by_tag = client.tool_text("recall", {"query": "login", "tag": "copy"})
+    assert [r["text"] for r in by_tag] == ["login page copy"]
+    by_tags_list = client.tool_text("recall", {"query": "login", "tags": ["bug"]})
+    assert [r["text"] for r in by_tags_list] == ["fixed login bug"]
+    by_tags_string = client.tool_text("recall", {"query": "login", "tags": "copy"})
+    assert [r["text"] for r in by_tags_string] == ["login page copy"]
+    by_before = client.tool_text("recall", {"query": "login", "before": "2999-01-01"})
+    assert len(by_before) == 2
+    by_days = client.tool_text("recall", {"query": "login", "days": 1})
+    assert len(by_days) == 2
+    limited = client.tool_text("recall", {"query": "login", "limit": 1})
+    assert len(limited) == 1
+
+
+def test_mcp_remember_with_date_and_supersedes(client):
+    client.initialize()
+    first = client.tool_text(
+        "remember",
+        {"text": "5", "policy_key": "login.rate_limit", "date": "2026-11-25T10:00:00"},
+    )
+    assert first["timestamp"] == "2026-11-25T10:00:00+00:00"
+    second = client.tool_text(
+        "remember",
+        {
+            "text": "3",
+            "policy_key": "login.rate_limit",
+            "supersedes": first["id"][:4],
+        },
+    )
+    assert second["supersedes"] == first["id"]
+    resolved = client.tool_text("resolve", {"policy_key": "login.rate_limit"})
+    assert resolved["status"] == "resolved"
+    assert resolved["value"] == "3"
+    assert resolved["source_id"] == second["id"]
+
+
+def test_mcp_resolve_valid_until_and_as_of(client):
+    client.initialize()
+    client.tool_text(
+        "remember",
+        {"text": "9", "policy_key": "login.rate_limit", "valid_until": "2026-12-10"},
+    )
+    before_expiry = client.tool_text(
+        "resolve", {"policy_key": "login.rate_limit", "at": "2026-12-09"}
+    )
+    assert before_expiry["status"] == "resolved"
+    assert before_expiry["value"] == "9"
+    after_expiry = client.tool_text(
+        "resolve", {"policy_key": "login.rate_limit", "at": "2026-12-11"}
+    )
+    assert after_expiry["status"] == "insufficient_evidence"
+    too_early = client.tool_text(
+        "resolve", {"policy_key": "login.rate_limit", "as_of": "2020-01-01"}
+    )
+    assert too_early["status"] == "insufficient_evidence"
+
+
+def test_mcp_list_date_filters_and_summary_session(client):
+    client.initialize()
+    client.tool_text("remember", {"text": "old note", "date": "2026-01-01T00:00:00+00:00"})
+    client.tool_text("remember", {"text": "new note"})
+    after = client.tool_text("list", {"after": "2026-06-01"})
+    assert [r["text"] for r in after] == ["new note"]
+    before = client.tool_text("list", {"before": "2026-06-01"})
+    assert [r["text"] for r in before] == ["old note"]
+    by_days = client.tool_text("list", {"days": 1})
+    assert [r["text"] for r in by_days] == ["new note"]
+    summary = client.tool_text("summary", {"session": "default"})
+    assert summary["total"] == 2
+
+
+def test_mcp_resolve(client):
+    client.initialize()
+    client.tool_text(
+        "remember",
+        {"text": "5", "policy_key": "login.rate_limit", "scope": "all"},
+    )
+    client.tool_text(
+        "remember",
+        {
+            "text": "3",
+            "policy_key": "login.rate_limit",
+            "scope": "mobile",
+            "effective_from": "2026-12-12",
+        },
+    )
+    mobile_before = client.tool_text(
+        "resolve",
+        {"policy_key": "login.rate_limit", "at": "2026-12-11", "scope": "mobile"},
+    )
+    assert mobile_before["status"] == "resolved"
+    assert mobile_before["value"] == "5"
+    mobile_after = client.tool_text(
+        "resolve",
+        {"policy_key": "login.rate_limit", "at": "2026-12-12", "scope": "mobile"},
+    )
+    assert mobile_after["status"] == "resolved"
+    assert mobile_after["value"] == "3"
+    unknown = client.tool_text("resolve", {"policy_key": "nope"})
+    assert unknown["status"] == "insufficient_evidence"
+
+
+def test_mcp_list_and_summary(client):
+    client.initialize()
+    client.tool_text("remember", {"text": "first note", "session": "a"})
+    client.tool_text("remember", {"text": "second note", "session": "b"})
+    listed = client.tool_text("list", {})
+    assert [r["text"] for r in listed] == ["second note", "first note"]
+    oldest = client.tool_text("list", {"reverse": True})
+    assert [r["text"] for r in oldest] == ["first note", "second note"]
+    summary = client.tool_text("summary", {})
+    assert summary["total"] == 2
+    assert summary["by_session"] == {"a": 1, "b": 1}
+
+
+def test_mcp_unknown_tool(client):
+    client.initialize()
+    response = client.request("tools/call", {"name": "nope", "arguments": {}})
+    assert response["error"]["code"] == -32602
+    assert "nope" in response["error"]["message"]
+
+
+def test_mcp_unknown_method(client):
+    client.initialize()
+    response = client.request("tools/nope")
+    assert response["error"]["code"] == -32601
+
+
+def test_mcp_malformed_json_then_recovers(client):
+    client.send_raw("not json")
+    response = client.read()
+    assert response["error"]["code"] == -32700
+    assert response["id"] is None
+    assert client.initialize()["result"]["protocolVersion"] == "2025-06-18"
+
+
+@pytest.mark.parametrize(
+    "tool,arguments",
+    [
+        ("remember", {}),
+        ("remember", {"text": "   "}),
+        ("remember", {"text": 5}),
+        ("remember", {"text": "x", "session": 5}),
+        ("recall", {"query": "x", "limit": "5"}),
+        ("recall", {"query": "x", "tags": 5}),
+        ("remember", {"text": "x", "scope": "mobile"}),
+        ("remember", {"text": "x", "supersedes": "deadbeef"}),
+        ("remember", {"text": "x", "date": "not-a-date"}),
+        ("recall", {}),
+        ("recall", {"query": "x", "limit": 0}),
+        ("recall", {"query": "x", "days": -1}),
+        ("recall", {"query": "x", "sort": "nope"}),
+        ("recall", {"query": "x", "exact": "yes"}),
+        ("recall", {"query": "x", "after": "2026-13-01"}),
+        ("list", {"limit": 0}),
+        ("list", {"days": 0}),
+        ("summary", {"days": 0}),
+        ("summary", {"top": 0}),
+        ("resolve", {}),
+        ("resolve", {"policy_key": "x", "at": "not-a-date"}),
+    ],
+    ids=[
+        "remember-no-text",
+        "remember-blank-text",
+        "remember-numeric-text",
+        "remember-session-not-string",
+        "recall-limit-not-int",
+        "recall-tags-not-list-or-string",
+        "remember-decision-without-policy-key",
+        "remember-unknown-supersedes",
+        "remember-bad-date",
+        "recall-no-query",
+        "recall-limit-zero",
+        "recall-days-negative",
+        "recall-bad-sort",
+        "recall-exact-not-bool",
+        "recall-bad-after",
+        "list-limit-zero",
+        "list-days-zero",
+        "summary-days-zero",
+        "summary-top-zero",
+        "resolve-no-policy-key",
+        "resolve-bad-at",
+    ],
+)
+def test_mcp_invalid_arguments_are_tool_errors(client, tool, arguments):
+    client.initialize()
+    result = client.call_tool(tool, arguments)
+    assert result["isError"] is True
+    assert result["content"][0]["type"] == "text"
+    assert result["content"][0]["text"]
+
+
+def test_mcp_serve_empty_input_returns_zero():
+    import io
+
+    from agent_memory import mcp as mcp_mod
+
+    assert mcp_mod.serve(None, stdin=io.StringIO(""), stdout=io.StringIO()) == 0
+
+
+def test_mcp_serve_blank_lines_are_skipped():
+    import io
+
+    from agent_memory import mcp as mcp_mod
+
+    out = io.StringIO()
+    assert (
+        mcp_mod.serve(
+            None,
+            stdin=io.StringIO('\n{"jsonrpc": "2.0", "id": 1, "method": "ping"}\n'),
+            stdout=out,
+        )
+        == 0
+    )
+    response = json.loads(out.getvalue().strip())
+    assert response == {"jsonrpc": "2.0", "id": 1, "result": {}}
+
+
+def test_mcp_call_arguments_must_be_an_object():
+    from agent_memory import mcp as mcp_mod
+
+    response = mcp_mod._handle(
+        None,
+        {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {"name": "list", "arguments": ["not", "a", "dict"]},
+        },
+    )
+    assert response["error"]["code"] == -32602
+
+
+def test_mcp_handle_non_object_request():
+    from agent_memory import mcp as mcp_mod
+
+    response = mcp_mod._handle(None, ["not", "a", "dict"])
+    assert response["error"]["code"] == -32600
+
+
+def test_mcp_handle_request_without_method():
+    from agent_memory import mcp as mcp_mod
+
+    response = mcp_mod._handle(None, {"jsonrpc": "2.0", "id": 7})
+    assert response["error"]["code"] == -32600
+    assert response["id"] == 7
+
+
+def test_mcp_completion_lists_mcp_command():
+    result = subprocess.run(
+        [sys.executable, "-m", "agent_memory", "completion", "bash"],
+        capture_output=True,
+        text=True,
+        cwd=".",
+        check=False,
+    )
+    assert result.returncode == 0
+    assert "mcp" in result.stdout

@@ -10,6 +10,7 @@ Usage:
   python -m agent_memory forget a1b2c3d4
   python -m agent_memory resolve login.rate_limit --at 2026-12-12 --scope mobile
   python -m agent_memory completion bash > ~/.bash_completion.d/agent-memory
+  python -m agent_memory mcp
 
 Store: JSONL, default .agent-memory/memory.jsonl in the current directory.
 Override with --store PATH or AGENT_MEMORY_STORE.
@@ -24,6 +25,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 from . import __version__
+from . import mcp as mcp_mod
 from . import resolve as resolve_mod
 from . import search as search_mod
 from . import store as store_mod
@@ -170,25 +172,6 @@ def _parse_date(value: str, flag: str) -> date | None:
         return None
 
 
-def _filter_by_date(records: list, after: date | None, before: date | None) -> list:
-    if after is None and before is None:
-        return records
-
-    def _in_range(record):
-        day = date.fromisoformat(summary_mod._utc_day(summary_mod._record_timestamp(record)))
-        return (after is None or day >= after) and (before is None or day <= before)
-
-    return [r for r in records if _in_range(r)]
-
-
-def _filter_by_tags(records: list, tags_arg) -> list:
-    """Keep only records having every listed tag (case-insensitive)."""
-    wanted = {t.strip().lower() for t in (tags_arg or "").split(",") if t.strip()}
-    if not wanted:
-        return records
-    return [r for r in records if wanted <= {t.lower() for t in r.get("tags", [])}]
-
-
 def cmd_recall(args) -> int:
     if not _validate_limit(args.limit):
         print("error: --limit must be a positive integer", file=sys.stderr)
@@ -210,10 +193,10 @@ def cmd_recall(args) -> int:
         records = [r for r in records if r.get("session") == args.session]
     if args.tag:
         records = [r for r in records if args.tag.lower() in r.get("tags", [])]
-    records = _filter_by_tags(records, args.tags)
+    records = summary_mod.filter_by_tags(records, args.tags)
     if args.days is not None:
         records = summary_mod.recent_records(records, args.days)
-    records = _filter_by_date(records, after, before)
+    records = summary_mod.filter_by_date(records, after, before)
     _print_json(
         search_mod.recall(records, args.query, limit=args.limit, sort=args.sort, exact=args.exact)
     )
@@ -241,10 +224,10 @@ def cmd_list(args) -> int:
         records = [r for r in records if r.get("session") == args.session]
     if args.tag:
         records = [r for r in records if args.tag.lower() in r.get("tags", [])]
-    records = _filter_by_tags(records, args.tags)
+    records = summary_mod.filter_by_tags(records, args.tags)
     if args.days is not None:
         records = summary_mod.recent_records(records, args.days)
-    records = _filter_by_date(records, after, before)
+    records = summary_mod.filter_by_date(records, after, before)
     selected = records[-args.limit :]
     _print_json(selected if args.reverse else selected[::-1])
     return 0
@@ -325,10 +308,10 @@ def cmd_export(args) -> int:
         records = [r for r in records if r.get("session") == args.session]
     if args.tag:
         records = [r for r in records if args.tag.lower() in r.get("tags", [])]
-    records = _filter_by_tags(records, args.tags)
+    records = summary_mod.filter_by_tags(records, args.tags)
     if args.days is not None:
         records = summary_mod.recent_records(records, args.days)
-    records = _filter_by_date(records, after, before)
+    records = summary_mod.filter_by_date(records, after, before)
     if args.out:
         with open(args.out, "w", newline="", encoding="utf-8") as out:
             return _export_records(args, records, out, columns)
@@ -632,6 +615,10 @@ def generate_completion(parser, shell: str) -> str:
     raise ValueError(f"unsupported shell {shell!r} (supported: {', '.join(SUPPORTED_SHELLS)})")
 
 
+def cmd_mcp(args) -> int:
+    return mcp_mod.serve(_store_path(args))
+
+
 def cmd_completion(args) -> int:
     try:
         script = generate_completion(build_parser(), args.shell)
@@ -809,6 +796,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--before", default=None, help="Delete notes dated on or before YYYY-MM-DD.")
     p.add_argument("--yes", action="store_true", help="Confirm bulk deletion without prompting.")
     p.set_defaults(func=cmd_forget)
+
+    p = sub.add_parser("mcp", help="Serve the store as an MCP server on stdio.")
+    p.set_defaults(func=cmd_mcp)
 
     p = sub.add_parser("completion", help="Print a shell completion script.")
     p.add_argument("shell", help="Shell to generate completion for (bash or zsh).")

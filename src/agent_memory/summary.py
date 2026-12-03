@@ -4,7 +4,7 @@ Returns counts by tag, session, and UTC day, total notes, and the newest notes.
 """
 
 from collections import Counter
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 
 def _record_timestamp(record: dict) -> datetime:
@@ -15,6 +15,26 @@ def _utc_day(timestamp: datetime) -> str:
     if timestamp.tzinfo is not None:
         timestamp = timestamp.astimezone(timezone.utc)
     return timestamp.date().isoformat()
+
+
+def filter_by_date(records: list, after: date | None, before: date | None) -> list:
+    """Keep records whose UTC day is within [after, before], inclusive."""
+    if after is None and before is None:
+        return records
+
+    def _in_range(record):
+        day = date.fromisoformat(_utc_day(_record_timestamp(record)))
+        return (after is None or day >= after) and (before is None or day <= before)
+
+    return [r for r in records if _in_range(r)]
+
+
+def filter_by_tags(records: list, tags_arg) -> list:
+    """Keep only records having every listed tag (case-insensitive)."""
+    wanted = {t.strip().lower() for t in (tags_arg or "").split(",") if t.strip()}
+    if not wanted:
+        return records
+    return [r for r in records if wanted <= {t.lower() for t in r.get("tags", [])}]
 
 
 def recent_records(records: list, days: int) -> list:

@@ -1,0 +1,477 @@
+"""MCP server: expose the store as Model Context Protocol tools over stdio.
+
+Stdlib only. The server speaks JSON-RPC 2.0 with newline-delimited
+messages, as MCP stdio transports do: one JSON object per line on stdin,
+one JSON response per line on stdout. Nothing else is written to stdout,
+so a client can parse every line as a response.
+
+Tools: remember, recall, resolve, list, summary. Each tool mirrors the
+matching CLI command and returns the same JSON the CLI prints.
+"""
+
+import json
+import sys
+from datetime import date, datetime, timezone
+from pathlib import Path
+from typing import TextIO
+
+from . import __version__
+from . import resolve as resolve_mod
+from . import search as search_mod
+from . import store as store_mod
+from . import summary as summary_mod
+
+PROTOCOL_VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18")
+PROTOCOL_VERSION = "2025-06-18"
+SERVER_NAME = "agent-memory-mini"
+
+
+class ToolError(ValueError):
+    """An argument error, reported back as a failed tool result."""
+
+
+def _as_str(value, flag):
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ToolError(f"{flag} must be a string, got {value!r}")
+    return value
+
+
+def _as_bool(value, flag):
+    if not isinstance(value, bool):
+        raise ToolError(f"{flag} must be a boolean, got {value!r}")
+    return value
+
+
+def _as_int(value, flag):
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ToolError(f"{flag} must be an integer, got {value!r}")
+    if value < 1:
+        raise ToolError(f"{flag} must be a positive integer")
+    return value
+
+
+def _as_tags(value):
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [t.strip() for t in value.split(",") if t.strip()]
+    if isinstance(value, list) and all(isinstance(t, str) for t in value):
+        return [t.strip() for t in value if t.strip()]
+    raise ToolError("tags must be a list of strings or a comma-separated string")
+
+
+def _parse_day(value, flag):
+    try:
+        return date.fromisoformat(str(value).strip())
+    except ValueError:
+        raise ToolError(f"{flag} must be a YYYY-MM-DD date, got {value!r}") from None
+
+
+def _parse_moment(value, flag):
+    try:
+        moment = resolve_mod._parse_moment(value)
+    except ValueError:
+        raise ToolError(
+            f"{flag} must be an ISO 8601 datetime or YYYY-MM-DD date, got {value!r}"
+        ) from None
+    return moment.isoformat()
+
+
+def _parse_timestamp(value, flag):
+    try:
+        parsed = datetime.fromisoformat(str(value))
+    except ValueError:
+        raise ToolError(f"{flag} must be an ISO 8601 timestamp, got {value!r}") from None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.isoformat()
+
+
+def _apply_filters(records, args):
+    session = _as_str(args.get("session"), "--session")
+    if session is not None:
+        records = [r for r in records if r.get("session") == session]
+    tag = _as_str(args.get("tag"), "--tag")
+    if tag is not None:
+        records = [r for r in records if tag.lower() in {t.lower() for t in r.get("tags", [])}]
+    if args.get("tags") is not None:
+        records = summary_mod.filter_by_tags(records, ",".join(_as_tags(args.get("tags"))))
+    return records
+
+
+def _tool_remember(store_path, args):
+    text = args.get("text")
+    if not isinstance(text, str) or not text.strip():
+        raise ToolError("remember requires text")
+    session = _as_str(args.get("session"), "--session") or "default"
+    timestamp = None
+    if args.get("date") is not None:
+        timestamp = _parse_timestamp(args["date"], "--date")
+    policy_key = _as_str(args.get("policy_key"), "--policy-key")
+    scope = _as_str(args.get("scope"), "--scope")
+    effective_from = None
+    if args.get("effective_from") is not None:
+        effective_from = _parse_moment(args["effective_from"], "--effective-from")
+    valid_until = None
+    if args.get("valid_until") is not None:
+        valid_until = _parse_moment(args["valid_until"], "--valid-until")
+    supersedes_arg = _as_str(args.get("supersedes"), "--supersedes")
+    decision = any([policy_key, scope, effective_from, valid_until, supersedes_arg])
+    if decision and not policy_key:
+        raise ToolError(
+            "--scope, --effective-from, --valid-until and --supersedes need --policy-key"
+        )
+    supersedes = None
+    if supersedes_arg:
+        target = store_mod.find(store_path, supersedes_arg)
+        if target is None:
+            raise ToolError(f"no unique note with id {supersedes_arg!r}")
+        supersedes = target["id"]
+    try:
+        return store_mod.append(
+            store_path,
+            text,
+            tags=_as_tags(args.get("tags")),
+            session=session,
+            timestamp=timestamp,
+            policy_key=policy_key,
+            scope=scope,
+            effective_from=effective_from,
+            valid_until=valid_until,
+            supersedes=supersedes,
+        )
+    except ValueError as exc:
+        raise ToolError(str(exc)) from None
+
+
+def _tool_recall(store_path, args):
+    query = args.get("query")
+    if not isinstance(query, str):
+        raise ToolError("recall requires a query string")
+    limit = _as_int(args.get("limit", 5), "--limit")
+    days = args.get("days")
+    if days is not None:
+        days = _as_int(days, "--days")
+    after = None
+    if args.get("after") is not None:
+        after = _parse_day(args["after"], "--after")
+    before = None
+    if args.get("before") is not None:
+        before = _parse_day(args["before"], "--before")
+    sort = args.get("sort", "score")
+    if sort not in ("score", "recency"):
+        raise ToolError("--sort must be 'score' or 'recency'")
+    exact = _as_bool(args.get("exact", False), "--exact")
+    records = _apply_filters(store_mod.load_all(store_path), args)
+    if days is not None:
+        records = summary_mod.recent_records(records, days)
+    records = summary_mod.filter_by_date(records, after, before)
+    return search_mod.recall(records, query, limit=limit, sort=sort, exact=exact)
+
+
+def _tool_list(store_path, args):
+    limit = _as_int(args.get("limit", 10), "--limit")
+    days = args.get("days")
+    if days is not None:
+        days = _as_int(days, "--days")
+    after = None
+    if args.get("after") is not None:
+        after = _parse_day(args["after"], "--after")
+    before = None
+    if args.get("before") is not None:
+        before = _parse_day(args["before"], "--before")
+    reverse = _as_bool(args.get("reverse", False), "--reverse")
+    records = _apply_filters(store_mod.load_all(store_path), args)
+    if days is not None:
+        records = summary_mod.recent_records(records, days)
+    records = summary_mod.filter_by_date(records, after, before)
+    selected = records[-limit:]
+    return selected if reverse else selected[::-1]
+
+
+def _tool_summary(store_path, args):
+    days = _as_int(args.get("days", 7), "--days")
+    top = args.get("top")
+    if top is not None:
+        top = _as_int(top, "--top")
+    records = store_mod.load_all(store_path)
+    session = _as_str(args.get("session"), "--session")
+    if session is not None:
+        records = [r for r in records if r.get("session") == session]
+    return summary_mod.summarise(records, days=days, top=top)
+
+
+def _tool_resolve(store_path, args):
+    policy_key = args.get("policy_key")
+    if not isinstance(policy_key, str) or not policy_key.strip():
+        raise ToolError("resolve requires a policy_key string")
+    at = None
+    if args.get("at") is not None:
+        at = _parse_moment(args["at"], "--at")
+    as_of = None
+    if args.get("as_of") is not None:
+        as_of = _parse_moment(args["as_of"], "--as-of")
+    scope = _as_str(args.get("scope"), "--scope") or "all"
+    records = store_mod.load_all(store_path)
+    return resolve_mod.resolve(records, policy_key, at=at, scope=scope, as_of=as_of)
+
+
+TOOLS = [
+    {
+        "name": "remember",
+        "description": "Save a note to the memory store.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "The note text."},
+                "tags": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": 'Tags, e.g. ["bug", "auth"].',
+                },
+                "session": {"type": "string", "description": "Session name (default: default)."},
+                "date": {
+                    "type": "string",
+                    "description": "Backdate the note, ISO 8601 timestamp.",
+                },
+                "policy_key": {
+                    "type": "string",
+                    "description": "Mark the note as a decision, e.g. login.rate_limit.",
+                },
+                "scope": {
+                    "type": "string",
+                    "description": "Which app the decision applies to, e.g. mobile, web, all.",
+                },
+                "effective_from": {
+                    "type": "string",
+                    "description": "When the decision takes effect, ISO 8601 datetime or date.",
+                },
+                "valid_until": {
+                    "type": "string",
+                    "description": "When the decision stops applying, ISO 8601 datetime or date.",
+                },
+                "supersedes": {
+                    "type": "string",
+                    "description": "ID or unique prefix of the note this decision replaces.",
+                },
+            },
+            "required": ["text"],
+        },
+    },
+    {
+        "name": "recall",
+        "description": "Search notes by keyword or exact phrase.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Keyword query."},
+                "limit": {"type": "integer", "description": "Max notes to return (default: 5)."},
+                "session": {"type": "string", "description": "Only search notes in this session."},
+                "tag": {"type": "string", "description": "Only search notes having this tag."},
+                "tags": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Only search notes having all of these tags.",
+                },
+                "days": {
+                    "type": "integer",
+                    "description": "Only search notes from the last N days.",
+                },
+                "after": {
+                    "type": "string",
+                    "description": "Only search notes on or after YYYY-MM-DD.",
+                },
+                "before": {
+                    "type": "string",
+                    "description": "Only search notes on or before YYYY-MM-DD.",
+                },
+                "sort": {
+                    "type": "string",
+                    "enum": ["score", "recency"],
+                    "description": "Order results by score (default) or recency.",
+                },
+                "exact": {
+                    "type": "boolean",
+                    "description": "Match the query as a phrase in note text only.",
+                },
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "resolve",
+        "description": "Look up one decision at a point in time.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "policy_key": {
+                    "type": "string",
+                    "description": "Decision to look up, e.g. login.rate_limit.",
+                },
+                "at": {
+                    "type": "string",
+                    "description": "Time the question is about, ISO 8601 datetime or date.",
+                },
+                "scope": {
+                    "type": "string",
+                    "description": "Which app the question is about (default: all).",
+                },
+                "as_of": {
+                    "type": "string",
+                    "description": "Knowledge cutoff: only evidence recorded by this time counts.",
+                },
+            },
+            "required": ["policy_key"],
+        },
+    },
+    {
+        "name": "list",
+        "description": "List newest notes.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "limit": {"type": "integer", "description": "Max notes to return (default: 10)."},
+                "session": {"type": "string", "description": "Only list notes in this session."},
+                "tag": {"type": "string", "description": "Only list notes having this tag."},
+                "tags": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Only list notes having all of these tags.",
+                },
+                "days": {
+                    "type": "integer",
+                    "description": "Only list notes from the last N days.",
+                },
+                "after": {
+                    "type": "string",
+                    "description": "Only list notes on or after YYYY-MM-DD.",
+                },
+                "before": {
+                    "type": "string",
+                    "description": "Only list notes on or before YYYY-MM-DD.",
+                },
+                "reverse": {
+                    "type": "boolean",
+                    "description": "Show the selected notes oldest first.",
+                },
+            },
+        },
+    },
+    {
+        "name": "summary",
+        "description": "Counts by tag and session.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "days": {
+                    "type": "integer",
+                    "description": "Count notes from the last N days (default: 7).",
+                },
+                "session": {"type": "string", "description": "Only count notes in this session."},
+                "top": {
+                    "type": "integer",
+                    "description": "Limit by_tag and by_session to the top N entries.",
+                },
+            },
+        },
+    },
+]
+
+_HANDLERS = {
+    "remember": _tool_remember,
+    "recall": _tool_recall,
+    "resolve": _tool_resolve,
+    "list": _tool_list,
+    "summary": _tool_summary,
+}
+
+
+def _result(request_id, result):
+    return {"jsonrpc": "2.0", "id": request_id, "result": result}
+
+
+def _error(request_id, code, message):
+    return {"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": message}}
+
+
+def _params(request):
+    params = request.get("params")
+    return params if isinstance(params, dict) else {}
+
+
+def _handle(store_path, request):
+    """Handle one decoded JSON-RPC message. Returns a response dict or None."""
+    if not isinstance(request, dict):
+        return _error(None, -32600, "Invalid Request")
+    method = request.get("method")
+    if not isinstance(method, str):
+        return _error(request.get("id"), -32600, "Invalid Request")
+    request_id = request.get("id")
+    if method == "initialize":
+        version = _params(request).get("protocolVersion")
+        if version not in PROTOCOL_VERSIONS:
+            version = PROTOCOL_VERSION
+        return _result(
+            request_id,
+            {
+                "protocolVersion": version,
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": SERVER_NAME, "version": __version__},
+            },
+        )
+    if method.startswith("notifications/") or "id" not in request:
+        return None
+    if method == "ping":
+        return _result(request_id, {})
+    if method == "tools/list":
+        return _result(request_id, {"tools": TOOLS})
+    if method == "tools/call":
+        params = _params(request)
+        name = params.get("name")
+        handler = _HANDLERS.get(name) if isinstance(name, str) else None
+        if handler is None:
+            return _error(request_id, -32602, f"unknown tool {name!r}")
+        arguments = params.get("arguments") or {}
+        if not isinstance(arguments, dict):
+            return _error(request_id, -32602, "tool arguments must be an object")
+        try:
+            result = handler(store_path, arguments)
+        except ToolError as exc:
+            return _result(
+                request_id,
+                {"content": [{"type": "text", "text": str(exc)}], "isError": True},
+            )
+        return _result(
+            request_id,
+            {
+                "content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}],
+                "isError": False,
+            },
+        )
+    return _error(request_id, -32601, f"Method not found: {method}")
+
+
+def _write(out_stream, response) -> None:
+    out_stream.write(json.dumps(response, ensure_ascii=False) + "\n")
+    out_stream.flush()
+
+
+def serve(store_path: Path, stdin: TextIO | None = None, stdout: TextIO | None = None) -> int:
+    """Serve MCP over stdio until EOF. Returns 0."""
+    in_stream = stdin if stdin is not None else sys.stdin
+    out_stream = stdout if stdout is not None else sys.stdout
+    for raw_line in in_stream:
+        line = raw_line.strip()
+        if not line:
+            continue
+        try:
+            request = json.loads(line)
+        except json.JSONDecodeError:
+            _write(out_stream, _error(None, -32700, "Parse error"))
+            continue
+        response = _handle(store_path, request)
+        if response is not None:
+            _write(out_stream, response)
+    return 0

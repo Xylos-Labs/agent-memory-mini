@@ -144,6 +144,17 @@ agent-memory completion zsh > ~/.zsh/completions/_agent-memory
 
 For zsh, make sure `~/.zsh/completions` is on your `fpath` before `compinit` runs, for example by adding `fpath=(~/.zsh/completions $fpath)` to `~/.zshrc`, then restart the shell. Only bash and zsh are supported; any other shell name prints an error and exits with code 2.
 
+## MCP server
+
+Expose the store to MCP clients (Claude Code and others) as tools, so an agent can call the memory directly instead of shelling out to the CLI:
+
+```bash
+agent-memory mcp
+# JSON-RPC 2.0 on stdio; tools: remember, recall, resolve, list, summary
+```
+
+Point the client at `agent-memory mcp` (or `python -m agent_memory mcp`). It uses the same store as the CLI: pass `--store PATH` before `mcp`, or set `AGENT_MEMORY_STORE`. Each tool mirrors its CLI command and returns the same JSON. Stdlib only, no new dependency.
+
 ## How it works
 
 **Store.** Default `.agent-memory/memory.jsonl` in the current directory. Override with `--store PATH` or `AGENT_MEMORY_STORE`. Each record has `id`, `timestamp`, `session`, `text`, `tags`. See [STORE.md](STORE.md) for the full file format. `init --force` without `--yes` only previews how many notes would be cleared; add `--yes` to clear them. Plain `init` never deletes notes.
