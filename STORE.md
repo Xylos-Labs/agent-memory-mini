@@ -50,8 +50,14 @@ Example, a decision note (see `resolve` in the README):
 | `effective_from` | string | Decision notes only. ISO 8601 date-time with a UTC offset: when the decision takes effect. Defaults to `recorded_at`. |
 | `valid_until` | string | Decision notes only, optional. ISO 8601 date-time with a UTC offset: the decision applies while the queried time is before it. When absent, the decision never expires. |
 | `supersedes` | string | Decision notes only, optional. The `id` of the note this decision replaces. |
+| `compacted_from` | array of strings | Compaction summary notes only. The `id` values of the notes the summary covers. The same ids also appear in the summary text. |
+| `compacted_before` | string | Compaction summary notes only. The `YYYY-MM-DD` cutoff the summary was made with: only notes dated strictly before it are covered. |
 
 Decision fields are stored only when a note is recorded with `--policy-key`. The other decision flags (`--scope`, `--effective-from`, `--valid-until`, `--supersedes`) need `--policy-key` and are rejected without it. `--effective-from` and `--valid-until` accept an ISO 8601 date-time or a `YYYY-MM-DD` date, which means midnight UTC. `--supersedes` must match an existing note by id or unique prefix, and the stored value is that note's full id.
+
+## Archive file
+
+`compact --before DATE` copies the compacted originals to an archive file next to the store, named after the store file: `memory.jsonl` archives to `memory.archive.jsonl`. The archive is plain JSONL with the same record format, one full original record per line, and re-running `compact` never archives the same `id` twice. The originals stay in the live store unless `compact --delete-originals` is passed, so the archive is a second copy by default and the only copy of a deleted original.
 
 Older notes written before `recorded_at` existed may lack that field. `resolve` treats their `timestamp` as the recorded time in that case.
 

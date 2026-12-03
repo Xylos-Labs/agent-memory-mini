@@ -15,6 +15,10 @@ time?" using the decision fields a note may carry:
 
 Plain notes without a `policy_key` are ignored here but still work with
 `recall`. The decision value is the note text.
+
+`find_conflicts` does the same matching proactively: it lists pairs of
+notes for one `policy_key` whose scopes and effective windows overlap
+but whose texts differ, ignoring notes superseded by another note.
 """
 
 from datetime import datetime, timezone
@@ -122,3 +126,104 @@ def resolve(records, policy_key, at=None, scope="all", as_of=None):
         "value": winner.get("text", ""),
         "source_id": winner.get("id", ""),
     }
+
+
+def _decision_window(record):
+    """Effective window of a decision note as (start, end) moments.
+
+    The window starts at `effective_from` (or `recorded_at` when missing)
+    and ends at `valid_until`, or never when that is missing. Returns None
+    when the note has no usable start, or when its window is empty.
+    """
+    start = _record_moment(record, "effective_from")
+    if start is None:
+        start = _record_moment(record, "recorded_at", "timestamp")
+    if start is None:
+        return None
+    end = _record_moment(record, "valid_until")
+    if end is not None and end <= start:
+        return None
+    return (start, end)
+
+
+def _scopes_overlap(first, second):
+    """True when two decision scopes can apply to the same app.
+
+    Scopes match when they are equal, or when either is the universal
+    scope `all`, which applies everywhere (same rule as `resolve`).
+    """
+    return first == second or first == "all" or second == "all"
+
+
+def _common_scope(first, second):
+    """The scope both notes apply to: the narrower one, or `all`."""
+    if first == second:
+        return first
+    return second if first == "all" else first
+
+
+def find_conflicts(records, policy_key, scope="all"):
+    """Find pairs of decision notes that contradict each other.
+
+    Two notes conflict when they share a `policy_key`, their scopes can
+    apply to the same app, their effective windows overlap, and their
+    texts differ. Notes superseded by another note are ignored, and so
+    are plain notes without a `policy_key`.
+
+    `scope` narrows the check to one app (default `all` checks every
+    scope): only notes whose scope is that app or `all` are considered.
+
+    Returns a list of conflict dicts, each with the shared `policy_key`,
+    the common `scope`, the `source_ids` of both notes, the two full
+    `notes`, and the overlapping window (`overlap_from`, `overlap_until`,
+    where a missing `overlap_until` means the overlap never ends).
+    Pairs are ordered by effective start, then note id, so output is
+    deterministic.
+    """
+    scope = (scope or "all").strip().lower()
+
+    superseded_ids = {
+        str(r.get("supersedes", "")).strip().lower() for r in records if r.get("supersedes")
+    }
+    candidates = []
+    for record in records:
+        if record.get("policy_key") != policy_key:
+            continue
+        if str(record.get("id", "")).strip().lower() in superseded_ids:
+            continue
+        note_scope = str(record.get("scope") or "all").strip().lower()
+        if scope != "all" and note_scope != scope and note_scope != "all":
+            continue
+        window = _decision_window(record)
+        if window is None:
+            continue
+        recorded_at = _record_moment(record, "recorded_at", "timestamp")
+        candidates.append((window[0], recorded_at, record, window, note_scope))
+    candidates.sort(key=lambda item: (item[0], item[1] or item[0], str(item[2].get("id", ""))))
+
+    conflicts = []
+    for i, (start_a, _, record_a, window_a, scope_a) in enumerate(candidates):
+        for start_b, _, record_b, window_b, scope_b in candidates[i + 1 :]:
+            if not _scopes_overlap(scope_a, scope_b):
+                continue
+            if record_a.get("text", "") == record_b.get("text", ""):
+                continue
+            end_a, end_b = window_a[1], window_b[1]
+            if end_a is not None and start_b >= end_a:
+                continue
+            if end_b is not None and start_a >= end_b:
+                continue
+            overlap_from = max(start_a, start_b)
+            ends = [end for end in (end_a, end_b) if end is not None]
+            overlap_until = min(ends) if ends else None
+            conflicts.append(
+                {
+                    "policy_key": policy_key,
+                    "scope": _common_scope(scope_a, scope_b),
+                    "source_ids": [record_a.get("id", ""), record_b.get("id", "")],
+                    "notes": [record_a, record_b],
+                    "overlap_from": overlap_from.isoformat(),
+                    "overlap_until": overlap_until.isoformat() if overlap_until else None,
+                }
+            )
+    return conflicts
