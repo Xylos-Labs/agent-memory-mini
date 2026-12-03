@@ -136,11 +136,14 @@ def recall(
     exact: bool = False,
     fuzzy: bool = False,
     regex: bool = False,
+    now: datetime | None = None,
 ) -> list:
     """Return up to `limit` records.
 
     sort="score": best score first, newest first on ties (default).
     sort="recency": newest first, ignoring score.
+    Keyword scores add a recency bonus: 2 points for a note from today,
+    halving every 30 days.
     exact=True: match a case-insensitive phrase in text only. All matches have
     equal scores, so both sort modes return newest first.
     fuzzy=True: match query tokens tolerantly, so a small typo still matches.
@@ -152,6 +155,7 @@ def recall(
     query_tokens = tokens(query)
     phrase = query.casefold() if exact else ""
     pattern = compile_regex(query) if regex else None
+    now = now or datetime.now(timezone.utc)
     scored = []
     for i, r in enumerate(records):
         if exact:
@@ -160,6 +164,12 @@ def recall(
             score = int(pattern is not None and pattern.search(r.get("text", "")) is not None)
         elif fuzzy:
             score = fuzzy_score_record(r, query_tokens) if query_tokens else 0
+        elif query_tokens:
+            # A record only matches on keyword hits; the recency bonus
+            # ranks matches, it never turns a non-match into one.
+            if keyword_score(r, query_tokens) == 0:
+                continue
+            score = score_record(r, query_tokens, now)
         else:
             score = 0
         scored.append((score, i, r))
