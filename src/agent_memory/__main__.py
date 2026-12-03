@@ -307,22 +307,22 @@ def cmd_init(args) -> int:
           return _cmd_init_git(args, store_path, "Clear memory store")
         if not args.encrypt:
             return 0
-          if store_mod.is_encrypted(store_path):
-              # The store is encrypted, so a passphrase was resolved above.
-              assert passphrase is not None
-              store_mod.decrypt_store(store_path, passphrase)
-          # Fall through to encrypt the now-empty plain store below.
-      if args.encrypt:
-          if store_mod.is_encrypted(store_path):
-              print(f"Store is already encrypted at {store_path}")
-              return 0
-          passphrase = _new_passphrase()
-          if store_path.exists() and store_path.stat().st_size > 0:
-              store_mod.encrypt_store(store_path, passphrase)
-          else:
-              store_mod.initialize(store_path, passphrase=passphrase)
-          print(f"Encrypted store ready at {store_path}")
-          if args.git:
+      if store_mod.is_encrypted(store_path):
+          # The store is encrypted, so a passphrase was resolved above.
+          assert passphrase is not None
+          store_mod.decrypt_store(store_path, passphrase)
+      # Fall through to encrypt the now-empty plain store below.
+  if args.encrypt:
+      if store_mod.is_encrypted(store_path):
+          print(f"Store is already encrypted at {store_path}")
+          return 0
+      passphrase = _new_passphrase()
+      if store_path.exists() and store_path.stat().st_size > 0:
+          store_mod.encrypt_store(store_path, passphrase)
+      else:
+          store_mod.initialize(store_path, passphrase=passphrase)
+      print(f"Encrypted store ready at {store_path}")
+      if args.git:
             return _cmd_init_git(args, store_path, "Clear memory store")
         return 0
     store_mod.initialize(store_path)
@@ -353,9 +353,9 @@ def cmd_decrypt(args) -> int:
     assert passphrase is not None
     store_mod.decrypt_store(store_path, passphrase)
     print(f"Store decrypted at {store_path}")
-    return  0
-  
-  
+    return 0
+
+
 def _cmd_init_git(args, store_path: Path, message: str) -> int:
     """Set up git backing for the store; *message* is used when a commit is made."""
     try:
@@ -1014,11 +1014,11 @@ def build_parser() -> argparse.ArgumentParser:
       action="store_true",
       help="Encrypt the store with a passphrase (prompts, or set AGENT_MEMORY_PASSPHRASE).",
     )
-    p.set_defaults(func=cmd_init)
-    
+p.set_defaults(func=cmd_init)    
+
     p = sub.add_parser("encrypt", help="Encrypt a plain store with a passphrase.")
-    p.set_defaults(func=cmd_encrypt)
-    
+p.set_defaults(func=cmd_encrypt)    
+
     p = sub.add_parser("decrypt", help="Decrypt an encrypted store back to plain JSONL.")
     p.set_defaults(func=cmd_decrypt)
 
