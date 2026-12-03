@@ -158,7 +158,8 @@ def recall(
     now = now or datetime.now(timezone.utc)
     scored = []
     for i, r in enumerate(records):
-        if exact:
+        score: float = 0.0
+    if exact:
             score = int(phrase in r.get("text", "").casefold())
         elif regex:
             score = int(pattern is not None and pattern.search(r.get("text", "")) is not None)
