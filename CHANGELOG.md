@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Export a markdown handoff brief for the next agent session with `export --format handoff`, covering the last 7 days by default (`--days` controls the window), with recent decisions, notes by session, top tags, and unresolved `resolve` ambiguities; an empty store gives a clear empty brief (#114).
 - Serve the store as an MCP server with `agent-memory mcp`, exposing remember, recall, resolve, list and summary as tools over stdio (#113).
 
 ## [0.3.0] - 2026-12-03
