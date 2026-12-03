@@ -29,6 +29,10 @@ pip install -e ".[dev]"
 # Create the store (optional: `remember` creates it on first use)
 python -m agent_memory init
 
+# Keep the store in a git repo and sync it to a remote (see Git-backed sync)
+python -m agent_memory init --git --remote /path/to/remote.git
+python -m agent_memory sync
+
 # Clear all notes: preview first, then confirm (plain `init` never deletes notes)
 python -m agent_memory init --force
 python -m agent_memory init --force --yes
@@ -52,6 +56,10 @@ python -m agent_memory recall "login bug"
 
 # Match a phrase in note text, ignoring case (newest match first)
 python -m agent_memory recall --exact "login bug"
+
+# Tolerate a typo, or match a pattern in note text (ignoring case)
+python -m agent_memory recall --fuzzy "logni bug"
+python -m agent_memory recall --regex "bug #[0-9]+"
 
 # Newest notes, or filtered
 python -m agent_memory list --limit 10
@@ -100,6 +108,11 @@ python -m agent_memory export --format jsonl --out notes.jsonl
 python -m agent_memory export --format json --out notes.json
 python -m agent_memory export --tag auth --out auth-tagged.csv
 
+# Export a markdown handoff brief for the next agent session
+python -m agent_memory export --format handoff --out HANDOFF.md
+# Covers the last 7 days by default; use --days 30 for a longer window
+python -m agent_memory export --format handoff --days 30 --out HANDOFF.md
+
 # Export only some CSV columns, in the order given
 python -m agent_memory export --columns text,tags --out slim-notes.csv
 # Export only notes having every listed tag
@@ -121,6 +134,15 @@ python -m agent_memory forget a1b2 --dry-run
 # Delete by id (or unique prefix)
 python -m agent_memory forget a1b2c3d4
 
+# Preview compacting notes dated before a date (changes nothing)
+python -m agent_memory compact --before 2026-01-01 --dry-run
+
+# Summarise old notes into one note per session and archive the originals
+python -m agent_memory compact --before 2026-01-01
+
+# One summary note per tag instead, and remove the originals from the store
+python -m agent_memory compact --before 2026-01-01 --group-by tag --delete-originals
+
 # Record a decision with when it was received and when it takes effect
 python -m agent_memory remember "5" --policy-key login.rate_limit --scope all
 python -m agent_memory remember "3" --policy-key login.rate_limit --scope mobile \
@@ -131,6 +153,10 @@ python -m agent_memory resolve login.rate_limit --at 2026-12-11 --scope mobile
 
 # Ask what the limit was for mobile on Dec 12 (answer: 3, change now effective)
 python -m agent_memory resolve login.rate_limit --at 2026-12-12 --scope mobile
+
+# Proactively check whether two decision notes contradict each other
+python -m agent_memory conflicts login.rate_limit
+# lists each conflicting pair with both source ids and the overlap window
 ```
 
 ## Shell completion
@@ -153,7 +179,7 @@ agent-memory mcp
 # JSON-RPC 2.0 on stdio; tools: remember, recall, resolve, list, summary
 ```
 
-Point the client at `agent-memory mcp` (or `python -m agent_memory mcp`). It uses the same store as the CLI: pass `--store PATH` before `mcp`, or set `AGENT_MEMORY_STORE`. Each tool mirrors its CLI command and returns the same JSON. Stdlib only, no new dependency. MCP is an open standard, so any MCP client works, not just Claude:
+Point the client at `agent-memory mcp` (or `python -m agent_memory mcp`). It uses the same store as the CLI: pass `--store PATH` before `mcp`, set `AGENT_MEMORY_STORE`, or switch workspace with `workspace use`. Each tool mirrors its CLI command and returns the same JSON. Stdlib only, no new dependency. MCP is an open standard, so any MCP client works, not just Claude:
 
 ```bash
 # Claude Code
@@ -185,15 +211,77 @@ claude mcp add agent-memory -- agent-memory mcp
 }
 ```
 
+## Git-backed sync
+
+Memory should follow you across machines. Git is the sync transport, and history comes free:
+
+```bash
+# On the first machine: keep the store in a git repo, one commit per write
+python -m agent_memory init --git --remote /path/to/remote.git
+python -m agent_memory remember "decided: use sqlite for the prototype"
+python -m agent_memory sync   # pulls, then pushes
+
+# On the second machine: clone the store as .agent-memory and sync
+git clone /path/to/remote.git .agent-memory
+python -m agent_memory sync
+```
+
+The repo lives in the store's directory (`.agent-memory/` for the default store), and only the store file is ever committed, so a store inside a project repo never commits into that project. Every write commits: `remember`, `forget`, `init --force --yes`, and the MCP `remember` tool each create one commit. If a commit fails (for example git was removed after setup) the note is still saved and a warning is printed. `sync` commits any uncommitted store change, fetches `origin`, fast-forwards when one side is ahead, and when both sides added notes it merges them (notes are matched by id, a note deleted on one side stays deleted). If the same note was edited differently on both sides, sync stops with a clear conflict error naming the note id and leaves the local notes untouched, so nothing is silently overwritten; resolve it by hand with git and sync again. Without a remote, `sync` says so instead of failing obscurely. If `user.name` / `user.email` are not set anywhere, the store repo gets a local identity of `agent-memory` / `agent-memory@localhost` so auto-commits work out of the box. Git must be installed: without it, `init --git` and `sync` fail with a clear error. Stdlib only, no new dependency.
+
 ## How it works
 
-**Store.** Default `.agent-memory/memory.jsonl` in the current directory. Override with `--store PATH` or `AGENT_MEMORY_STORE`. Each record has `id`, `timestamp`, `session`, `text`, `tags`. See [STORE.md](STORE.md) for the full file format. `init --force` without `--yes` only previews how many notes would be cleared; add `--yes` to clear them. Plain `init` never deletes notes.
+**Store.** Default `.agent-memory/memory.jsonl` in the current directory. Override with `--store PATH` or `AGENT_MEMORY_STORE`. Each record has `id`, `timestamp`, `session`, `text`, `tags`. See [STORE.md](STORE.md) for the full file format. `init --force` without `--yes` only previews how many notes would be cleared; add `--yes` to clear them. Plain `init` never deletes notes. With `init --git`, the store is git-backed: the repo lives in the store directory, every write commits, and `sync` pulls and pushes it (see Git-backed sync).
+## Workspaces
+
+One store per project, without passing `--store` every time:
+
+```bash
+agent-memory workspace add myproject --store ~/projects/myproject/.agent-memory/memory.jsonl
+agent-memory workspace use myproject
+agent-memory workspace list
+#   default (.agent-memory/memory.jsonl)
+# * myproject (/home/user/projects/myproject/.agent-memory/memory.jsonl)
+```
+
+The current workspace is marked with `*`. Every command (`remember`, `recall`, `list`, `mcp`, and the rest) then uses that workspace's store until you switch back with `agent-memory workspace use default`. Re-adding a name updates its store. The default workspace is `default` and, unless you add an explicit entry for it, uses the normal default store.
+
+Workspace config lives in a small JSON file, `~/.config/agent-memory/workspaces.json` (override with `AGENT_MEMORY_WORKSPACES`):
+
+```json
+{"current": "myproject", "workspaces": {"myproject": {"store": "/home/user/projects/myproject/.agent-memory/memory.jsonl"}}}
+```
+
+Precedence for which store a command uses: `--store PATH` first, then `AGENT_MEMORY_STORE`, then the current workspace, then the default path.
+## Terminal UI
+
+Browse notes interactively instead of re-running one-shot commands:
+
+```bash
+agent-memory tui
+```
+
+| Key | Action |
+| --- | ------ |
+| Up/Down or j/k | Move the selection |
+| Enter | View the selected note in full |
+| / | Search (type to filter, Esc or Enter when done, Esc again clears) |
+| a | Add a note (type the text, `#tag` words become tags, Enter saves) |
+| d | Delete the selected note (y confirms, n cancels) |
+| q | Quit (Esc goes back from a note) |
+
+It uses the same store as the CLI: pass `--store PATH` before `tui`, or set `AGENT_MEMORY_STORE`. Stdlib curses only, no new dependency. Quitting restores the terminal; without an interactive terminal it exits with a clear error instead of hanging.
+
+## How it works
+
+**Store.** Default `.agent-memory/memory.jsonl` in the current directory. Override with `--store PATH`, `AGENT_MEMORY_STORE`, or a workspace (see above). Each record has `id`, `timestamp`, `session`, `text`, `tags`. See [STORE.md](STORE.md) for the full file format. `init --force` without `--yes` only previews how many notes would be cleared; add `--yes` to clear them. Plain `init` never deletes notes.
 
 **List date range.** `--after` and `--before` include their boundary dates, using each note's UTC day. Use either flag alone or both together; they combine with the other filters before `--limit` and `--reverse`.
 
-**Recall.** By default, score is how many query words appear in the text or tags, ties break newest first. With `--exact`, the whole query must appear in the note text, ignoring case but preserving punctuation and whitespace. Tags do not count as phrase matches. Exact matches have equal scores and appear newest first with either `--sort` mode; an empty query lists newest notes. All existing filters and `--limit` still apply. No embeddings, no LLM, so results are explainable and offline.
+**Recall.** By default, score is how many query words appear in the text or tags, plus a recency bonus, so a recent note can outrank an older note with an equal keyword score; ties break newest first. With `--exact`, the whole query must appear in the note text, ignoring case but preserving punctuation and whitespace. Tags do not count as phrase matches. Exact matches have equal scores and appear newest first with either `--sort` mode; an empty query lists newest notes. With `--fuzzy`, each query word scores 1 when it matches a word in the text or tags exactly or with a small typo (one edit, or two edits for words of 6 or more letters, where an insert, delete, substitute or swapped pair of letters each count as one edit; words shorter than 3 letters must match exactly). With `--regex`, the query is a regular expression searched over note text only, ignoring case; tags do not count, matches have equal scores and appear newest first, and an invalid pattern fails with a clear error and exit code 2. `--exact`, `--fuzzy` and `--regex` cannot be combined. All existing filters and `--limit` still apply. No embeddings, no LLM, so results are explainable and offline.
 
 **Summary.** Counts by tag, by session and by UTC day for the last N days (default 7), plus the 5 newest notes. It never invents content.
+
+**Compact.** `compact --before DATE` summarises notes dated strictly before the date (a note dated on the date itself is kept) into one extractive summary note per session, or per tag with `--group-by tag`. Each summary note lists the note texts it covers and records their ids in its text and in a `compacted_from` field, and it carries the `compacted` tag. The originals are copied to an archive file next to the store (`memory.archive.jsonl` for the default store) and stay in the live store unless `--delete-originals` is passed, so nothing is lost either way. `--dry-run` prints what would be compacted and changes nothing.
 
 **Resolve.** `resolve <policy_key>` answers "what did we know on this date, for this app, at that time?" A decision note carries `recorded_at` (set automatically when the note is stored, never changed by `remember --date`), `effective_from` (when it takes effect, defaults to `recorded_at`), an optional `valid_until`, a `scope` (`mobile`, `web`, or `all`), and an optional `supersedes` id. `resolve` only trusts notes with these fields, picks the applicable note with the latest `effective_from`, and returns its text plus `source_id`. `--as-of` limits the evidence to what was recorded by that time. If two applicable notes conflict it returns `ambiguous` with both notes; if none applies it returns `insufficient_evidence`.
 
@@ -211,6 +299,8 @@ agent-memory recall "login"
 `encrypt` encrypts an existing plain store in place, and `decrypt` reverses it. Every command that reads or writes an encrypted store unlocks it the same way. For scripts, MCP clients and other non-interactive use, set `AGENT_MEMORY_PASSPHRASE` instead of prompting; the MCP server can only use that variable, because stdio is its protocol channel and it can never prompt. A wrong passphrase errors with exit code 2 and never changes the file. There is no passphrase recovery: lose it and the notes are unreadable.
 
 How it works, in brief: PBKDF2-HMAC-SHA256 with 600,000 iterations derives separate encryption and authentication keys from the passphrase and a random salt; the notes are encrypted with HMAC-SHA256 in counter mode under a fresh random nonce, and authenticated with encrypt-then-MAC, verified before any decryption. This is a documented standard-library construction, not AES: Python's standard library has no AES, and this project has no runtime dependencies. See `src/agent_memory/crypto.py` for the construction and its limits, and [STORE.md](STORE.md) for the encrypted file format.
+**Conflicts.** `conflicts <policy_key>` finds contradicting decision notes before they bite: pairs with the same `policy_key` whose scopes can apply to the same app (equal scopes, or one of them `all`) and whose effective windows overlap, but with different text. Notes superseded by another note are ignored, and `--scope` narrows the check to one app (default: all scopes). Each conflict lists both `source_ids`, the two notes, and the overlap window (`overlap_from`, `overlap_until`, null when the overlap never ends); with no conflicts it prints an empty list and `count` 0.
+**Handoff.** `export --format handoff` writes a markdown brief for the next agent session: recent decisions, notes grouped by session, top tags, and any unresolved `resolve` ambiguities (a decision key `resolve` reports as `ambiguous`, with both source ids). It covers the last 7 days by default; `--days` controls the window. An empty store, or no notes in the window, gives a clear empty brief instead of an error. The other export filters (`--session`, `--tag`, `--tags`, `--after`, `--before`) narrow the brief the same way they narrow CSV and JSON exports.
 
 ## Why use it: agent handoff in 30 seconds
 
@@ -226,13 +316,18 @@ python -m agent_memory recall "login" --session auth-rework
 python -m agent_memory summary --days 7
 ```
 
-The file is plain JSONL, so the next agent (or you) can read it with `cat`, `grep`, or `export` it to CSV - nothing is locked in a database or a cloud account.
+The file is plain JSONL, so the next agent (or you) can read it with `cat`, `grep`, or `export` it to CSV - nothing is locked in a database or a cloud account. For a ready-made brief instead, run `export --format handoff --out HANDOFF.md` at the end of the session and let the next session read that file first.
 
 ## Project layout
 
 ```
 src/agent_memory/   package: store (JSONL), crypto (encryption), search (keyword), summary (counts), resolve (decisions), mcp (server), CLI
 tests/              pytest: store, crypto, search, CLI subprocess, MCP client
+src/agent_memory/   package: store (JSONL), search (keyword), summary (counts),
+                resolve (decisions), gitsync (git sync), mcp (MCP server), CLI
+tests/              pytest: store, search, resolve, CLI subprocess, MCP client, git sync
+src/agent_memory/   package: store (JSONL), search (keyword), summary (counts), compact, handoff (brief),, tui (curses UI), CLI
+tests/              pytest: store, search, CLI subprocess
 ```
 
 ## Contributors

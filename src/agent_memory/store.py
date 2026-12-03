@@ -113,6 +113,7 @@ def append(
     valid_until: str | None = None,
     supersedes: str | None = None,
     passphrase: str | None = None,
+    extra: dict | None = None,
 ) -> dict:
     """Append one record and return it. Raises ValueError on empty text.
 
@@ -126,6 +127,7 @@ def append(
     instead of appending one line, so the file never holds a mix of plain
     and encrypted data. A missing passphrase, or a wrong one, raises
     before anything is written.
+    note. `extra` adds caller-supplied fields, e.g. `compacted_from`.
     """
     text = (text or "").strip()
     if not text:
@@ -147,6 +149,8 @@ def append(
             record["valid_until"] = valid_until
         if supersedes:
             record["supersedes"] = supersedes
+    if extra:
+        record.update(extra)
     store_path.parent.mkdir(parents=True, exist_ok=True)
     if is_encrypted(store_path):
         if passphrase is None:

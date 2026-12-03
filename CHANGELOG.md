@@ -9,7 +9,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - Encrypt the store at rest with `init --encrypt`, `encrypt` and `decrypt` (#122). An encrypted store prompts for a passphrase, or uses `AGENT_MEMORY_PASSPHRASE`; a wrong passphrase errors without changing the file. Stdlib-only construction (PBKDF2-HMAC-SHA256, HMAC counter mode, encrypt-then-MAC), documented in `src/agent_memory/crypto.py`.
+- Manage named per-project stores with `agent-memory workspace add|use|list`; the current workspace's store is used by all commands, config lives in `~/.config/agent-memory/workspaces.json` (#121).
+- Search notes tolerantly with `recall --fuzzy`, so a small typo still matches, and by pattern with `recall --regex`, a case-insensitive regular-expression search over note text (#116).
+- Browse, search, add and delete notes in an interactive terminal UI with `agent-memory tui` (stdlib curses, no new dependency) (#123).
+- Summarise notes dated before a given date with `agent-memory compact --before DATE`: one summary note per session (or per tag with `--group-by tag`), originals copied to a `.archive.jsonl` file next to the store and kept in the store unless `--delete-originals` is passed; `--dry-run` previews without changing anything (#115).
+- Export a markdown handoff brief for the next agent session with `export --format handoff`, covering the last 7 days by default (`--days` controls the window), with recent decisions, notes by session, top tags, and unresolved `resolve` ambiguities; an empty store gives a clear empty brief (#114).
 - Serve the store as an MCP server with `agent-memory mcp`, exposing remember, recall, resolve, list and summary as tools over stdio (#113).
+- Git-backed sync: `init --git` keeps the store in a git repo with one commit per write, and `agent-memory sync` pulls and pushes it to a remote, merging notes added on both sides and reporting a same-note edit as a conflict instead of overwriting it (#118).
+- Weight recall results by recency as well as keyword count, so a recent note can outrank an older note with one more keyword hit (#117).
+- Check decision notes for contradictions with `agent-memory conflicts <policy_key>`, listing each conflicting pair with both source ids and the overlap window, ignoring superseded notes (#124).
 
 ## [0.3.0] - 2026-12-03
 

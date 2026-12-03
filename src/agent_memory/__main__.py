@@ -1,4 +1,4 @@
-"""CLI: remember / recall / list / summary / sessions / forget.
+"""CLI: remember / recall / list / summary / sessions / forget / compact.
 
 Usage:
   python -m agent_memory remember "fixed login bug" --tags bug,auth
@@ -9,7 +9,9 @@ Usage:
   python -m agent_memory sessions
   python -m agent_memory forget a1b2c3d4
   python -m agent_memory resolve login.rate_limit --at 2026-12-12 --scope mobile
+  python -m agent_memory conflicts login.rate_limit
   python -m agent_memory completion bash > ~/.bash_completion.d/agent-memory
+  python -m agent_memory compact --before 2026-01-01
   python -m agent_memory mcp
   python -m agent_memory init --encrypt
   python -m agent_memory encrypt
@@ -19,6 +21,13 @@ Store: JSONL, default .agent-memory/memory.jsonl in the current directory.
 Override with --store PATH or AGENT_MEMORY_STORE. An encrypted store
 needs its passphrase: set AGENT_MEMORY_PASSPHRASE, or run in a terminal
 and answer the prompt. See crypto.py for how encryption works.
+  python -m agent_memory workspace add myproject \
+      --store ~/projects/myproject/.agent-memory/memory.jsonl
+  python -m agent_memory workspace use myproject
+  python -m agent_memory tui
+
+Store: JSONL, default .agent-memory/memory.jsonl in the current directory.
+Override with --store PATH, AGENT_MEMORY_STORE, or a workspace (see below).
 """
 
 import argparse
@@ -26,17 +35,23 @@ import csv
 import getpass
 import json
 import os
+import re
 import sys
 from datetime import date, datetime, timezone
 from pathlib import Path
 
 from . import __version__
+from . import compact as compact_mod
 from . import crypto as crypto_mod
+from . import gitsync as gitsync_mod
+from . import handoff as handoff_mod
 from . import mcp as mcp_mod
 from . import resolve as resolve_mod
 from . import search as search_mod
 from . import store as store_mod
 from . import summary as summary_mod
+from . import tui as tui_mod
+from . import workspaces as workspaces_mod
 
 DEFAULT_STORE = Path(".agent-memory") / "memory.jsonl"
 PASSPHRASE_ENV = "AGENT_MEMORY_PASSPHRASE"
@@ -131,11 +146,32 @@ def _store_path(args) -> Path:
         return Path(args.store)
     if env:
         return Path(env)
+    workspace_store = workspaces_mod.current_store(workspaces_mod.config_path())
+    if workspace_store is not None:
+        return workspace_store
     return DEFAULT_STORE
 
 
 def _print_json(obj) -> None:
     print(json.dumps(obj, indent=2, ensure_ascii=False))
+
+
+def _short_text(text: str, limit: int = 60) -> str:
+    """One line of *text*, truncated, for a commit message."""
+    single = " ".join((text or "").split())
+    return single if len(single) <= limit else single[: limit - 3] + "..."
+
+
+def _maybe_commit_store(store_path: Path, message: str) -> None:
+    """Commit the store after a write when it is git-backed.
+
+    A failed commit never loses the note: the write already happened, so
+    only a warning is printed and the user can commit by hand or sync.
+    """
+    try:
+        gitsync_mod.commit_store(store_path, message)
+    except gitsync_mod.GitError as exc:
+        print(f"warning: could not commit memory store: {exc}", file=sys.stderr)
 
 
 def _parse_moment(value: str, flag: str) -> str | None:
@@ -218,6 +254,7 @@ def cmd_remember(args) -> int:
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    _maybe_commit_store(_store_path(args), f"remember {record['id']}: {_short_text(text)}")
     _print_json(record)
     return 0
 
@@ -237,8 +274,25 @@ def cmd_resolve(args) -> int:
     return 0
 
 
+def cmd_conflicts(args) -> int:
+    records = store_mod.load_all(_store_path(args))
+    found = resolve_mod.find_conflicts(records, args.policy_key, scope=args.scope)
+    _print_json(
+        {
+            "policy_key": args.policy_key,
+            "scope": args.scope,
+            "conflicts": found,
+            "count": len(found),
+        }
+    )
+    return 0
+
+
 def cmd_init(args) -> int:
     store_path = _store_path(args)
+    if args.remote and not args.git:
+        print("error: --remote needs --git", file=sys.stderr)
+        return 2
     if args.force:
         passphrase = _passphrase_for(store_path)
         records = store_mod.load_all(store_path, passphrase=passphrase)
@@ -249,25 +303,31 @@ def cmd_init(args) -> int:
             return 0
         store_mod.write_all(store_path, [], passphrase=passphrase)
         print(f"Cleared {count} {noun}.")
+        if args.git and not args.encrypt:
+          return _cmd_init_git(args, store_path, "Clear memory store")
         if not args.encrypt:
             return 0
-        if store_mod.is_encrypted(store_path):
-            # The store is encrypted, so a passphrase was resolved above.
-            assert passphrase is not None
-            store_mod.decrypt_store(store_path, passphrase)
-        # Fall through to encrypt the now-empty plain store below.
-    if args.encrypt:
-        if store_mod.is_encrypted(store_path):
-            print(f"Store is already encrypted at {store_path}")
-            return 0
-        passphrase = _new_passphrase()
-        if store_path.exists() and store_path.stat().st_size > 0:
-            store_mod.encrypt_store(store_path, passphrase)
-        else:
-            store_mod.initialize(store_path, passphrase=passphrase)
-        print(f"Encrypted store ready at {store_path}")
+          if store_mod.is_encrypted(store_path):
+              # The store is encrypted, so a passphrase was resolved above.
+              assert passphrase is not None
+              store_mod.decrypt_store(store_path, passphrase)
+          # Fall through to encrypt the now-empty plain store below.
+      if args.encrypt:
+          if store_mod.is_encrypted(store_path):
+              print(f"Store is already encrypted at {store_path}")
+              return 0
+          passphrase = _new_passphrase()
+          if store_path.exists() and store_path.stat().st_size > 0:
+              store_mod.encrypt_store(store_path, passphrase)
+          else:
+              store_mod.initialize(store_path, passphrase=passphrase)
+          print(f"Encrypted store ready at {store_path}")
+          if args.git:
+            return _cmd_init_git(args, store_path, "Clear memory store")
         return 0
     store_mod.initialize(store_path)
+    if args.git:
+        return _cmd_init_git(args, store_path, "Initial memory store")
     print(f"Store ready at {store_path}")
     return 0
 
@@ -293,6 +353,26 @@ def cmd_decrypt(args) -> int:
     assert passphrase is not None
     store_mod.decrypt_store(store_path, passphrase)
     print(f"Store decrypted at {store_path}")
+    return  0
+  
+  
+def _cmd_init_git(args, store_path: Path, message: str) -> int:
+    """Set up git backing for the store; *message* is used when a commit is made."""
+    try:
+        gitsync_mod.init_git(store_path, remote=args.remote, message=message)
+    except gitsync_mod.GitError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(f"Store ready at {store_path} (git-backed)")
+    return 0
+
+
+def cmd_sync(args) -> int:
+    try:
+        print(gitsync_mod.sync_store(_store_path(args)))
+    except gitsync_mod.GitError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -333,9 +413,20 @@ def cmd_recall(args) -> int:
     if args.days is not None:
         records = summary_mod.recent_records(records, args.days)
     records = summary_mod.filter_by_date(records, after, before)
-    _print_json(
-        search_mod.recall(records, args.query, limit=args.limit, sort=args.sort, exact=args.exact)
-    )
+    try:
+        results = search_mod.recall(
+            records,
+            args.query,
+            limit=args.limit,
+            sort=args.sort,
+            exact=args.exact,
+            fuzzy=args.fuzzy,
+            regex=args.regex,
+        )
+    except re.error as exc:
+        print(f"error: invalid regex {args.query!r}: {exc}", file=sys.stderr)
+        return 2
+    _print_json(results)
     return 0
 
 
@@ -427,6 +518,9 @@ def cmd_export(args) -> int:
     if args.days is not None and args.days < 1:
         print("error: --days must be a positive integer", file=sys.stderr)
         return 2
+    if args.format == "handoff" and args.days is None:
+        # A handoff brief covers the last 7 days unless --days says otherwise.
+        args.days = 7
     columns = _parse_export_columns(args)
     if columns is None:
         return 2
@@ -486,6 +580,9 @@ def _export_column_value(record, column: str) -> str:
 
 
 def _export_records(args, records, out, columns) -> int:
+    if args.format == "handoff":
+        out.write(handoff_mod.render_handoff(records, days=args.days if args.days else 7))
+        return 0
     if args.format == "jsonl":
         for record in records:
             print(json.dumps(record, ensure_ascii=False), file=out)
@@ -543,6 +640,7 @@ def cmd_forget(args) -> int:
         store_mod.write_all(store_path, keep, passphrase=passphrase)
         noun = "note" if matches == 1 else "notes"
         print(f"Deleted {matches} {noun}.")
+        _maybe_commit_store(store_path, f"forget notes before {cutoff.isoformat()}")
         return 0
     if not args.record_id:
         print("error: forget requires a record_id or --before", file=sys.stderr)
@@ -553,6 +651,7 @@ def cmd_forget(args) -> int:
         _store_path(args), args.record_id, passphrase=_passphrase_for(_store_path(args))
     ):
         print(f"forgot {args.record_id}")
+        _maybe_commit_store(_store_path(args), f"forget {args.record_id}")
         return 0
     print(f"error: no record with id {args.record_id}", file=sys.stderr)
     return 2
@@ -756,10 +855,118 @@ def generate_completion(parser, shell: str) -> str:
     raise ValueError(f"unsupported shell {shell!r} (supported: {', '.join(SUPPORTED_SHELLS)})")
 
 
+def cmd_compact(args) -> int:
+    before = _parse_date(args.before, "--before")
+    if before is None:
+        return 2
+    store_path = _store_path(args)
+    archive = compact_mod.archive_path(store_path)
+    records = store_mod.load_all(store_path)
+    plans = compact_mod.plan_groups(records, before, args.group_by)
+    old = compact_mod.old_records(records, before)
+    groups = [
+        {
+            "group": plan["group"],
+            "count": plan["count"],
+            "source_ids": plan["source_ids"],
+            "summary_id": None,
+        }
+        for plan in plans
+    ]
+    if args.dry_run:
+        _print_json(
+            {
+                "before": before.isoformat(),
+                "group_by": args.group_by,
+                "dry_run": True,
+                "groups": groups,
+                "summaries_created": 0,
+                "archived": 0,
+                "deleted_originals": False,
+                "archive_path": str(archive),
+            }
+        )
+        return 0
+    archived = compact_mod.archive_records(archive, old) if old else 0
+    for plan, group in zip(plans, groups):
+        record = store_mod.append(
+            store_path,
+            plan["text"],
+            tags=plan["tags"],
+            session=plan["session"],
+            extra={
+                "compacted_from": plan["source_ids"],
+                "compacted_before": before.isoformat(),
+            },
+        )
+        group["summary_id"] = record["id"]
+    deleted = False
+    if args.delete_originals and old:
+        old_ids = {r.get("id") for r in old}
+        current = store_mod.load_all(store_path)
+        store_mod.write_all(store_path, [r for r in current if r.get("id") not in old_ids])
+        deleted = True
+    _print_json(
+        {
+            "before": before.isoformat(),
+            "group_by": args.group_by,
+            "dry_run": False,
+            "groups": groups,
+            "summaries_created": len(plans),
+            "archived": archived,
+            "deleted_originals": deleted,
+            "archive_path": str(archive),
+        }
+    )
+    return 0
+
+
 def cmd_mcp(args) -> int:
     # Stdio is the MCP protocol channel, so the MCP server can never prompt:
     # an encrypted store is unlocked only from AGENT_MEMORY_PASSPHRASE.
     return mcp_mod.serve(_store_path(args), passphrase=_env_passphrase())
+
+
+def cmd_workspace_add(args) -> int:
+    name = args.name.strip()
+    created, store_path = workspaces_mod.add_workspace(
+        workspaces_mod.config_path(), name, args.store
+    )
+    verb = "Added" if created else "Updated"
+    print(f"{verb} workspace {name!r} (store: {store_path})")
+    return 0
+
+
+def cmd_workspace_use(args) -> int:
+    name = args.name.strip()
+    try:
+        store_path = workspaces_mod.use_workspace(workspaces_mod.config_path(), name)
+    except KeyError:
+        print(f"error: unknown workspace {name!r}", file=sys.stderr)
+        return 2
+    if store_path is None:
+        print(f"Switched to workspace {name!r} (default store)")
+    else:
+        print(f"Switched to workspace {name!r} (store: {store_path})")
+    return 0
+
+
+def cmd_workspace_list(args) -> int:
+    config = workspaces_mod.load_config(workspaces_mod.config_path())
+    current = config["current"]
+    names = sorted(config["workspaces"])
+    if workspaces_mod.DEFAULT_WORKSPACE not in names:
+        names = [workspaces_mod.DEFAULT_WORKSPACE, *names]
+    for name in names:
+        entry = config["workspaces"].get(name)
+        store = entry["store"] if entry else str(DEFAULT_STORE)
+        marker = "*" if name == current else " "
+        print(f"{marker} {name} ({store})")
+    return 0
+
+
+def cmd_tui(args) -> int:
+    return tui_mod.run_tui(_store_path(args))
 
 
 def cmd_completion(args) -> int:
@@ -791,17 +998,32 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--yes", action="store_true", help="Confirm clearing the store with --force.")
     p.add_argument(
-        "--encrypt",
+        "--git",
         action="store_true",
-        help="Encrypt the store with a passphrase (prompts, or set AGENT_MEMORY_PASSPHRASE).",
+        help="Keep the store in a git repo (created in the store directory) "
+        "and commit every write.",
+    )
+    p.add_argument(
+        "--remote",
+        default=None,
+        help="Remote URL for the git-backed store, e.g. a bare repo path "
+        "or git@github.com:user/memory.git (needs --git).",
+    )
+    p.add_argument(
+      "--encrypt",
+      action="store_true",
+      help="Encrypt the store with a passphrase (prompts, or set AGENT_MEMORY_PASSPHRASE).",
     )
     p.set_defaults(func=cmd_init)
-
+    
     p = sub.add_parser("encrypt", help="Encrypt a plain store with a passphrase.")
     p.set_defaults(func=cmd_encrypt)
-
+    
     p = sub.add_parser("decrypt", help="Decrypt an encrypted store back to plain JSONL.")
     p.set_defaults(func=cmd_decrypt)
+
+    p = sub.add_parser("sync", help="Pull and push a git-backed store (needs init --git).")
+    p.set_defaults(func=cmd_sync)
 
     p = sub.add_parser("remember", help="Save a note.")
     p.add_argument("text", nargs="?", default=None)
@@ -846,13 +1068,34 @@ def build_parser() -> argparse.ArgumentParser:
         help="Knowledge cutoff: only evidence recorded by this time counts.",
     )
     p.set_defaults(func=cmd_resolve)
-
-    p = sub.add_parser("recall", help="Search notes by keyword or exact phrase.")
-    p.add_argument("query")
+    p = sub.add_parser(
+        "conflicts", help="List decision notes that contradict each other for one policy key."
+    )
+    p.add_argument("policy_key", help="Decision to check, e.g. login.rate_limit.")
     p.add_argument(
+        "--scope",
+        default="all",
+        help="Only check notes applying to this app (default: all scopes).",
+    )
+    p.set_defaults(func=cmd_conflicts)
+
+    p = sub.add_parser("recall", help="Search notes by keyword, fuzzy match, regex.")
+    p.add_argument("query")
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument(
         "--exact",
         action="store_true",
         help="Match the query as a case-insensitive phrase in note text only.",
+    )
+    mode.add_argument(
+        "--fuzzy",
+        action="store_true",
+        help="Match query words tolerantly, so a small typo still matches.",
+    )
+    mode.add_argument(
+        "--regex",
+        action="store_true",
+        help="Match the query as a regular expression over note text, ignoring case.",
     )
     p.add_argument("--limit", type=int, default=5)
     p.add_argument("--session", default=None)
@@ -913,8 +1156,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.set_defaults(func=cmd_tags)
 
-    p = sub.add_parser("export", help="Export notes as CSV or JSONL.")
-    p.add_argument("--format", choices=("csv", "jsonl", "json"), default="csv")
+    p = sub.add_parser("export", help="Export notes as CSV, JSONL, JSON or a handoff brief.")
+    p.add_argument("--format", choices=("csv", "jsonl", "json", "handoff"), default="csv")
     p.add_argument(
         "--columns",
         default=None,
@@ -951,8 +1194,53 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--yes", action="store_true", help="Confirm bulk deletion without prompting.")
     p.set_defaults(func=cmd_forget)
 
+    p = sub.add_parser("compact", help="Summarise old notes into one note per session or tag.")
+    p.add_argument(
+        "--before",
+        required=True,
+        help="Compact notes dated strictly before YYYY-MM-DD.",
+    )
+    p.add_argument(
+        "--group-by",
+        choices=("session", "tag"),
+        default="session",
+        help="One summary note per session (default) or per tag.",
+    )
+    p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Show what would be compacted, without changing anything.",
+    )
+    p.add_argument(
+        "--delete-originals",
+        action="store_true",
+        help="Remove the originals from the store after archiving them (default: keep them).",
+    )
+    p.set_defaults(func=cmd_compact)
+
     p = sub.add_parser("mcp", help="Serve the store as an MCP server on stdio.")
     p.set_defaults(func=cmd_mcp)
+
+    p = sub.add_parser("workspace", help="Manage named workspaces (one store per project).")
+    ws = p.add_subparsers(dest="workspace_command", required=True)
+
+    wp = ws.add_parser("add", help="Add a workspace with its store path.")
+    wp.add_argument("name", help="Workspace name, e.g. myproject.")
+    wp.add_argument("--store", required=True, help="Path to the workspace JSONL store.")
+    wp.set_defaults(func=cmd_workspace_add)
+
+    wp = ws.add_parser("use", help="Switch the current workspace.")
+    wp.add_argument("name", help="Workspace name to switch to.")
+    wp.set_defaults(func=cmd_workspace_use)
+
+    wp = ws.add_parser("list", help="List workspaces, marking the current one with *.")
+    wp.set_defaults(func=cmd_workspace_list)
+    p = sub.add_parser(
+        "tui",
+        help="Browse notes in an interactive terminal UI.",
+        description="Browse notes in an interactive terminal UI (stdlib curses).",
+    )
+    p.set_defaults(func=cmd_tui)
 
     p = sub.add_parser("completion", help="Print a shell completion script.")
     p.add_argument("shell", help="Shell to generate completion for (bash or zsh).")
@@ -975,6 +1263,11 @@ def main(argv=None) -> int:
         return 2
     except crypto_mod.DecryptionError:
         print("error: wrong passphrase for the encrypted store", file=sys.stderr)
+        return 2
+    except ValueError as exc:
+        # A bad workspace config (or any other bad value a command raises)
+        # fails cleanly instead of printing a traceback.
+        print(f"error: {exc}", file=sys.stderr)
         return 2
 
 

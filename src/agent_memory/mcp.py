@@ -16,12 +16,14 @@ tool call on a locked store returns an error instead.
 
 import json
 import sys
+from contextlib import suppress
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import TextIO
 
 from . import __version__
 from . import crypto as crypto_mod
+from . import gitsync as gitsync_mod
 from . import resolve as resolve_mod
 from . import search as search_mod
 from . import store as store_mod
@@ -136,7 +138,7 @@ def _tool_remember(store_path, args, passphrase=None):
             raise ToolError(f"no unique note with id {supersedes_arg!r}")
         supersedes = target["id"]
     try:
-        return store_mod.append(
+        record = store_mod.append(
             store_path,
             text,
             tags=_as_tags(args.get("tags")),
@@ -151,6 +153,10 @@ def _tool_remember(store_path, args, passphrase=None):
         )
     except ValueError as exc:
         raise ToolError(str(exc)) from None
+    with suppress(gitsync_mod.GitError):
+        # the note is saved; the commit can be made by the next write or sync
+        gitsync_mod.commit_store(store_path, f"remember {record['id']}")
+    return record
 
 
 def _tool_recall(store_path, args, passphrase=None):

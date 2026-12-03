@@ -1,0 +1,298 @@
+"""Workspace tests: unit tests for the config layer plus CLI subprocess tests.
+
+The CLI tests point AGENT_MEMORY_WORKSPACES at a temp file so the real
+home config is never touched, and run with cwd=tmp_path so the implicit
+default store lands in the temp directory.
+"""
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from agent_memory import workspaces as workspaces_mod
+
+
+def _config(tmp_path):
+    return tmp_path / "workspaces.json"
+
+
+# --- unit tests: config file ---
+
+
+def test_config_path_uses_env_override(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_MEMORY_WORKSPACES", str(tmp_path / "custom.json"))
+    assert workspaces_mod.config_path() == tmp_path / "custom.json"
+
+
+def test_config_path_default_under_home(tmp_path, monkeypatch):
+    monkeypatch.delenv("AGENT_MEMORY_WORKSPACES", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert workspaces_mod.config_path() == tmp_path / ".config" / "agent-memory" / "workspaces.json"
+
+
+def test_load_missing_config_returns_default(tmp_path):
+    assert workspaces_mod.load_config(_config(tmp_path)) == {
+        "current": "default",
+        "workspaces": {},
+    }
+
+
+def test_add_and_load_roundtrip(tmp_path):
+    path = _config(tmp_path)
+    created, store = workspaces_mod.add_workspace(path, "myproject", "/tmp/proj/memory.jsonl")
+    assert created is True
+    assert store == "/tmp/proj/memory.jsonl"
+    assert json.loads(path.read_text(encoding="utf-8")) == {
+        "current": "default",
+        "workspaces": {"myproject": {"store": "/tmp/proj/memory.jsonl"}},
+    }
+
+
+def test_add_expands_home_in_store(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    _, store = workspaces_mod.add_workspace(_config(tmp_path), "myproject", "~/proj/memory.jsonl")
+    assert store == str(tmp_path / "proj" / "memory.jsonl")
+
+
+def test_add_creates_parent_dirs(tmp_path):
+    path = tmp_path / "deep" / "nested" / "workspaces.json"
+    workspaces_mod.add_workspace(path, "myproject", "/tmp/proj/memory.jsonl")
+    assert path.exists()
+
+
+def test_add_updates_existing_workspace(tmp_path):
+    path = _config(tmp_path)
+    assert workspaces_mod.add_workspace(path, "myproject", "/tmp/a/memory.jsonl")[0] is True
+    created, store = workspaces_mod.add_workspace(path, "myproject", "/tmp/b/memory.jsonl")
+    assert created is False
+    assert store == "/tmp/b/memory.jsonl"
+    assert workspaces_mod.load_config(path)["workspaces"] == {
+        "myproject": {"store": "/tmp/b/memory.jsonl"}
+    }
+
+
+@pytest.mark.parametrize("name", ["", "   ", "my project", "a/b", "a\\b"])
+def test_add_rejects_bad_name(tmp_path, name):
+    with pytest.raises(ValueError, match="workspace name"):
+        workspaces_mod.add_workspace(_config(tmp_path), name, "/tmp/proj/memory.jsonl")
+
+
+def test_add_requires_store(tmp_path):
+    with pytest.raises(ValueError, match="--store"):
+        workspaces_mod.add_workspace(_config(tmp_path), "myproject", "  ")
+
+
+def test_use_unknown_workspace_raises(tmp_path):
+    with pytest.raises(KeyError):
+        workspaces_mod.use_workspace(_config(tmp_path), "nope")
+
+
+def test_use_switches_current_and_returns_store(tmp_path):
+    path = _config(tmp_path)
+    workspaces_mod.add_workspace(path, "myproject", "/tmp/proj/memory.jsonl")
+    assert workspaces_mod.use_workspace(path, "myproject") == "/tmp/proj/memory.jsonl"
+    assert workspaces_mod.load_config(path)["current"] == "myproject"
+    assert workspaces_mod.current_store(path) == Path("/tmp/proj/memory.jsonl")
+
+
+def test_use_default_returns_none_for_implicit_default(tmp_path):
+    path = _config(tmp_path)
+    workspaces_mod.add_workspace(path, "myproject", "/tmp/proj/memory.jsonl")
+    workspaces_mod.use_workspace(path, "myproject")
+    assert workspaces_mod.use_workspace(path, "default") is None
+    assert workspaces_mod.current_store(path) is None
+
+
+def test_current_store_none_without_config(tmp_path):
+    assert workspaces_mod.current_store(_config(tmp_path)) is None
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "not json",
+        "[1, 2]",
+        '{"current": "", "workspaces": {}}',
+        '{"current": "x", "workspaces": []}',
+    ],
+)
+def test_load_corrupt_config_raises(tmp_path, content):
+    path = _config(tmp_path)
+    path.write_text(content, encoding="utf-8")
+    with pytest.raises(ValueError):
+        workspaces_mod.load_config(path)
+
+
+# --- CLI subprocess tests ---
+
+
+def _run_ws(tmp_path, *args, extra_env=None):
+    env = dict(os.environ)
+    env["AGENT_MEMORY_WORKSPACES"] = str(_config(tmp_path))
+    env.pop("AGENT_MEMORY_STORE", None)
+    if extra_env:
+        env.update(extra_env)
+    if "COVERAGE_PROCESS_START" in env:
+        # The coverage subprocess hook writes its data file into the
+        # subprocess cwd (tmp_path here), where pytest-cov never combines
+        # it. Point it at the repo root instead, as test_cli.py gets
+        # for free by running with cwd=".": same .coverage* pattern,
+        # gitignored, combined at session end.
+        env["COVERAGE_FILE"] = str(Path(__file__).resolve().parent.parent / ".coverage")
+    return subprocess.run(
+        [sys.executable, "-m", "agent_memory", *args],
+        capture_output=True,
+        text=True,
+        cwd=str(tmp_path),
+        env=env,
+        check=False,
+    )
+
+
+def test_cli_workspace_list_empty_shows_default_marked(tmp_path):
+    result = _run_ws(tmp_path, "workspace", "list")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "* default (.agent-memory/memory.jsonl)\n"
+
+
+def test_cli_workspace_requires_subcommand(tmp_path):
+    result = _run_ws(tmp_path, "workspace")
+    assert result.returncode == 2
+
+
+def test_cli_workspace_add_use_list(tmp_path):
+    proj_store = tmp_path / "proj" / "memory.jsonl"
+
+    result = _run_ws(tmp_path, "workspace", "add", "myproject", "--store", str(proj_store))
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == f"Added workspace 'myproject' (store: {proj_store})\n"
+    assert json.loads(_config(tmp_path).read_text(encoding="utf-8")) == {
+        "current": "default",
+        "workspaces": {"myproject": {"store": str(proj_store)}},
+    }
+
+    result = _run_ws(tmp_path, "workspace", "use", "myproject")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == f"Switched to workspace 'myproject' (store: {proj_store})\n"
+
+    result = _run_ws(tmp_path, "workspace", "list")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == (
+        f"  default (.agent-memory/memory.jsonl)\n* myproject ({proj_store})\n"
+    )
+
+
+def test_cli_workspace_add_requires_store(tmp_path):
+    result = _run_ws(tmp_path, "workspace", "add", "myproject")
+    assert result.returncode == 2
+    assert "--store" in result.stderr
+
+
+def test_cli_workspace_add_rejects_bad_name(tmp_path):
+    result = _run_ws(tmp_path, "workspace", "add", "bad name", "--store", "/tmp/x/memory.jsonl")
+    assert result.returncode == 2
+    assert "workspace name" in result.stderr
+
+
+def test_cli_workspace_use_unknown(tmp_path):
+    result = _run_ws(tmp_path, "workspace", "use", "nope")
+    assert result.returncode == 2
+    assert "unknown workspace 'nope'" in result.stderr
+    assert _run_ws(tmp_path, "workspace", "list").stdout.startswith("* default")
+
+
+def test_cli_workspace_switch_changes_store(tmp_path):
+    proj_store = tmp_path / "proj" / "memory.jsonl"
+    default_store = tmp_path / ".agent-memory" / "memory.jsonl"
+
+    result = _run_ws(tmp_path, "workspace", "add", "myproject", "--store", str(proj_store))
+    assert result.returncode == 0, result.stderr
+    assert _run_ws(tmp_path, "workspace", "use", "myproject").returncode == 0
+
+    result = _run_ws(tmp_path, "remember", "project note")
+    assert result.returncode == 0, result.stderr
+    assert proj_store.exists()
+    assert not default_store.exists()
+
+    result = _run_ws(tmp_path, "list")
+    assert result.returncode == 0, result.stderr
+    assert [note["text"] for note in json.loads(result.stdout)] == ["project note"]
+
+    assert _run_ws(tmp_path, "workspace", "use", "default").returncode == 0
+    result = _run_ws(tmp_path, "list")
+    assert json.loads(result.stdout) == []
+    result = _run_ws(tmp_path, "remember", "default note")
+    assert result.returncode == 0, result.stderr
+    assert default_store.exists()
+    result = _run_ws(tmp_path, "list")
+    assert [note["text"] for note in json.loads(result.stdout)] == ["default note"]
+
+    assert _run_ws(tmp_path, "workspace", "use", "myproject").returncode == 0
+    result = _run_ws(tmp_path, "list")
+    assert [note["text"] for note in json.loads(result.stdout)] == ["project note"]
+
+
+def test_cli_workspace_add_updates_store(tmp_path):
+    store_a = tmp_path / "a" / "memory.jsonl"
+    store_b = tmp_path / "b" / "memory.jsonl"
+    result = _run_ws(tmp_path, "workspace", "add", "myproject", "--store", str(store_a))
+    assert result.returncode == 0, result.stderr
+    result = _run_ws(tmp_path, "workspace", "add", "myproject", "--store", str(store_b))
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == f"Updated workspace 'myproject' (store: {store_b})\n"
+    assert _run_ws(tmp_path, "workspace", "use", "myproject").returncode == 0
+    assert _run_ws(tmp_path, "remember", "moved note").returncode == 0
+    assert store_b.exists()
+    assert not store_a.exists()
+
+
+def test_cli_workspace_add_default_overrides_default_store(tmp_path):
+    custom = tmp_path / "custom" / "memory.jsonl"
+    assert _run_ws(tmp_path, "workspace", "add", "default", "--store", str(custom)).returncode == 0
+    result = _run_ws(tmp_path, "workspace", "list")
+    assert result.stdout == f"* default ({custom})\n"
+    assert _run_ws(tmp_path, "remember", "custom default note").returncode == 0
+    assert custom.exists()
+    assert not (tmp_path / ".agent-memory" / "memory.jsonl").exists()
+
+
+def test_cli_explicit_store_flag_beats_workspace(tmp_path):
+    proj_store = tmp_path / "proj" / "memory.jsonl"
+    other_store = tmp_path / "other" / "memory.jsonl"
+    result = _run_ws(tmp_path, "workspace", "add", "myproject", "--store", str(proj_store))
+    assert result.returncode == 0, result.stderr
+    assert _run_ws(tmp_path, "workspace", "use", "myproject").returncode == 0
+    result = _run_ws(tmp_path, "--store", str(other_store), "remember", "flag note")
+    assert result.returncode == 0, result.stderr
+    assert other_store.exists()
+    assert not proj_store.exists()
+
+
+def test_cli_env_store_beats_workspace(tmp_path):
+    proj_store = tmp_path / "proj" / "memory.jsonl"
+    env_store = tmp_path / "env" / "memory.jsonl"
+    result = _run_ws(tmp_path, "workspace", "add", "myproject", "--store", str(proj_store))
+    assert result.returncode == 0, result.stderr
+    assert _run_ws(tmp_path, "workspace", "use", "myproject").returncode == 0
+    result = _run_ws(
+        tmp_path, "remember", "env note", extra_env={"AGENT_MEMORY_STORE": str(env_store)}
+    )
+    assert result.returncode == 0, result.stderr
+    assert env_store.exists()
+    assert not proj_store.exists()
+
+
+def test_cli_corrupt_config_fails_cleanly(tmp_path):
+    _config(tmp_path).write_text("not json", encoding="utf-8")
+    result = _run_ws(tmp_path, "workspace", "list")
+    assert result.returncode == 2
+    assert "not valid JSON" in result.stderr
+    assert "Traceback" not in result.stderr
+    result = _run_ws(tmp_path, "list")
+    assert result.returncode == 2
+    assert "not valid JSON" in result.stderr
+    assert "Traceback" not in result.stderr
