@@ -71,8 +71,8 @@ def keyword_score(record: dict, query_tokens: list) -> int:
 def score_record(record: dict, query_tokens: list, now: datetime | None = None) -> float:
     return keyword_score(record, query_tokens) + recency_bonus(record, now)
 
-  
-  def edit_distance(a: str, b: str) -> int:
+
+def edit_distance(a: str, b: str) -> int:
     """Optimal string alignment distance between two strings.
 
     Insert, delete, substitute and an adjacent transposition each cost 1,
