@@ -307,7 +307,7 @@ def cmd_init(args) -> int:
           return _cmd_init_git(args, store_path, "Clear memory store")
         if not args.encrypt:
             return 0
-      if store_mod.is_encrypted(store_path):
+        if store_mod.is_encrypted(store_path):
             # The store is encrypted, so a passphrase was resolved above.
             assert passphrase is not None
             store_mod.decrypt_store(store_path, passphrase)
