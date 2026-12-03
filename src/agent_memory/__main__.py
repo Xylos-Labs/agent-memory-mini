@@ -28,9 +28,6 @@ import json
 import os
 import re
 import sys
-from datetime import date, datetime, timezone
-from pathlib import Path
-
 from . import __version__
 from . import compact as compact_mod
 from . import handoff as handoff_mod
@@ -39,8 +36,8 @@ from . import resolve as resolve_mod
 from . import search as search_mod
 from . import store as store_mod
 from . import summary as summary_mod
-from . import workspaces as workspaces_mod
 from . import tui as tui_mod
+from . import workspaces as workspaces_mod
 
 DEFAULT_STORE = Path(".agent-memory") / "memory.jsonl"
 
