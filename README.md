@@ -185,6 +185,25 @@ claude mcp add agent-memory -- agent-memory mcp
 }
 ```
 
+## Terminal UI
+
+Browse notes interactively instead of re-running one-shot commands:
+
+```bash
+agent-memory tui
+```
+
+| Key | Action |
+| --- | ------ |
+| Up/Down or j/k | Move the selection |
+| Enter | View the selected note in full |
+| / | Search (type to filter, Esc or Enter when done, Esc again clears) |
+| a | Add a note (type the text, `#tag` words become tags, Enter saves) |
+| d | Delete the selected note (y confirms, n cancels) |
+| q | Quit (Esc goes back from a note) |
+
+It uses the same store as the CLI: pass `--store PATH` before `tui`, or set `AGENT_MEMORY_STORE`. Stdlib curses only, no new dependency. Quitting restores the terminal; without an interactive terminal it exits with a clear error instead of hanging.
+
 ## How it works
 
 **Store.** Default `.agent-memory/memory.jsonl` in the current directory. Override with `--store PATH` or `AGENT_MEMORY_STORE`. Each record has `id`, `timestamp`, `session`, `text`, `tags`. See [STORE.md](STORE.md) for the full file format. `init --force` without `--yes` only previews how many notes would be cleared; add `--yes` to clear them. Plain `init` never deletes notes.
@@ -216,7 +235,7 @@ The file is plain JSONL, so the next agent (or you) can read it with `cat`, `gre
 ## Project layout
 
 ```
-src/agent_memory/   package: store (JSONL), search (keyword), summary (counts), CLI
+src/agent_memory/   package: store (JSONL), search (keyword), summary (counts), tui (curses UI), CLI
 tests/              pytest: store, search, CLI subprocess
 ```
 

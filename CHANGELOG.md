@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Browse, search, add and delete notes in an interactive terminal UI with `agent-memory tui` (stdlib curses, no new dependency) (#123).
 - Serve the store as an MCP server with `agent-memory mcp`, exposing remember, recall, resolve, list and summary as tools over stdio (#113).
 
 ## [0.3.0] - 2026-12-03

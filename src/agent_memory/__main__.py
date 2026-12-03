@@ -11,6 +11,7 @@ Usage:
   python -m agent_memory resolve login.rate_limit --at 2026-12-12 --scope mobile
   python -m agent_memory completion bash > ~/.bash_completion.d/agent-memory
   python -m agent_memory mcp
+  python -m agent_memory tui
 
 Store: JSONL, default .agent-memory/memory.jsonl in the current directory.
 Override with --store PATH or AGENT_MEMORY_STORE.
@@ -30,6 +31,7 @@ from . import resolve as resolve_mod
 from . import search as search_mod
 from . import store as store_mod
 from . import summary as summary_mod
+from . import tui as tui_mod
 
 DEFAULT_STORE = Path(".agent-memory") / "memory.jsonl"
 
@@ -619,6 +621,10 @@ def cmd_mcp(args) -> int:
     return mcp_mod.serve(_store_path(args))
 
 
+def cmd_tui(args) -> int:
+    return tui_mod.run_tui(_store_path(args))
+
+
 def cmd_completion(args) -> int:
     try:
         script = generate_completion(build_parser(), args.shell)
@@ -799,6 +805,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("mcp", help="Serve the store as an MCP server on stdio.")
     p.set_defaults(func=cmd_mcp)
+
+    p = sub.add_parser(
+        "tui",
+        help="Browse notes in an interactive terminal UI.",
+        description="Browse notes in an interactive terminal UI (stdlib curses).",
+    )
+    p.set_defaults(func=cmd_tui)
 
     p = sub.add_parser("completion", help="Print a shell completion script.")
     p.add_argument("shell", help="Shell to generate completion for (bash or zsh).")
