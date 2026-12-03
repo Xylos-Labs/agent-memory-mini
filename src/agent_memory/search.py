@@ -158,23 +158,23 @@ def recall(
     now = now or datetime.now(timezone.utc)
     scored = []
     for i, r in enumerate(records):
-    score: float = 0.0
-    if exact:
-            score = int(phrase in r.get("text", "").casefold())
-    elif regex:
-        score = int(pattern is not None and pattern.search(r.get("text", "")) is not None)
-    elif fuzzy:
-        score = fuzzy_score_record(r, query_tokens) if query_tokens else 0
-    elif query_tokens:
-        # A record only matches on keyword hits; the recency bonus
-        # ranks matches, it never turns a non-match into one.
-        if keyword_score(r, query_tokens) == 0:
-            continue
-        score = score_record(r, query_tokens, now)
-    else:
-        score = 0
-    scored.append((score, i, r))
-# Keep only matches when there is a query; empty query lists newest.
+        score: float = 0.0
+        if exact:
+                score = int(phrase in r.get("text", "").casefold())
+        elif regex:
+            score = int(pattern is not None and pattern.search(r.get("text", "")) is not None)
+        elif fuzzy:
+            score = fuzzy_score_record(r, query_tokens) if query_tokens else 0
+        elif query_tokens:
+            # A record only matches on keyword hits; the recency bonus
+            # ranks matches, it never turns a non-match into one.
+            if keyword_score(r, query_tokens) == 0:
+                continue
+            score = score_record(r, query_tokens, now)
+        else:
+            score = 0
+        scored.append((score, i, r))
+    # Keep only matches when there is a query; empty query lists newest.
     if query_tokens or exact or regex:
         scored = [s for s in scored if s[0] > 0]
     if sort == "recency":
