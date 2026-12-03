@@ -160,7 +160,7 @@ def recall(
     for i, r in enumerate(records):
         score: float = 0.0
         if exact:
-                score = int(phrase in r.get("text", "").casefold())
+            score = int(phrase in r.get("text", "").casefold())
         elif regex:
             score = int(pattern is not None and pattern.search(r.get("text", "")) is not None)
         elif fuzzy:
