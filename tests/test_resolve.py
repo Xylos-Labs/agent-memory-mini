@@ -195,3 +195,129 @@ def test_resolve_old_notes_without_recorded_at_fall_back_to_timestamp():
     )
     assert result["status"] == "resolved"
     assert result["value"] == "5"
+
+
+def test_conflicts_detects_overlapping_notes_with_different_text():
+    first = _note("aaaa0001", "5")
+    second = _note(
+        "aaaa0002",
+        "3",
+        scope="mobile",
+        recorded_at="2026-12-10T00:00:00+00:00",
+        effective_from="2026-12-01T00:00:00+00:00",
+    )
+    found = resolve_mod.find_conflicts([first, second], "login.rate_limit")
+    assert len(found) == 1
+    conflict = found[0]
+    assert conflict["source_ids"] == ["aaaa0001", "aaaa0002"]
+    assert {note["id"] for note in conflict["notes"]} == {"aaaa0001", "aaaa0002"}
+    assert conflict["scope"] == "mobile"
+    assert conflict["overlap_from"] == "2026-12-01T00:00:00+00:00"
+    assert conflict["overlap_until"] is None
+
+
+def test_conflicts_ignores_superseded_notes():
+    old = _note("aaaa0001", "5")
+    new = _note(
+        "aaaa0002",
+        "3",
+        scope="mobile",
+        recorded_at="2026-12-10T00:00:00+00:00",
+        effective_from="2026-12-01T00:00:00+00:00",
+        supersedes="aaaa0001",
+    )
+    assert resolve_mod.find_conflicts([old, new], "login.rate_limit") == []
+
+
+def test_conflicts_ignores_non_overlapping_periods():
+    first = _note("aaaa0001", "5", valid_until="2026-12-12T00:00:00+00:00")
+    second = _note(
+        "aaaa0002",
+        "3",
+        recorded_at="2026-12-10T00:00:00+00:00",
+        effective_from="2026-12-12T00:00:00+00:00",
+    )
+    assert resolve_mod.find_conflicts([first, second], "login.rate_limit") == []
+
+
+def test_conflicts_ignores_notes_with_the_same_text():
+    first = _note("aaaa0001", "5")
+    second = _note(
+        "aaaa0002",
+        "5",
+        scope="mobile",
+        recorded_at="2026-12-10T00:00:00+00:00",
+        effective_from="2026-12-01T00:00:00+00:00",
+    )
+    assert resolve_mod.find_conflicts([first, second], "login.rate_limit") == []
+
+
+def test_conflicts_ignores_disjoint_scopes():
+    mobile = _note("aaaa0001", "5", scope="mobile")
+    web = _note("aaaa0002", "3", scope="web")
+    assert resolve_mod.find_conflicts([mobile, web], "login.rate_limit") == []
+
+
+def test_conflicts_reports_overlap_end_from_valid_until():
+    first = _note("aaaa0001", "5", valid_until="2026-12-20T00:00:00+00:00")
+    second = _note(
+        "aaaa0002",
+        "3",
+        recorded_at="2026-12-10T00:00:00+00:00",
+        effective_from="2026-12-01T00:00:00+00:00",
+        valid_until="2026-12-15T00:00:00+00:00",
+    )
+    found = resolve_mod.find_conflicts([first, second], "login.rate_limit")
+    assert len(found) == 1
+    assert found[0]["overlap_from"] == "2026-12-01T00:00:00+00:00"
+    assert found[0]["overlap_until"] == "2026-12-15T00:00:00+00:00"
+
+
+def test_conflicts_scope_filter_only_checks_that_app():
+    mobile = _note("aaaa0001", "5", scope="mobile")
+    mobile_other = _note(
+        "aaaa0002",
+        "3",
+        scope="mobile",
+        recorded_at="2026-12-10T00:00:00+00:00",
+        effective_from="2026-12-01T00:00:00+00:00",
+    )
+    assert len(resolve_mod.find_conflicts([mobile, mobile_other], "login.rate_limit")) == 1
+    assert resolve_mod.find_conflicts([mobile, mobile_other], "login.rate_limit", scope="web") == []
+
+
+def test_conflicts_unknown_policy_and_plain_notes_have_no_conflicts():
+    plain = {
+        "id": "bbbb0001",
+        "timestamp": "2026-12-01T00:00:00+00:00",
+        "recorded_at": "2026-12-01T00:00:00+00:00",
+        "session": "default",
+        "text": "3",
+        "tags": [],
+    }
+    assert resolve_mod.find_conflicts([plain], "login.rate_limit") == []
+    assert resolve_mod.find_conflicts(_login_notes(), "login.timeout") == []
+
+
+def test_conflicts_lists_every_pair_among_three_contradicting_notes():
+    notes = [
+        _note("aaaa0001", "5"),
+        _note(
+            "aaaa0002",
+            "3",
+            recorded_at="2026-12-02T00:00:00+00:00",
+            effective_from="2026-12-01T00:00:00+00:00",
+        ),
+        _note(
+            "aaaa0003",
+            "10",
+            recorded_at="2026-12-03T00:00:00+00:00",
+            effective_from="2026-12-01T00:00:00+00:00",
+        ),
+    ]
+    found = resolve_mod.find_conflicts(notes, "login.rate_limit")
+    assert [c["source_ids"] for c in found] == [
+        ["aaaa0001", "aaaa0002"],
+        ["aaaa0001", "aaaa0003"],
+        ["aaaa0002", "aaaa0003"],
+    ]

@@ -56,6 +56,7 @@ def append(
     effective_from: str | None = None,
     valid_until: str | None = None,
     supersedes: str | None = None,
+    extra: dict | None = None,
 ) -> dict:
     """Append one record and return it. Raises ValueError on empty text.
 
@@ -63,7 +64,7 @@ def append(
     received, so `--date` (which only backdates `timestamp`) never changes
     it. Decision fields are stored only when supplied; `effective_from`
     defaults to `recorded_at` and `scope` defaults to "all" for a decision
-    note.
+    note. `extra` adds caller-supplied fields, e.g. `compacted_from`.
     """
     text = (text or "").strip()
     if not text:
@@ -85,6 +86,8 @@ def append(
             record["valid_until"] = valid_until
         if supersedes:
             record["supersedes"] = supersedes
+    if extra:
+        record.update(extra)
     store_path.parent.mkdir(parents=True, exist_ok=True)
     with store_path.open("a", encoding="utf-8") as f:
         f.write(json.dumps(record, ensure_ascii=False) + "\n")

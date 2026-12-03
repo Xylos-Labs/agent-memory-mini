@@ -9,7 +9,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - Search notes tolerantly with `recall --fuzzy`, so a small typo still matches, and by pattern with `recall --regex`, a case-insensitive regular-expression search over note text (#116).
+- Browse, search, add and delete notes in an interactive terminal UI with `agent-memory tui` (stdlib curses, no new dependency) (#123).
+- Summarise notes dated before a given date with `agent-memory compact --before DATE`: one summary note per session (or per tag with `--group-by tag`), originals copied to a `.archive.jsonl` file next to the store and kept in the store unless `--delete-originals` is passed; `--dry-run` previews without changing anything (#115).
+- Export a markdown handoff brief for the next agent session with `export --format handoff`, covering the last 7 days by default (`--days` controls the window), with recent decisions, notes by session, top tags, and unresolved `resolve` ambiguities; an empty store gives a clear empty brief (#114).
 - Serve the store as an MCP server with `agent-memory mcp`, exposing remember, recall, resolve, list and summary as tools over stdio (#113).
+- Check decision notes for contradictions with `agent-memory conflicts <policy_key>`, listing each conflicting pair with both source ids and the overlap window, ignoring superseded notes (#124).
 
 ## [0.3.0] - 2026-12-03
 
