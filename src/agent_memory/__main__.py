@@ -27,6 +27,7 @@ from pathlib import Path
 
 from . import __version__
 from . import compact as compact_mod
+from . import handoff as handoff_mod
 from . import mcp as mcp_mod
 from . import resolve as resolve_mod
 from . import search as search_mod
@@ -293,6 +294,9 @@ def cmd_export(args) -> int:
     if args.days is not None and args.days < 1:
         print("error: --days must be a positive integer", file=sys.stderr)
         return 2
+    if args.format == "handoff" and args.days is None:
+        # A handoff brief covers the last 7 days unless --days says otherwise.
+        args.days = 7
     columns = _parse_export_columns(args)
     if columns is None:
         return 2
@@ -352,6 +356,9 @@ def _export_column_value(record, column: str) -> str:
 
 
 def _export_records(args, records, out, columns) -> int:
+    if args.format == "handoff":
+        out.write(handoff_mod.render_handoff(records, days=args.days if args.days else 7))
+        return 0
     if args.format == "jsonl":
         for record in records:
             print(json.dumps(record, ensure_ascii=False), file=out)
@@ -827,8 +834,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.set_defaults(func=cmd_tags)
 
-    p = sub.add_parser("export", help="Export notes as CSV or JSONL.")
-    p.add_argument("--format", choices=("csv", "jsonl", "json"), default="csv")
+    p = sub.add_parser("export", help="Export notes as CSV, JSONL, JSON or a handoff brief.")
+    p.add_argument("--format", choices=("csv", "jsonl", "json", "handoff"), default="csv")
     p.add_argument(
         "--columns",
         default=None,
