@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Manage named per-project stores with `agent-memory workspace add|use|list`; the current workspace's store is used by all commands, config lives in `~/.config/agent-memory/workspaces.json` (#121).
 - Serve the store as an MCP server with `agent-memory mcp`, exposing remember, recall, resolve, list and summary as tools over stdio (#113).
 
 ## [0.3.0] - 2026-12-03

@@ -153,7 +153,7 @@ agent-memory mcp
 # JSON-RPC 2.0 on stdio; tools: remember, recall, resolve, list, summary
 ```
 
-Point the client at `agent-memory mcp` (or `python -m agent_memory mcp`). It uses the same store as the CLI: pass `--store PATH` before `mcp`, or set `AGENT_MEMORY_STORE`. Each tool mirrors its CLI command and returns the same JSON. Stdlib only, no new dependency. MCP is an open standard, so any MCP client works, not just Claude:
+Point the client at `agent-memory mcp` (or `python -m agent_memory mcp`). It uses the same store as the CLI: pass `--store PATH` before `mcp`, set `AGENT_MEMORY_STORE`, or switch workspace with `workspace use`. Each tool mirrors its CLI command and returns the same JSON. Stdlib only, no new dependency. MCP is an open standard, so any MCP client works, not just Claude:
 
 ```bash
 # Claude Code
@@ -185,9 +185,31 @@ claude mcp add agent-memory -- agent-memory mcp
 }
 ```
 
+## Workspaces
+
+One store per project, without passing `--store` every time:
+
+```bash
+agent-memory workspace add myproject --store ~/projects/myproject/.agent-memory/memory.jsonl
+agent-memory workspace use myproject
+agent-memory workspace list
+#   default (.agent-memory/memory.jsonl)
+# * myproject (/home/user/projects/myproject/.agent-memory/memory.jsonl)
+```
+
+The current workspace is marked with `*`. Every command (`remember`, `recall`, `list`, `mcp`, and the rest) then uses that workspace's store until you switch back with `agent-memory workspace use default`. Re-adding a name updates its store. The default workspace is `default` and, unless you add an explicit entry for it, uses the normal default store.
+
+Workspace config lives in a small JSON file, `~/.config/agent-memory/workspaces.json` (override with `AGENT_MEMORY_WORKSPACES`):
+
+```json
+{"current": "myproject", "workspaces": {"myproject": {"store": "/home/user/projects/myproject/.agent-memory/memory.jsonl"}}}
+```
+
+Precedence for which store a command uses: `--store PATH` first, then `AGENT_MEMORY_STORE`, then the current workspace, then the default path.
+
 ## How it works
 
-**Store.** Default `.agent-memory/memory.jsonl` in the current directory. Override with `--store PATH` or `AGENT_MEMORY_STORE`. Each record has `id`, `timestamp`, `session`, `text`, `tags`. See [STORE.md](STORE.md) for the full file format. `init --force` without `--yes` only previews how many notes would be cleared; add `--yes` to clear them. Plain `init` never deletes notes.
+**Store.** Default `.agent-memory/memory.jsonl` in the current directory. Override with `--store PATH`, `AGENT_MEMORY_STORE`, or a workspace (see above). Each record has `id`, `timestamp`, `session`, `text`, `tags`. See [STORE.md](STORE.md) for the full file format. `init --force` without `--yes` only previews how many notes would be cleared; add `--yes` to clear them. Plain `init` never deletes notes.
 
 **List date range.** `--after` and `--before` include their boundary dates, using each note's UTC day. Use either flag alone or both together; they combine with the other filters before `--limit` and `--reverse`.
 

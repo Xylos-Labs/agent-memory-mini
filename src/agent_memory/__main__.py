@@ -11,9 +11,12 @@ Usage:
   python -m agent_memory resolve login.rate_limit --at 2026-12-12 --scope mobile
   python -m agent_memory completion bash > ~/.bash_completion.d/agent-memory
   python -m agent_memory mcp
+  python -m agent_memory workspace add myproject \
+      --store ~/projects/myproject/.agent-memory/memory.jsonl
+  python -m agent_memory workspace use myproject
 
 Store: JSONL, default .agent-memory/memory.jsonl in the current directory.
-Override with --store PATH or AGENT_MEMORY_STORE.
+Override with --store PATH, AGENT_MEMORY_STORE, or a workspace (see below).
 """
 
 import argparse
@@ -30,6 +33,7 @@ from . import resolve as resolve_mod
 from . import search as search_mod
 from . import store as store_mod
 from . import summary as summary_mod
+from . import workspaces as workspaces_mod
 
 DEFAULT_STORE = Path(".agent-memory") / "memory.jsonl"
 
@@ -40,6 +44,9 @@ def _store_path(args) -> Path:
         return Path(args.store)
     if env:
         return Path(env)
+    workspace_store = workspaces_mod.current_store(workspaces_mod.config_path())
+    if workspace_store is not None:
+        return workspace_store
     return DEFAULT_STORE
 
 
@@ -619,6 +626,44 @@ def cmd_mcp(args) -> int:
     return mcp_mod.serve(_store_path(args))
 
 
+def cmd_workspace_add(args) -> int:
+    name = args.name.strip()
+    created, store_path = workspaces_mod.add_workspace(
+        workspaces_mod.config_path(), name, args.store
+    )
+    verb = "Added" if created else "Updated"
+    print(f"{verb} workspace {name!r} (store: {store_path})")
+    return 0
+
+
+def cmd_workspace_use(args) -> int:
+    name = args.name.strip()
+    try:
+        store_path = workspaces_mod.use_workspace(workspaces_mod.config_path(), name)
+    except KeyError:
+        print(f"error: unknown workspace {name!r}", file=sys.stderr)
+        return 2
+    if store_path is None:
+        print(f"Switched to workspace {name!r} (default store)")
+    else:
+        print(f"Switched to workspace {name!r} (store: {store_path})")
+    return 0
+
+
+def cmd_workspace_list(args) -> int:
+    config = workspaces_mod.load_config(workspaces_mod.config_path())
+    current = config["current"]
+    names = sorted(config["workspaces"])
+    if workspaces_mod.DEFAULT_WORKSPACE not in names:
+        names = [workspaces_mod.DEFAULT_WORKSPACE, *names]
+    for name in names:
+        entry = config["workspaces"].get(name)
+        store = entry["store"] if entry else str(DEFAULT_STORE)
+        marker = "*" if name == current else " "
+        print(f"{marker} {name} ({store})")
+    return 0
+
+
 def cmd_completion(args) -> int:
     try:
         script = generate_completion(build_parser(), args.shell)
@@ -800,6 +845,21 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("mcp", help="Serve the store as an MCP server on stdio.")
     p.set_defaults(func=cmd_mcp)
 
+    p = sub.add_parser("workspace", help="Manage named workspaces (one store per project).")
+    ws = p.add_subparsers(dest="workspace_command", required=True)
+
+    wp = ws.add_parser("add", help="Add a workspace with its store path.")
+    wp.add_argument("name", help="Workspace name, e.g. myproject.")
+    wp.add_argument("--store", required=True, help="Path to the workspace JSONL store.")
+    wp.set_defaults(func=cmd_workspace_add)
+
+    wp = ws.add_parser("use", help="Switch the current workspace.")
+    wp.add_argument("name", help="Workspace name to switch to.")
+    wp.set_defaults(func=cmd_workspace_use)
+
+    wp = ws.add_parser("list", help="List workspaces, marking the current one with *.")
+    wp.set_defaults(func=cmd_workspace_list)
+
     p = sub.add_parser("completion", help="Print a shell completion script.")
     p.add_argument("shell", help="Shell to generate completion for (bash or zsh).")
     p.set_defaults(func=cmd_completion)
@@ -809,7 +869,13 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
-    return args.func(args)
+    try:
+        return args.func(args)
+    except ValueError as exc:
+        # A bad workspace config (or any other bad value a command raises)
+        # fails cleanly instead of printing a traceback.
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

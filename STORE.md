@@ -14,7 +14,8 @@ Override it in this order of precedence:
 
 1. `--store PATH` on the command line (wins over everything else).
 2. The `AGENT_MEMORY_STORE` environment variable.
-3. The default path above.
+3. The current workspace's store (see Workspaces in the README).
+4. The default path above.
 
 `agent-memory init` creates the store directory and an empty store file if they are missing. `remember` also creates them on first use. If the file does not exist, the store is empty.
 
