@@ -1754,3 +1754,117 @@ def test_completion_zsh_script_loads(tmp_path):
     assert check.returncode == 0, check.stderr
     assert "_agent-memory: function" in check.stdout
     assert "_describe -t commands" in check.stdout
+
+
+def test_cli_export_handoff_content(tmp_path):
+    _run(tmp_path, "remember", "use sqlite for the prototype", "--tags", "decision,db")
+    _run(
+        tmp_path,
+        "remember",
+        "login limit 5 per minute",
+        "--tags",
+        "decision,auth",
+        "--session",
+        "auth",
+        "--policy-key",
+        "login.rate_limit",
+        "--scope",
+        "all",
+    )
+    out = tmp_path / "HANDOFF.md"
+    result = _run(tmp_path, "export", "--format", "handoff", "--out", str(out))
+    assert result.returncode == 0, result.stderr
+    brief = out.read_text(encoding="utf-8")
+    assert brief.startswith("# Agent handoff\n")
+    assert "Covers the last 7 days: 2 notes from 2 sessions." in brief
+    assert "## Recent decisions" in brief
+    assert "`login.rate_limit` (all): login limit 5 per minute" in brief
+    assert "## Notes by session" in brief
+    assert "### auth (1 note)" in brief
+    assert "use sqlite for the prototype" in brief
+    assert "## Top tags" in brief
+    assert "`decision`: 2 notes" in brief
+    assert "## Unresolved ambiguities" in brief
+    assert "No unresolved ambiguities in the last 7 days." in brief
+
+
+def test_cli_export_handoff_empty_store(empty_store_dir):
+    result = _run(empty_store_dir, "export", "--format", "handoff")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.startswith("# Agent handoff\n")
+    assert "No notes recorded in the last 7 days." in result.stdout
+    assert "## Recent decisions" in result.stdout
+    assert "## Top tags" in result.stdout
+    assert "## Unresolved ambiguities" in result.stdout
+
+
+def test_cli_export_handoff_days_window(tmp_path):
+    now = datetime.now(timezone.utc)
+    _run(
+        tmp_path,
+        "remember",
+        "old note",
+        "--date",
+        (now - timedelta(days=40)).isoformat(),
+    )
+    _run(tmp_path, "remember", "recent note")
+
+    default = _run(tmp_path, "export", "--format", "handoff")
+    assert default.returncode == 0, default.stderr
+    assert "old note" not in default.stdout
+    assert "recent note" in default.stdout
+
+    wide = _run(tmp_path, "export", "--format", "handoff", "--days", "60")
+    assert wide.returncode == 0, wide.stderr
+    assert "old note" in wide.stdout
+    assert "Covers the last 60 days: 2 notes from 1 session." in wide.stdout
+
+
+def test_cli_export_handoff_lists_ambiguities(tmp_path):
+    notes = [
+        {
+            "id": "aaaa0001",
+            "timestamp": "2026-12-01T00:00:00+00:00",
+            "recorded_at": "2026-12-01T00:00:00+00:00",
+            "session": "default",
+            "text": "5",
+            "tags": [],
+            "policy_key": "login.rate_limit",
+            "scope": "all",
+            "effective_from": "2026-12-01T00:00:00+00:00",
+        },
+        {
+            "id": "aaaa0002",
+            "timestamp": "2026-12-02T00:00:00+00:00",
+            "recorded_at": "2026-12-02T00:00:00+00:00",
+            "session": "default",
+            "text": "3",
+            "tags": [],
+            "policy_key": "login.rate_limit",
+            "scope": "mobile",
+            "effective_from": "2026-12-01T00:00:00+00:00",
+        },
+    ]
+    (tmp_path / "memory.jsonl").write_text(
+        "".join(json.dumps(n) + "\n" for n in notes), encoding="utf-8"
+    )
+    result = _run(tmp_path, "export", "--format", "handoff", "--days", "365")
+    assert result.returncode == 0, result.stderr
+    section = result.stdout.split("## Unresolved ambiguities")[1]
+    assert "`login.rate_limit`" in section
+    assert "aaaa0001" in section
+    assert "aaaa0002" in section
+
+
+@pytest.mark.parametrize("days", ["0", "-1"])
+def test_cli_export_handoff_rejects_nonpositive_days(tmp_path, days):
+    result = _run(tmp_path, "export", "--format", "handoff", "--days", days)
+    assert result.returncode == 2
+    assert result.stderr.strip() == "error: --days must be a positive integer"
+
+
+def test_cli_export_handoff_columns_rejected(tmp_path):
+    _run(tmp_path, "remember", "fixed login bug", "--tags", "bug,auth")
+    result = _run(tmp_path, "export", "--format", "handoff", "--columns", "text")
+    assert result.returncode == 2
+    assert "--columns only works with --format csv" in result.stderr

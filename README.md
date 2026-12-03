@@ -100,6 +100,11 @@ python -m agent_memory export --format jsonl --out notes.jsonl
 python -m agent_memory export --format json --out notes.json
 python -m agent_memory export --tag auth --out auth-tagged.csv
 
+# Export a markdown handoff brief for the next agent session
+python -m agent_memory export --format handoff --out HANDOFF.md
+# Covers the last 7 days by default; use --days 30 for a longer window
+python -m agent_memory export --format handoff --days 30 --out HANDOFF.md
+
 # Export only some CSV columns, in the order given
 python -m agent_memory export --columns text,tags --out slim-notes.csv
 # Export only notes having every listed tag
@@ -120,6 +125,15 @@ python -m agent_memory forget a1b2 --dry-run
 
 # Delete by id (or unique prefix)
 python -m agent_memory forget a1b2c3d4
+
+# Preview compacting notes dated before a date (changes nothing)
+python -m agent_memory compact --before 2026-01-01 --dry-run
+
+# Summarise old notes into one note per session and archive the originals
+python -m agent_memory compact --before 2026-01-01
+
+# One summary note per tag instead, and remove the originals from the store
+python -m agent_memory compact --before 2026-01-01 --group-by tag --delete-originals
 
 # Record a decision with when it was received and when it takes effect
 python -m agent_memory remember "5" --policy-key login.rate_limit --scope all
@@ -189,6 +203,25 @@ claude mcp add agent-memory -- agent-memory mcp
 }
 ```
 
+## Terminal UI
+
+Browse notes interactively instead of re-running one-shot commands:
+
+```bash
+agent-memory tui
+```
+
+| Key | Action |
+| --- | ------ |
+| Up/Down or j/k | Move the selection |
+| Enter | View the selected note in full |
+| / | Search (type to filter, Esc or Enter when done, Esc again clears) |
+| a | Add a note (type the text, `#tag` words become tags, Enter saves) |
+| d | Delete the selected note (y confirms, n cancels) |
+| q | Quit (Esc goes back from a note) |
+
+It uses the same store as the CLI: pass `--store PATH` before `tui`, or set `AGENT_MEMORY_STORE`. Stdlib curses only, no new dependency. Quitting restores the terminal; without an interactive terminal it exits with a clear error instead of hanging.
+
 ## How it works
 
 **Store.** Default `.agent-memory/memory.jsonl` in the current directory. Override with `--store PATH` or `AGENT_MEMORY_STORE`. Each record has `id`, `timestamp`, `session`, `text`, `tags`. See [STORE.md](STORE.md) for the full file format. `init --force` without `--yes` only previews how many notes would be cleared; add `--yes` to clear them. Plain `init` never deletes notes.
@@ -199,9 +232,12 @@ claude mcp add agent-memory -- agent-memory mcp
 
 **Summary.** Counts by tag, by session and by UTC day for the last N days (default 7), plus the 5 newest notes. It never invents content.
 
+**Compact.** `compact --before DATE` summarises notes dated strictly before the date (a note dated on the date itself is kept) into one extractive summary note per session, or per tag with `--group-by tag`. Each summary note lists the note texts it covers and records their ids in its text and in a `compacted_from` field, and it carries the `compacted` tag. The originals are copied to an archive file next to the store (`memory.archive.jsonl` for the default store) and stay in the live store unless `--delete-originals` is passed, so nothing is lost either way. `--dry-run` prints what would be compacted and changes nothing.
+
 **Resolve.** `resolve <policy_key>` answers "what did we know on this date, for this app, at that time?" A decision note carries `recorded_at` (set automatically when the note is stored, never changed by `remember --date`), `effective_from` (when it takes effect, defaults to `recorded_at`), an optional `valid_until`, a `scope` (`mobile`, `web`, or `all`), and an optional `supersedes` id. `resolve` only trusts notes with these fields, picks the applicable note with the latest `effective_from`, and returns its text plus `source_id`. `--as-of` limits the evidence to what was recorded by that time. If two applicable notes conflict it returns `ambiguous` with both notes; if none applies it returns `insufficient_evidence`.
 
 **Conflicts.** `conflicts <policy_key>` finds contradicting decision notes before they bite: pairs with the same `policy_key` whose scopes can apply to the same app (equal scopes, or one of them `all`) and whose effective windows overlap, but with different text. Notes superseded by another note are ignored, and `--scope` narrows the check to one app (default: all scopes). Each conflict lists both `source_ids`, the two notes, and the overlap window (`overlap_from`, `overlap_until`, null when the overlap never ends); with no conflicts it prints an empty list and `count` 0.
+**Handoff.** `export --format handoff` writes a markdown brief for the next agent session: recent decisions, notes grouped by session, top tags, and any unresolved `resolve` ambiguities (a decision key `resolve` reports as `ambiguous`, with both source ids). It covers the last 7 days by default; `--days` controls the window. An empty store, or no notes in the window, gives a clear empty brief instead of an error. The other export filters (`--session`, `--tag`, `--tags`, `--after`, `--before`) narrow the brief the same way they narrow CSV and JSON exports.
 
 ## Why use it: agent handoff in 30 seconds
 
@@ -217,12 +253,12 @@ python -m agent_memory recall "login" --session auth-rework
 python -m agent_memory summary --days 7
 ```
 
-The file is plain JSONL, so the next agent (or you) can read it with `cat`, `grep`, or `export` it to CSV - nothing is locked in a database or a cloud account.
+The file is plain JSONL, so the next agent (or you) can read it with `cat`, `grep`, or `export` it to CSV - nothing is locked in a database or a cloud account. For a ready-made brief instead, run `export --format handoff --out HANDOFF.md` at the end of the session and let the next session read that file first.
 
 ## Project layout
 
 ```
-src/agent_memory/   package: store (JSONL), search (keyword), summary (counts), CLI
+src/agent_memory/   package: store (JSONL), search (keyword), summary (counts), compact, handoff (brief),, tui (curses UI), CLI
 tests/              pytest: store, search, CLI subprocess
 ```
 
