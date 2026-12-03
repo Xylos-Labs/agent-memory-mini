@@ -180,6 +180,8 @@ def test_recall_recency_treats_naive_timestamp_as_utc():
     rec = _rec_at("login page", now)
     rec["timestamp"] = "2026-11-29T00:00:00"
     assert search_mod.score_record(rec, ["login"], now) == 3.0
+
+
 @pytest.mark.parametrize(
     "a, b, distance",
     [
