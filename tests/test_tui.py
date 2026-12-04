@@ -5,7 +5,6 @@ pure logic in agent_memory.tui (TuiState, handle_key, formatting) or a
 FakeScreen that records what the draw functions would print.
 """
 
-import curses
 import json
 import subprocess
 import sys
@@ -35,6 +34,8 @@ from agent_memory.tui import (
     truncate,
     visible_records,
 )
+
+curses = pytest.importorskip("curses")  # stdlib curses is Unix-only; skip on Windows
 
 
 def _note(note_id, text, session="default", tags=None):
