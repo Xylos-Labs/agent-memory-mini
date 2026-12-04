@@ -31,6 +31,8 @@ def test_config_path_uses_env_override(tmp_path, monkeypatch):
 def test_config_path_default_under_home(tmp_path, monkeypatch):
     monkeypatch.delenv("AGENT_MEMORY_WORKSPACES", raising=False)
     monkeypatch.setenv("HOME", str(tmp_path))
+    # Windows resolves ~ from USERPROFILE, not HOME.
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
     assert workspaces_mod.config_path() == tmp_path / ".config" / "agent-memory" / "workspaces.json"
 
 
@@ -43,17 +45,20 @@ def test_load_missing_config_returns_default(tmp_path):
 
 def test_add_and_load_roundtrip(tmp_path):
     path = _config(tmp_path)
-    created, store = workspaces_mod.add_workspace(path, "myproject", "/tmp/proj/memory.jsonl")
+    store = tmp_path / "proj" / "memory.jsonl"
+    created, got = workspaces_mod.add_workspace(path, "myproject", str(store))
     assert created is True
-    assert store == "/tmp/proj/memory.jsonl"
+    assert got == str(store)
     assert json.loads(path.read_text(encoding="utf-8")) == {
         "current": "default",
-        "workspaces": {"myproject": {"store": "/tmp/proj/memory.jsonl"}},
+        "workspaces": {"myproject": {"store": str(store)}},
     }
 
 
 def test_add_expands_home_in_store(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
+    # Windows resolves ~ from USERPROFILE, not HOME.
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
     _, store = workspaces_mod.add_workspace(_config(tmp_path), "myproject", "~/proj/memory.jsonl")
     assert store == str(tmp_path / "proj" / "memory.jsonl")
 
@@ -66,13 +71,13 @@ def test_add_creates_parent_dirs(tmp_path):
 
 def test_add_updates_existing_workspace(tmp_path):
     path = _config(tmp_path)
-    assert workspaces_mod.add_workspace(path, "myproject", "/tmp/a/memory.jsonl")[0] is True
-    created, store = workspaces_mod.add_workspace(path, "myproject", "/tmp/b/memory.jsonl")
+    store_a = tmp_path / "a" / "memory.jsonl"
+    store_b = tmp_path / "b" / "memory.jsonl"
+    assert workspaces_mod.add_workspace(path, "myproject", str(store_a))[0] is True
+    created, store = workspaces_mod.add_workspace(path, "myproject", str(store_b))
     assert created is False
-    assert store == "/tmp/b/memory.jsonl"
-    assert workspaces_mod.load_config(path)["workspaces"] == {
-        "myproject": {"store": "/tmp/b/memory.jsonl"}
-    }
+    assert store == str(store_b)
+    assert workspaces_mod.load_config(path)["workspaces"] == {"myproject": {"store": str(store_b)}}
 
 
 @pytest.mark.parametrize("name", ["", "   ", "my project", "a/b", "a\\b"])
@@ -93,10 +98,11 @@ def test_use_unknown_workspace_raises(tmp_path):
 
 def test_use_switches_current_and_returns_store(tmp_path):
     path = _config(tmp_path)
-    workspaces_mod.add_workspace(path, "myproject", "/tmp/proj/memory.jsonl")
-    assert workspaces_mod.use_workspace(path, "myproject") == "/tmp/proj/memory.jsonl"
+    store = tmp_path / "proj" / "memory.jsonl"
+    workspaces_mod.add_workspace(path, "myproject", str(store))
+    assert workspaces_mod.use_workspace(path, "myproject") == str(store)
     assert workspaces_mod.load_config(path)["current"] == "myproject"
-    assert workspaces_mod.current_store(path) == Path("/tmp/proj/memory.jsonl")
+    assert workspaces_mod.current_store(path) == store
 
 
 def test_use_default_returns_none_for_implicit_default(tmp_path):
@@ -156,7 +162,8 @@ def _run_ws(tmp_path, *args, extra_env=None):
 def test_cli_workspace_list_empty_shows_default_marked(tmp_path):
     result = _run_ws(tmp_path, "workspace", "list")
     assert result.returncode == 0, result.stderr
-    assert result.stdout == "* default (.agent-memory/memory.jsonl)\n"
+    default_store = str(Path(".agent-memory") / "memory.jsonl")
+    assert result.stdout == f"* default ({default_store})\n"
 
 
 def test_cli_workspace_requires_subcommand(tmp_path):
@@ -181,9 +188,8 @@ def test_cli_workspace_add_use_list(tmp_path):
 
     result = _run_ws(tmp_path, "workspace", "list")
     assert result.returncode == 0, result.stderr
-    assert result.stdout == (
-        f"  default (.agent-memory/memory.jsonl)\n* myproject ({proj_store})\n"
-    )
+    default_store = str(Path(".agent-memory") / "memory.jsonl")
+    assert result.stdout == (f"  default ({default_store})\n* myproject ({proj_store})\n")
 
 
 def test_cli_workspace_add_requires_store(tmp_path):

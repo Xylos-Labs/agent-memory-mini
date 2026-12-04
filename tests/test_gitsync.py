@@ -71,6 +71,20 @@ def _commit_count(repo):
     return int(_git(repo, "rev-list", "--count", "HEAD").stdout.strip())
 
 
+def _rmtree(path):
+    """Remove a tree, clearing read-only flags first.
+
+    Git marks pack files read-only, so a plain shutil.rmtree fails with
+    PermissionError on Windows.
+    """
+
+    def _onerror(func, p, _exc_info):
+        os.chmod(p, 0o700)
+        func(p)
+
+    shutil.rmtree(path, onerror=_onerror)
+
+
 def _bare_remote(tmp_path):
     remote = tmp_path / "remote.git"
     subprocess.run(["git", "init", "--bare", "-q", str(remote)], check=True)
@@ -260,7 +274,7 @@ def test_sync_fetch_failure_reports_a_clear_error(tmp_path):
     _run(tmp_path, "init", "--git", "--remote", str(remote))
     _remember(tmp_path, "a note")
     assert _run(tmp_path, "sync").returncode == 0
-    shutil.rmtree(remote)
+    _rmtree(remote)
     result = _run(tmp_path, "sync")
     assert result.returncode == 1
     assert "could not fetch" in result.stderr

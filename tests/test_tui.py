@@ -35,8 +35,6 @@ from agent_memory.tui import (
     visible_records,
 )
 
-curses = pytest.importorskip("curses")  # stdlib curses is Unix-only; skip on Windows
-
 
 def _note(note_id, text, session="default", tags=None):
     return {
@@ -389,16 +387,21 @@ def test_reload_reads_store_and_clamps_cursor(store_path, records):
 # --- key translation ---
 
 
-def test_translate_key_maps_curses_and_ascii_codes():
-    assert translate_key(curses.KEY_UP) == "up"
-    assert translate_key(curses.KEY_DOWN) == "down"
-    assert translate_key(curses.KEY_BACKSPACE) == "backspace"
+def test_translate_key_maps_ascii_codes():
     assert translate_key(10) == "enter"
     assert translate_key(13) == "enter"
     assert translate_key(27) == "esc"
     assert translate_key(127) == "backspace"
     assert translate_key(ord("a")) == "a"
     assert translate_key(ord("/")) == "/"
+    assert translate_key(999) is None
+
+
+def test_translate_key_maps_curses_codes():
+    curses = pytest.importorskip("curses")  # stdlib curses is Unix-only
+    assert translate_key(curses.KEY_UP) == "up"
+    assert translate_key(curses.KEY_DOWN) == "down"
+    assert translate_key(curses.KEY_BACKSPACE) == "backspace"
     assert translate_key(curses.KEY_F1) is None
 
 
@@ -450,7 +453,7 @@ def test_draw_list_shows_header_notes_and_selected_highlight(state):
     text = _screen_text(screen)
     assert "agent-memory - 3 notes" in text
     assert "use sqlite for the prototype" in text
-    selected = [item for item in screen.lines[3] if item[2] == curses.A_REVERSE]
+    selected = [item for item in screen.lines[3] if item[2] == tui_mod._reverse_attr()]
     assert selected, "selected line should be highlighted"
     assert "q quit" in text
 
@@ -563,6 +566,7 @@ def test_run_tui_without_curses_returns_2(tmp_path, monkeypatch):
 
 
 def test_run_tui_calls_wrapper_and_returns_0(tmp_path, monkeypatch):
+    curses = pytest.importorskip("curses")  # stdlib curses is Unix-only
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
     called = {}
@@ -578,6 +582,7 @@ def test_run_tui_calls_wrapper_and_returns_0(tmp_path, monkeypatch):
 
 
 def test_run_tui_keyboard_interrupt_still_returns_0(tmp_path, monkeypatch):
+    curses = pytest.importorskip("curses")  # stdlib curses is Unix-only
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
 
@@ -602,7 +607,8 @@ def test_cli_tui_without_terminal_errors(tmp_path):
         check=False,
     )
     assert result.returncode == 2
-    assert "interactive terminal" in result.stderr
+    # Without curses (Windows) the clean error names curses instead.
+    assert "interactive terminal" in result.stderr or "curses" in result.stderr
 
 
 def test_cli_tui_help_lists_command(tmp_path):
