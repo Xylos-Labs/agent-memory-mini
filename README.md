@@ -122,6 +122,9 @@ python -m agent_memory export --tags bug,auth --out bug-auth.csv
 python -m agent_memory summary --days 7
 python -m agent_memory summary --session auth
 
+# Print the result on one line for scripts (also available on recall and list)
+python -m agent_memory summary --json
+
 # Show only the top three tags
 python -m agent_memory summary --top 3
 

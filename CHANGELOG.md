@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Print `recall`, `list`, or `summary` results as single-line JSON with `--json`; the default output stays indented (#13).
+
 ## [0.4.0] - 2026-12-03
 
 ### Added

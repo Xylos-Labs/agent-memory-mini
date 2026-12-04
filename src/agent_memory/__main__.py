@@ -152,8 +152,8 @@ def _store_path(args) -> Path:
     return DEFAULT_STORE
 
 
-def _print_json(obj) -> None:
-    print(json.dumps(obj, indent=2, ensure_ascii=False))
+def _print_json(obj, *, single_line: bool = False) -> None:
+    print(json.dumps(obj, indent=None if single_line else 2, ensure_ascii=False))
 
 
 def _short_text(text: str, limit: int = 60) -> str:
@@ -426,7 +426,7 @@ def cmd_recall(args) -> int:
     except re.error as exc:
         print(f"error: invalid regex {args.query!r}: {exc}", file=sys.stderr)
         return 2
-    _print_json(results)
+    _print_json(results, single_line=args.json)
     return 0
 
 
@@ -456,7 +456,7 @@ def cmd_list(args) -> int:
         records = summary_mod.recent_records(records, args.days)
     records = summary_mod.filter_by_date(records, after, before)
     selected = records[-args.limit :]
-    _print_json(selected if args.reverse else selected[::-1])
+    _print_json(selected if args.reverse else selected[::-1], single_line=args.json)
     return 0
 
 
@@ -470,7 +470,7 @@ def cmd_summary(args) -> int:
     records = store_mod.load_all(_store_path(args), passphrase=_passphrase_for(_store_path(args)))
     if args.session:
         records = [r for r in records if r.get("session") == args.session]
-    _print_json(summary_mod.summarise(records, days=args.days, top=args.top))
+    _print_json(summary_mod.summarise(records, days=args.days, top=args.top), single_line=args.json)
     return 0
 
 
@@ -1110,6 +1110,7 @@ def build_parser() -> argparse.ArgumentParser:
         default="score",
         help="Order results by score (default) or recency.",
     )
+    p.add_argument("--json", action="store_true", help="Print the JSON result on one line.")
     p.set_defaults(func=cmd_recall)
 
     p = sub.add_parser("list", help="List newest notes.")
@@ -1121,6 +1122,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--tags", default=None, help="Only list notes having all of these tags.")
     p.add_argument("--days", type=int, help="Only list notes from the last N days.")
     p.add_argument("--reverse", action="store_true", help="Show the selected notes oldest first.")
+    p.add_argument("--json", action="store_true", help="Print the JSON result on one line.")
     p.set_defaults(func=cmd_list)
 
     p = sub.add_parser("summary", help="Counts by tag and session.")
@@ -1129,6 +1131,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--top", type=int, default=None, help="Limit by_tag and by_session to the top N entries."
     )
+    p.add_argument("--json", action="store_true", help="Print the JSON result on one line.")
     p.set_defaults(func=cmd_summary)
 
     p = sub.add_parser("count", help="Print the number of notes as JSON.")

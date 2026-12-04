@@ -48,6 +48,20 @@ def test_cli_empty_store_returns_no_records(empty_store_dir, args):
     assert json.loads(r.stdout) == []
 
 
+@pytest.mark.parametrize("args", [("recall", "café"), ("list",), ("summary",)])
+def test_cli_json_prints_same_result_on_one_line(tmp_path, args):
+    saved = _run(tmp_path, "remember", "café\nsecond line")
+    assert saved.returncode == 0, saved.stderr
+
+    pretty = _run(tmp_path, *args)
+    compact = _run(tmp_path, *args, "--json")
+    assert pretty.returncode == 0, pretty.stderr
+    assert compact.returncode == 0, compact.stderr
+    assert len(pretty.stdout.splitlines()) > 1
+    assert len(compact.stdout.splitlines()) == 1
+    assert json.loads(compact.stdout) == json.loads(pretty.stdout)
+
+
 def test_cli_summary_empty_store(empty_store_dir):
     r = _run(empty_store_dir, "summary")
     assert r.returncode == 0, r.stderr
