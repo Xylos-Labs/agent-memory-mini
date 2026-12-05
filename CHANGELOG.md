@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Delete notes by tag with `forget --tag <tag>`: without `--yes` it previews how many notes would be deleted, with `--yes` it deletes them and prints the count; a record id and `--tag` (or `--tag` and `--before`) together fail with a clear error (#11).
 - Print `recall`, `list`, or `summary` results as single-line JSON with `--json`; the default output stays indented (#13).
 
 ## [0.4.0] - 2026-12-03

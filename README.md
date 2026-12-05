@@ -131,6 +131,12 @@ python -m agent_memory summary --top 3
 # Preview a date-based deletion without changing the store
 python -m agent_memory forget --before 2026-11-30 --dry-run
 
+# Preview deleting every note carrying a tag without changing the store
+python -m agent_memory forget --tag old
+
+# Delete every note carrying a tag
+python -m agent_memory forget --tag old --yes
+
 # Preview a note by unique ID prefix without deleting it
 python -m agent_memory forget a1b2 --dry-run
 
