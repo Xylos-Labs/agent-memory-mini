@@ -62,6 +62,17 @@ def test_delete_by_prefix(tmp_path):
     assert store_mod.delete(p, "deadbeef") is False
 
 
+def test_delete_by_session(tmp_path):
+    p = tmp_path / "m.jsonl"
+    store_mod.append(p, "one", session="old")
+    store_mod.append(p, "two", session="old")
+    store_mod.append(p, "three", session="current")
+    assert store_mod.delete_by_session(p, "old") == 2
+    assert [r["text"] for r in store_mod.load_all(p)] == ["three"]
+    assert store_mod.delete_by_session(p, "old") == 0
+    assert [r["text"] for r in store_mod.load_all(p)] == ["three"]
+
+
 def test_update_by_prefix(tmp_path):
     p = tmp_path / "m.jsonl"
     r1 = store_mod.append(p, "one", tags=["old"])

@@ -299,6 +299,16 @@ def delete(store_path: Path, record_id: str, passphrase: str | None = None) -> b
     return True
 
 
+def delete_by_session(store_path: Path, session: str, passphrase: str | None = None) -> int:
+    """Delete every record in *session*. Returns how many were removed."""
+    records = load_all(store_path, passphrase=passphrase)
+    keep = [r for r in records if r.get("session") != session]
+    deleted = len(records) - len(keep)
+    if deleted:
+        write_all(store_path, keep, passphrase=passphrase)
+    return deleted
+
+
 def delete_by_tag(store_path: Path, tag: str, passphrase: str | None = None) -> int:
     """Delete every record carrying *tag*. Returns how many were removed.
 

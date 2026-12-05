@@ -100,6 +100,9 @@ python -m agent_memory recall "login" --days 7
 python -m agent_memory recall "login" --sort recency
 python -m agent_memory recall "login" --after 2026-11-01 --before 2026-11-30
 
+# Save the recall result as JSON as well as printing it
+python -m agent_memory recall "login" --out results.json
+
 # Count tags across all sessions or in one session
 python -m agent_memory tags
 python -m agent_memory tags --session auth
@@ -148,6 +151,9 @@ python -m agent_memory summary --format markdown
 # Show only the top three tags
 python -m agent_memory summary --top 3
 
+# Save the summary as JSON as well as printing it
+python -m agent_memory summary --out summary.json
+
 # Preview a date-based deletion without changing the store
 python -m agent_memory forget --before 2026-11-30 --dry-run
 
@@ -163,6 +169,9 @@ python -m agent_memory forget a1b2 --dry-run
 # Delete by id (or unique prefix)
 python -m agent_memory forget a1b2c3d4
 
+# Preview deleting every note in one session, then confirm it
+python -m agent_memory forget --session old
+python -m agent_memory forget --session old --yes
 # Update a note's text and/or tags by id (or unique prefix); id and timestamp are kept
 python -m agent_memory edit a1b2c3d4 --text "fixed login bug properly"
 python -m agent_memory edit a1b2 --tags bug,auth

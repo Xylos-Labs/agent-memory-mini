@@ -236,6 +236,26 @@ def _print_json(obj, *, single_line: bool = False) -> None:
     print(json.dumps(obj, indent=None if single_line else 2, ensure_ascii=False))
 
 
+def _print_json_out(obj, *, single_line: bool = False, out: str | None = None) -> int:
+    """Print *obj* as JSON; when *out* is given, write the same text to that file too.
+
+    The file holds the exact JSON that is printed. Parent directories of
+    *out* are created when needed. Returns 0, or 2 after printing a clear
+    error when the file cannot be written.
+    """
+    text = json.dumps(obj, indent=None if single_line else 2, ensure_ascii=False)
+    if out is not None:
+        try:
+            target = Path(out)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text + "\n", encoding="utf-8")
+        except OSError as exc:
+            print(f"error: cannot write {out}: {exc}", file=sys.stderr)
+            return 2
+    print(text)
+    return 0
+
+
 def _short_text(text: str, limit: int = 60) -> str:
     """One line of *text*, truncated, for a commit message."""
     single = " ".join((text or "").split())
@@ -538,8 +558,7 @@ def cmd_recall(args) -> int:
     except re.error as exc:
         print(f"error: invalid regex {args.query!r}: {exc}", file=sys.stderr)
         return 2
-    _print_json(results, single_line=args.json)
-    return 0
+    return _print_json_out(results, single_line=args.json, out=args.out)
 
 
 def cmd_list(args) -> int:
@@ -591,8 +610,7 @@ def cmd_summary(args) -> int:
     if args.format == "markdown":
         print(summary_mod.render_markdown(result), end="")
         return 0
-    _print_json(result, single_line=args.json)
-    return 0
+    return _print_json_out(result, single_line=args.json, out=args.out)
 
 
 def cmd_count(args) -> int:
@@ -829,9 +847,30 @@ def cmd_edit(args) -> int:
 
 
 def cmd_forget(args) -> int:
-    if args.record_id and args.before:
-        print("error: provide either a record_id or --before, not both", file=sys.stderr)
+    targets = [bool(args.record_id), bool(args.before), bool(args.session), bool(args.tag)]
+    if sum(targets) > 1 and not (args.tag and (args.record_id or args.before)):
+        print(
+            "error: forget takes one target at a time: record_id, --before or --session",
+            file=sys.stderr,
+        )
         return 2
+    if args.session:
+        store_path = _store_path(args)
+        passphrase = _passphrase_for(store_path)
+        records = store_mod.load_all(store_path, passphrase=passphrase)
+        matches = sum(1 for r in records if r.get("session") == args.session)
+        noun = "note" if matches == 1 else "notes"
+        if not args.yes or args.dry_run:
+            print(
+                f"Would delete {matches} {noun} in session {args.session!r}. "
+                "Re-run with --yes to delete."
+            )
+            return 0
+        deleted = store_mod.delete_by_session(store_path, args.session, passphrase=passphrase)
+        noun = "note" if deleted == 1 else "notes"
+        print(f"Deleted {deleted} {noun}.")
+        _maybe_commit_store(store_path, f"forget session {args.session!r}")
+        return 0
     if args.record_id and args.tag:
         print("error: provide either a record_id or --tag, not both", file=sys.stderr)
         return 2
@@ -881,7 +920,7 @@ def cmd_forget(args) -> int:
         _maybe_commit_store(store_path, f"forget notes before {cutoff.isoformat()}")
         return 0
     if not args.record_id:
-        print("error: forget requires a record_id, --before or --tag", file=sys.stderr)
+        print("error: forget requires a record_id, --before, --session or --tag", file=sys.stderr)
         return 2
     if args.dry_run:
         return cmd_show(args)
@@ -1362,6 +1401,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Order results by score (default) or recency.",
     )
     p.add_argument("--json", action="store_true", help="Print the JSON result on one line.")
+    p.add_argument(
+        "--out",
+        default=None,
+        help="Also write the printed JSON to this file (parent directories are created).",
+    )
     p.set_defaults(func=cmd_recall)
 
     p = sub.add_parser("list", help="List newest notes.")
@@ -1398,6 +1442,11 @@ def build_parser() -> argparse.ArgumentParser:
         "and bullet lists (ignores --json).",
     )
     p.add_argument("--json", action="store_true", help="Print the JSON result on one line.")
+    p.add_argument(
+        "--out",
+        default=None,
+        help="Also write the printed JSON to this file (parent directories are created).",
+    )
     p.set_defaults(func=cmd_summary)
 
     p = sub.add_parser("count", help="Print the number of notes as JSON.")
@@ -1474,7 +1523,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--tags", default=None, help="New tags, comma-separated (replaces old tags).")
     p.set_defaults(func=cmd_edit)
 
-    p = sub.add_parser("forget", help="Delete a note by id or bulk-delete with --before.")
+    p = sub.add_parser(
+        "forget",
+        help="Delete a note by id or bulk-delete with --before, --session or --tag.",
+    )
     p.add_argument("record_id", nargs="?", default=None)
     p.add_argument(
         "--dry-run",
@@ -1482,6 +1534,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Print the record that would be deleted, without deleting it.",
     )
     p.add_argument("--before", default=None, help="Delete notes dated on or before YYYY-MM-DD.")
+    p.add_argument(
+        "--session",
+        default=None,
+        help="Delete all notes in this session (preview only, unless --yes is given).",
+    )
     p.add_argument(
         "--tag",
         default=None,
