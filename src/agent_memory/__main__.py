@@ -9,6 +9,7 @@ Usage:
   python -m agent_memory sessions
   python -m agent_memory import notes.jsonl
   python -m agent_memory forget a1b2c3d4
+  python -m agent_memory edit a1b2c3d4 --text "fixed login bug properly" --tags bug,auth
   python -m agent_memory resolve login.rate_limit --at 2026-12-12 --scope mobile
   python -m agent_memory conflicts login.rate_limit
   python -m agent_memory completion bash > ~/.bash_completion.d/agent-memory
@@ -211,6 +212,26 @@ def _parse_moment(value: str, flag: str) -> str | None:
     return moment.isoformat()
 
 
+def _format_age(stamp: str) -> str:
+    """Human age of an ISO 8601 timestamp, e.g. "just now" or "2 hours ago"."""
+    try:
+        when = datetime.fromisoformat(stamp)
+    except ValueError:
+        return stamp
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    seconds = (datetime.now(timezone.utc) - when).total_seconds()
+    if seconds < 60:
+        return "just now"
+    minutes = int(seconds // 60)
+    if minutes < 60:
+        unit = "minute" if minutes == 1 else "minutes"
+        return f"{minutes} {unit} ago"
+    hours = minutes // 60
+    unit = "hour" if hours == 1 else "hours"
+    return f"{hours} {unit} ago"
+
+
 def cmd_remember(args) -> int:
     store_path = _store_path(args)
     passphrase = _passphrase_for(store_path)
@@ -258,6 +279,16 @@ def cmd_remember(args) -> int:
             print(f"error: no unique note with id {args.supersedes!r}", file=sys.stderr)
             return 2
         supersedes = target["id"]
+    if not args.no_duplicate_check:
+        duplicate = store_mod.find_recent_duplicate(
+            store_mod.load_all(store_path, passphrase=passphrase), text
+        )
+        if duplicate is not None:
+            stamp = duplicate.get("recorded_at") or duplicate.get("timestamp", "")
+            print(
+                f"warning: duplicate of {duplicate['id']} saved at {stamp} ({_format_age(stamp)})",
+                file=sys.stderr,
+            )
     try:
         record = store_mod.append(
             store_path,
@@ -429,7 +460,8 @@ def cmd_recall(args) -> int:
     if args.session:
         records = [r for r in records if r.get("session") == args.session]
     if args.tag:
-        records = [r for r in records if args.tag.lower() in r.get("tags", [])]
+        tag = args.tag.strip().lower()
+        records = [r for r in records if tag in {t.lower() for t in r.get("tags", [])}]
     records = summary_mod.filter_by_tags(records, args.tags)
     if args.days is not None:
         records = summary_mod.recent_records(records, args.days)
@@ -470,7 +502,8 @@ def cmd_list(args) -> int:
     if args.session:
         records = [r for r in records if r.get("session") == args.session]
     if args.tag:
-        records = [r for r in records if args.tag.lower() in r.get("tags", [])]
+        tag = args.tag.strip().lower()
+        records = [r for r in records if tag in {t.lower() for t in r.get("tags", [])}]
     records = summary_mod.filter_by_tags(records, args.tags)
     if args.days is not None:
         records = summary_mod.recent_records(records, args.days)
@@ -505,7 +538,7 @@ def cmd_count(args) -> int:
     if args.session:
         records = [r for r in records if r.get("session") == args.session]
     if args.tag:
-        tag = args.tag.lower()
+        tag = args.tag.strip().lower()
         records = [r for r in records if tag in {t.lower() for t in r.get("tags", [])}]
     if args.days is not None:
         records = summary_mod.recent_records(records, args.days)
@@ -560,7 +593,8 @@ def cmd_export(args) -> int:
     if args.session:
         records = [r for r in records if r.get("session") == args.session]
     if args.tag:
-        records = [r for r in records if args.tag.lower() in r.get("tags", [])]
+        tag = args.tag.strip().lower()
+        records = [r for r in records if tag in {t.lower() for t in r.get("tags", [])}]
     records = summary_mod.filter_by_tags(records, args.tags)
     if args.days is not None:
         records = summary_mod.recent_records(records, args.days)
@@ -697,6 +731,31 @@ def cmd_show(args) -> int:
     if getattr(args, "format", "json") == "text":
         print(record.get("text", ""))
         return 0
+    _print_json(record)
+    return 0
+
+
+def cmd_edit(args) -> int:
+    store_path = _store_path(args)
+    passphrase = _passphrase_for(store_path)
+    if args.text is None and args.tags is None:
+        print("error: edit requires --text and/or --tags", file=sys.stderr)
+        return 2
+    try:
+        record = store_mod.update(
+            store_path,
+            args.record_id,
+            text=args.text,
+            tags=args.tags.split(",") if args.tags is not None else None,
+            passphrase=passphrase,
+        )
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if record is None:
+        print(f"error: no unique note with id {args.record_id!r}", file=sys.stderr)
+        return 2
+    _maybe_commit_store(store_path, f"edit {record['id']}: {_short_text(record['text'])}")
     _print_json(record)
     return 0
 
@@ -1123,6 +1182,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--stdin", action="store_true", help="Read the note text from stdin instead of an argument."
     )
     p.add_argument(
+        "--no-duplicate-check",
+        action="store_true",
+        help="Skip the warning when the same text was saved in the last 24 hours.",
+    )
+    p.add_argument(
         "--date", default=None, help="Backdate the note, ISO 8601 timestamp (default: now)."
     )
     p.add_argument(
@@ -1296,6 +1360,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Print the full record as JSON (default) or just the note text.",
     )
     p.set_defaults(func=cmd_show)
+
+    p = sub.add_parser("edit", help="Update a note by id.")
+    p.add_argument("record_id", help="Note ID or unique ID prefix.")
+    p.add_argument("--text", default=None, help="New note text.")
+    p.add_argument("--tags", default=None, help="New tags, comma-separated (replaces old tags).")
+    p.set_defaults(func=cmd_edit)
 
     p = sub.add_parser("forget", help="Delete a note by id or bulk-delete with --before.")
     p.add_argument("record_id", nargs="?", default=None)

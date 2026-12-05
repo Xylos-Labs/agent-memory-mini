@@ -298,6 +298,46 @@ def test_cli_remember_recall_forget(tmp_path):
     assert json.loads(r.stdout) == []
 
 
+def test_cli_remember_duplicate_warns_but_still_saves(tmp_path):
+    first = _run(tmp_path, "remember", "fixed login bug", "--tags", "bug,auth")
+    assert first.returncode == 0, first.stderr
+    record = json.loads(first.stdout)
+    second = _run(tmp_path, "remember", "  Fixed Login Bug  ", "--tags", "bug")
+    assert second.returncode == 0, second.stderr
+    assert f"warning: duplicate of {record['id']}" in second.stderr
+    assert record["recorded_at"] in second.stderr
+    assert json.loads(_run(tmp_path, "count").stdout)["count"] == 2
+
+
+def test_cli_remember_different_text_has_no_duplicate_warning(tmp_path):
+    _run(tmp_path, "remember", "fixed login bug")
+    r = _run(tmp_path, "remember", "fixed logout bug")
+    assert r.returncode == 0, r.stderr
+    assert "duplicate" not in r.stderr
+
+
+def test_cli_remember_duplicate_older_than_24h_has_no_warning(tmp_path):
+    r = _run(tmp_path, "remember", "fixed login bug")
+    assert r.returncode == 0, r.stderr
+    store_file = tmp_path / "memory.jsonl"
+    record = json.loads(store_file.read_text(encoding="utf-8").strip())
+    old = (datetime.now(timezone.utc) - timedelta(hours=25)).isoformat()
+    record["recorded_at"] = old
+    record["timestamp"] = old
+    store_file.write_text(json.dumps(record) + "\n", encoding="utf-8")
+    r = _run(tmp_path, "remember", "fixed login bug")
+    assert r.returncode == 0, r.stderr
+    assert "duplicate" not in r.stderr
+
+
+def test_cli_remember_no_duplicate_check_skips_warning(tmp_path):
+    _run(tmp_path, "remember", "fixed login bug")
+    r = _run(tmp_path, "remember", "fixed login bug", "--no-duplicate-check")
+    assert r.returncode == 0, r.stderr
+    assert "duplicate" not in r.stderr
+    assert json.loads(_run(tmp_path, "count").stdout)["count"] == 2
+
+
 def test_cli_remember_empty_fails(tmp_path):
     r = _run(tmp_path, "remember", "   ")
     assert r.returncode == 2
@@ -342,6 +382,62 @@ def test_cli_forget_dry_run_missing_id_fails(tmp_path):
     r = _run(tmp_path, "forget", "nope1234", "--dry-run")
     assert r.returncode == 2
     assert "no unique note with id 'nope1234'" in r.stderr
+
+
+def test_cli_edit_text_keeps_id_and_timestamp(tmp_path):
+    saved = _run(tmp_path, "remember", "fixed login bug", "--tags", "bug")
+    assert saved.returncode == 0, saved.stderr
+    record = json.loads(saved.stdout)
+    r = _run(tmp_path, "edit", record["id"], "--text", "fixed login bug properly")
+    assert r.returncode == 0, r.stderr
+    updated = json.loads(r.stdout)
+    assert updated["id"] == record["id"]
+    assert updated["timestamp"] == record["timestamp"]
+    assert updated["text"] == "fixed login bug properly"
+    assert updated["tags"] == ["bug"]
+    assert json.loads(_run(tmp_path, "show", record["id"]).stdout) == updated
+
+
+def test_cli_edit_tags_by_unique_prefix(tmp_path):
+    saved = _run(tmp_path, "remember", "fixed login bug", "--tags", "bug")
+    assert saved.returncode == 0, saved.stderr
+    record = json.loads(saved.stdout)
+    r = _run(tmp_path, "edit", record["id"][:4], "--tags", "Auth, Fixed")
+    assert r.returncode == 0, r.stderr
+    updated = json.loads(r.stdout)
+    assert updated["id"] == record["id"]
+    assert updated["timestamp"] == record["timestamp"]
+    assert updated["text"] == "fixed login bug"
+    assert updated["tags"] == ["auth", "fixed"]
+
+
+def test_cli_edit_unknown_id_fails(tmp_path):
+    saved = _run(tmp_path, "remember", "fixed login bug")
+    assert saved.returncode == 0, saved.stderr
+    before = (tmp_path / "memory.jsonl").read_bytes()
+    r = _run(tmp_path, "edit", "deadbeef", "--text", "new text")
+    assert r.returncode == 2
+    assert r.stdout == ""
+    assert "no unique note with id 'deadbeef'" in r.stderr
+    assert (tmp_path / "memory.jsonl").read_bytes() == before
+
+
+def test_cli_edit_requires_text_or_tags(tmp_path):
+    saved = _run(tmp_path, "remember", "fixed login bug")
+    assert saved.returncode == 0, saved.stderr
+    record = json.loads(saved.stdout)
+    r = _run(tmp_path, "edit", record["id"])
+    assert r.returncode == 2
+    assert "edit requires --text and/or --tags" in r.stderr
+
+
+def test_cli_edit_empty_text_fails(tmp_path):
+    saved = _run(tmp_path, "remember", "fixed login bug")
+    assert saved.returncode == 0, saved.stderr
+    record = json.loads(saved.stdout)
+    r = _run(tmp_path, "edit", record["id"], "--text", "   ")
+    assert r.returncode == 2
+    assert "empty" in r.stderr
 
 
 def test_cli_remember_date_backdates_note(tmp_path):
@@ -640,6 +736,36 @@ def test_cli_recall_tag_filter(tmp_path):
     r = _run(tmp_path, "recall", "login", "--tag", "bug")
     out = json.loads(r.stdout)
     assert len(out) == 1 and "bug" in out[0]["tags"]
+
+
+def test_cli_remember_normalizes_tags(tmp_path):
+    saved = _run(tmp_path, "remember", "fixed login bug", "--tags", " Bug , AUTH ,bug, , ")
+    assert saved.returncode == 0, saved.stderr
+    assert json.loads(saved.stdout)["tags"] == ["auth", "bug"]
+    listed = _run(tmp_path, "list")
+    assert listed.returncode == 0, listed.stderr
+    assert json.loads(listed.stdout)[0]["tags"] == ["auth", "bug"]
+
+
+def test_cli_tag_filter_matches_legacy_mixed_case_tags(tmp_path):
+    store = tmp_path / "memory.jsonl"
+    note = {
+        "id": "a1b2c3d4",
+        "timestamp": "2026-11-29T11:30:00+00:00",
+        "recorded_at": "2026-11-29T11:30:00+00:00",
+        "session": "default",
+        "text": "old login bug",
+        "tags": ["Bug", " Auth "],
+    }
+    store.write_text(json.dumps(note) + "\n", encoding="utf-8")
+    recalled = _run(tmp_path, "recall", "login", "--tag", " Bug ")
+    assert recalled.returncode == 0, recalled.stderr
+    out = json.loads(recalled.stdout)
+    assert [row["text"] for row in out] == ["old login bug"]
+    assert out[0]["tags"] == ["auth", "bug"]
+    counted = _run(tmp_path, "tags")
+    assert counted.returncode == 0, counted.stderr
+    assert json.loads(counted.stdout) == {"auth": 1, "bug": 1}
 
 
 def test_cli_list_tags_requires_all_tags(tmp_path):

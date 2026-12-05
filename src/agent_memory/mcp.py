@@ -103,7 +103,8 @@ def _apply_filters(records, args):
         records = [r for r in records if r.get("session") == session]
     tag = _as_str(args.get("tag"), "--tag")
     if tag is not None:
-        records = [r for r in records if tag.lower() in {t.lower() for t in r.get("tags", [])}]
+        tag = tag.strip().lower()
+        records = [r for r in records if tag in {t.lower() for t in r.get("tags", [])}]
     if args.get("tags") is not None:
         records = summary_mod.filter_by_tags(records, ",".join(_as_tags(args.get("tags"))))
     return records
