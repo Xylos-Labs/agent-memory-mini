@@ -254,6 +254,46 @@ def test_cli_remember_recall_forget(tmp_path):
     assert json.loads(r.stdout) == []
 
 
+def test_cli_remember_duplicate_warns_but_still_saves(tmp_path):
+    first = _run(tmp_path, "remember", "fixed login bug", "--tags", "bug,auth")
+    assert first.returncode == 0, first.stderr
+    record = json.loads(first.stdout)
+    second = _run(tmp_path, "remember", "  Fixed Login Bug  ", "--tags", "bug")
+    assert second.returncode == 0, second.stderr
+    assert f"warning: duplicate of {record['id']}" in second.stderr
+    assert record["recorded_at"] in second.stderr
+    assert json.loads(_run(tmp_path, "count").stdout)["count"] == 2
+
+
+def test_cli_remember_different_text_has_no_duplicate_warning(tmp_path):
+    _run(tmp_path, "remember", "fixed login bug")
+    r = _run(tmp_path, "remember", "fixed logout bug")
+    assert r.returncode == 0, r.stderr
+    assert "duplicate" not in r.stderr
+
+
+def test_cli_remember_duplicate_older_than_24h_has_no_warning(tmp_path):
+    r = _run(tmp_path, "remember", "fixed login bug")
+    assert r.returncode == 0, r.stderr
+    store_file = tmp_path / "memory.jsonl"
+    record = json.loads(store_file.read_text(encoding="utf-8").strip())
+    old = (datetime.now(timezone.utc) - timedelta(hours=25)).isoformat()
+    record["recorded_at"] = old
+    record["timestamp"] = old
+    store_file.write_text(json.dumps(record) + "\n", encoding="utf-8")
+    r = _run(tmp_path, "remember", "fixed login bug")
+    assert r.returncode == 0, r.stderr
+    assert "duplicate" not in r.stderr
+
+
+def test_cli_remember_no_duplicate_check_skips_warning(tmp_path):
+    _run(tmp_path, "remember", "fixed login bug")
+    r = _run(tmp_path, "remember", "fixed login bug", "--no-duplicate-check")
+    assert r.returncode == 0, r.stderr
+    assert "duplicate" not in r.stderr
+    assert json.loads(_run(tmp_path, "count").stdout)["count"] == 2
+
+
 def test_cli_remember_empty_fails(tmp_path):
     r = _run(tmp_path, "remember", "   ")
     assert r.returncode == 2

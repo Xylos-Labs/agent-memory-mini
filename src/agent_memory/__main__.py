@@ -190,6 +190,26 @@ def _parse_moment(value: str, flag: str) -> str | None:
     return moment.isoformat()
 
 
+def _format_age(stamp: str) -> str:
+    """Human age of an ISO 8601 timestamp, e.g. "just now" or "2 hours ago"."""
+    try:
+        when = datetime.fromisoformat(stamp)
+    except ValueError:
+        return stamp
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    seconds = (datetime.now(timezone.utc) - when).total_seconds()
+    if seconds < 60:
+        return "just now"
+    minutes = int(seconds // 60)
+    if minutes < 60:
+        unit = "minute" if minutes == 1 else "minutes"
+        return f"{minutes} {unit} ago"
+    hours = minutes // 60
+    unit = "hour" if hours == 1 else "hours"
+    return f"{hours} {unit} ago"
+
+
 def cmd_remember(args) -> int:
     store_path = _store_path(args)
     passphrase = _passphrase_for(store_path)
@@ -237,6 +257,16 @@ def cmd_remember(args) -> int:
             print(f"error: no unique note with id {args.supersedes!r}", file=sys.stderr)
             return 2
         supersedes = target["id"]
+    if not args.no_duplicate_check:
+        duplicate = store_mod.find_recent_duplicate(
+            store_mod.load_all(store_path, passphrase=passphrase), text
+        )
+        if duplicate is not None:
+            stamp = duplicate.get("recorded_at") or duplicate.get("timestamp", "")
+            print(
+                f"warning: duplicate of {duplicate['id']} saved at {stamp} ({_format_age(stamp)})",
+                file=sys.stderr,
+            )
     try:
         record = store_mod.append(
             store_path,
@@ -1031,6 +1061,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--session", default="default")
     p.add_argument(
         "--stdin", action="store_true", help="Read the note text from stdin instead of an argument."
+    )
+    p.add_argument(
+        "--no-duplicate-check",
+        action="store_true",
+        help="Skip the warning when the same text was saved in the last 24 hours.",
     )
     p.add_argument(
         "--date", default=None, help="Backdate the note, ISO 8601 timestamp (default: now)."

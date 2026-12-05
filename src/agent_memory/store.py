@@ -83,6 +83,50 @@ def load_all(store_path: Path, passphrase: str | None = None) -> list:
     return _parse_jsonl(text)
 
 
+def _parse_timestamp(value) -> datetime | None:
+    """Parse an ISO 8601 timestamp into an aware datetime, or None."""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+DUPLICATE_WINDOW_HOURS = 24
+
+
+def find_recent_duplicate(records: list, text: str, hours: int = DUPLICATE_WINDOW_HOURS, now=None):
+    """Return the most recent record with the same text, or None.
+
+    The comparison is exact text, case-insensitive, after trimming, and
+    only records saved (``recorded_at``, falling back to ``timestamp``)
+    within the last *hours* hours count. Used by ``remember`` to warn
+    about a copy-paste repeat without blocking it.
+    """
+    target = (text or "").strip().casefold()
+    if not target:
+        return None
+    moment = now or datetime.now(timezone.utc)
+    best = None
+    best_when = None
+    for record in records:
+        if (record.get("text") or "").strip().casefold() != target:
+            continue
+        when = _parse_timestamp(record.get("recorded_at") or record.get("timestamp"))
+        if when is None:
+            continue
+        age_seconds = (moment - when).total_seconds()
+        if age_seconds < 0 or age_seconds > hours * 3600:
+            continue
+        if best_when is None or when > best_when:
+            best, best_when = record, when
+    return best
+
+
 def initialize(store_path: Path, passphrase: str | None = None) -> None:
     """Create the store directory and empty file if they are missing.
 
