@@ -68,19 +68,81 @@ def _new_id() -> str:
     return secrets.token_hex(4)
 
 
+def normalize_tags(tags) -> list:
+    """Lowercase, strip, dedupe and sort tags; drop empties and non-strings.
+
+    This is the one place tag normalization lives: every write path and
+    every read path goes through it, so a tag is stored once no matter
+    how it was typed ("Bug", " bug ", "BUG" all become "bug").
+    """
+    return sorted({t.strip().lower() for t in (tags or []) if isinstance(t, str) and t.strip()})
+
+
 def load_all(store_path: Path, passphrase: str | None = None) -> list:
     """Return all records in file order. Missing file means no records.
 
     An encrypted store needs its passphrase: without one this raises
     EncryptedStoreError, with a wrong one crypto.DecryptionError.
     A passphrase is ignored for a plain store.
+
+    Tags on every record are normalized on the way out, so notes stored
+    before normalization (mixed case, surrounding spaces, duplicates)
+    come back in the same canonical form as new notes.
     """
     text = _read_text(store_path)
     if crypto_mod.is_encrypted_text(text):
         if passphrase is None:
             raise EncryptedStoreError("store is encrypted; a passphrase is required")
         text = crypto_mod.decrypt_text(text.strip().splitlines()[0], passphrase)
-    return _parse_jsonl(text)
+    records = _parse_jsonl(text)
+    for record in records:
+        if isinstance(record.get("tags"), list):
+            record["tags"] = normalize_tags(record["tags"])
+    return records
+
+
+def _parse_timestamp(value) -> datetime | None:
+    """Parse an ISO 8601 timestamp into an aware datetime, or None."""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+DUPLICATE_WINDOW_HOURS = 24
+
+
+def find_recent_duplicate(records: list, text: str, hours: int = DUPLICATE_WINDOW_HOURS, now=None):
+    """Return the most recent record with the same text, or None.
+
+    The comparison is exact text, case-insensitive, after trimming, and
+    only records saved (``recorded_at``, falling back to ``timestamp``)
+    within the last *hours* hours count. Used by ``remember`` to warn
+    about a copy-paste repeat without blocking it.
+    """
+    target = (text or "").strip().casefold()
+    if not target:
+        return None
+    moment = now or datetime.now(timezone.utc)
+    best = None
+    best_when = None
+    for record in records:
+        if (record.get("text") or "").strip().casefold() != target:
+            continue
+        when = _parse_timestamp(record.get("recorded_at") or record.get("timestamp"))
+        if when is None:
+            continue
+        age_seconds = (moment - when).total_seconds()
+        if age_seconds < 0 or age_seconds > hours * 3600:
+            continue
+        if best_when is None or when > best_when:
+            best, best_when = record, when
+    return best
 
 
 def initialize(store_path: Path, passphrase: str | None = None) -> None:
@@ -121,7 +183,8 @@ def append(
     received, so `--date` (which only backdates `timestamp`) never changes
     it. Decision fields are stored only when supplied; `effective_from`
     defaults to `recorded_at` and `scope` defaults to "all" for a decision
-    note.
+    note. Tags are normalized (see normalize_tags): lowercased, stripped,
+    deduplicated and sorted, with empty tags dropped.
 
     An encrypted store is rewritten whole (decrypt, append, re-encrypt)
     instead of appending one line, so the file never holds a mix of plain
@@ -139,7 +202,7 @@ def append(
         "recorded_at": recorded_at,
         "session": session or "default",
         "text": text,
-        "tags": sorted({t.strip().lower() for t in (tags or []) if t.strip()}),
+        "tags": normalize_tags(tags),
     }
     if policy_key:
         record["policy_key"] = policy_key.strip()
@@ -184,6 +247,37 @@ def find(store_path: Path, record_id: str, passphrase: str | None = None) -> dic
     return records[index] if index is not None else None
 
 
+def update(
+    store_path: Path,
+    record_id: str,
+    text: str | None = None,
+    tags: list | None = None,
+    passphrase: str | None = None,
+) -> dict | None:
+    """Update a note by id or unique id prefix. Returns the updated record.
+
+    Only the supplied fields change: `text` and/or `tags` are replaced,
+    while the id, timestamp and every other field are kept. Returns None
+    when no unique note matches. Raises ValueError on empty text.
+    """
+    if not (record_id or "").strip():
+        return None
+    if text is not None and not text.strip():
+        raise ValueError("note text must not be empty")
+    records = load_all(store_path, passphrase=passphrase)
+    index = _find_record_index(records, record_id)
+    if index is None:
+        return None
+    record = dict(records[index])
+    if text is not None:
+        record["text"] = text.strip()
+    if tags is not None:
+        record["tags"] = sorted({t.strip().lower() for t in tags if t.strip()})
+    records[index] = record
+    write_all(store_path, records, passphrase=passphrase)
+    return record
+
+
 def delete(store_path: Path, record_id: str, passphrase: str | None = None) -> bool:
     """Delete by id or unique id prefix. Returns True if one was removed."""
     if not (record_id or "").strip():
@@ -201,6 +295,24 @@ def delete_by_session(store_path: Path, session: str, passphrase: str | None = N
     """Delete every record in *session*. Returns how many were removed."""
     records = load_all(store_path, passphrase=passphrase)
     keep = [r for r in records if r.get("session") != session]
+    deleted = len(records) - len(keep)
+    if deleted:
+      write_all(store_path, keep, passphrase=passphrase)
+  return deleted
+
+
+def delete_by_tag(store_path: Path, tag: str, passphrase: str | None = None) -> int:
+    """Delete every record carrying *tag*. Returns how many were removed.
+
+    Tags are stored lowercased and sorted by append, so matching is
+    case-insensitive and ignores surrounding whitespace. A missing or
+    empty store deletes nothing.
+    """
+    tag = (tag or "").strip().lower()
+    if not tag:
+        return 0
+    records = load_all(store_path, passphrase=passphrase)
+    keep = [r for r in records if tag not in [str(t).lower() for t in r.get("tags", [])]]
     deleted = len(records) - len(keep)
     if deleted:
         write_all(store_path, keep, passphrase=passphrase)

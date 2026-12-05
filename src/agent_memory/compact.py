@@ -12,6 +12,7 @@ from collections import Counter
 from datetime import date
 from pathlib import Path
 
+from . import store as store_mod
 from . import summary as summary_mod
 
 UNTAGGED_GROUP = "(untagged)"
@@ -39,7 +40,14 @@ def group_records(records: list, group_by: str) -> dict[str, list]:
     groups: dict[str, list] = {}
     for record in records:
         if group_by == "tag":
-            tags = record.get("tags", []) or [UNTAGGED_GROUP]
+            # Normalize each tag (lowercase, strip) but keep the record's
+            # own tag order, so group order still follows first appearance.
+            tags = []
+            for raw in record.get("tags", []) or []:
+                tag = raw.strip().lower() if isinstance(raw, str) else ""
+                if tag and tag not in tags:
+                    tags.append(tag)
+            tags = tags or [UNTAGGED_GROUP]
             for tag in tags:
                 groups.setdefault(tag, []).append(record)
         else:
@@ -79,7 +87,9 @@ def plan_groups(records: list, before: date, group_by: str) -> list[dict]:
     """
     plans = []
     for name, notes in group_records(old_records(records, before), group_by).items():
-        tags = sorted({t for r in notes for t in r.get("tags", [])} | {"compacted"})
+        tags = sorted(
+            {t for r in notes for t in store_mod.normalize_tags(r.get("tags", []))} | {"compacted"}
+        )
         session = name if group_by == "session" else group_session(notes)
         plans.append(
             {
