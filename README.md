@@ -41,6 +41,15 @@ python -m agent_memory init --force --yes
 python -m agent_memory remember "fixed login bug" --tags bug,auth
 # {"id": "a1b2c3d4", "timestamp": "...", "session": "default",
 #  "text": "fixed login bug", "tags": ["auth", "bug"]}
+# Tags are normalized on remember: lowercased, stripped of surrounding
+# whitespace, deduplicated and sorted, so --tags " Bug , AUTH ,bug" stores ["auth", "bug"].
+
+# Saving the same text again within 24 hours prints a warning to stderr
+# with the existing note id and when it was saved, but the note is still
+# saved. Pass --no-duplicate-check to skip the warning. The comparison is
+# exact text, case-insensitive, after trimming.
+python -m agent_memory remember "fixed login bug" --tags bug
+# warning: duplicate of a1b2c3d4 saved at 2026-12-05T02:00:00+00:00 (2 hours ago)
 
 # Read one note back by id (full record as JSON), or just its text
 python -m agent_memory show a1b2c3d4
@@ -53,6 +62,10 @@ python -m agent_memory remember "login rollout" --date 2026-11-25 --tags auth --
 
 # Find it later by keyword (text + tags, best match first)
 python -m agent_memory recall "login bug"
+
+# A keyword of 3 or more letters also matches words it starts,
+# so "log" finds login, logout and logs; "lo" matches nothing
+python -m agent_memory recall "log"
 
 # Match a phrase in note text, ignoring case (newest match first)
 python -m agent_memory recall --exact "login bug"
@@ -104,6 +117,9 @@ python -m agent_memory export --after 2026-11-01 --before 2026-11-30 --out novem
 # Preserve record fields, including the tags array, as JSON Lines
 python -m agent_memory export --format jsonl --out notes.jsonl
 
+# Import notes back from a JSONL file (ids are regenerated, invalid lines are skipped)
+python -m agent_memory import notes.jsonl
+
 # Export a JSON array, or filter exported notes by tag
 python -m agent_memory export --format json --out notes.json
 python -m agent_memory export --tag auth --out auth-tagged.csv
@@ -125,6 +141,10 @@ python -m agent_memory summary --session auth
 # Print the result on one line for scripts (also available on recall and list)
 python -m agent_memory summary --json
 
+# Print the same counts as Markdown headings and bullet lists, for pasting
+# into a README, issue, or daily note
+python -m agent_memory summary --format markdown
+
 # Show only the top three tags
 python -m agent_memory summary --top 3
 
@@ -142,6 +162,10 @@ python -m agent_memory forget a1b2 --dry-run
 
 # Delete by id (or unique prefix)
 python -m agent_memory forget a1b2c3d4
+
+# Update a note's text and/or tags by id (or unique prefix); id and timestamp are kept
+python -m agent_memory edit a1b2c3d4 --text "fixed login bug properly"
+python -m agent_memory edit a1b2 --tags bug,auth
 
 # Preview compacting notes dated before a date (changes nothing)
 python -m agent_memory compact --before 2026-01-01 --dry-run
@@ -239,7 +263,7 @@ The repo lives in the store's directory (`.agent-memory/` for the default store)
 
 ## How it works
 
-**Store.** Default `.agent-memory/memory.jsonl` in the current directory. Override with `--store PATH` or `AGENT_MEMORY_STORE`. Each record has `id`, `timestamp`, `session`, `text`, `tags`. See [STORE.md](STORE.md) for the full file format. `init --force` without `--yes` only previews how many notes would be cleared; add `--yes` to clear them. Plain `init` never deletes notes. With `init --git`, the store is git-backed: the repo lives in the store directory, every write commits, and `sync` pulls and pushes it (see Git-backed sync).
+**Store.** Default `.agent-memory/memory.jsonl` in the current directory. Override with `--store PATH`, `AGENT_MEMORY_STORE`, a workspace, or the config file (see below). Each record has `id`, `timestamp`, `session`, `text`, `tags`. See [STORE.md](STORE.md) for the full file format. `init --force` without `--yes` only previews how many notes would be cleared; add `--yes` to clear them. Plain `init` never deletes notes. With `init --git`, the store is git-backed: the repo lives in the store directory, every write commits, and `sync` pulls and pushes it (see Git-backed sync).
 ## Workspaces
 
 One store per project, without passing `--store` every time:
@@ -261,6 +285,19 @@ Workspace config lives in a small JSON file, `~/.config/agent-memory/workspaces.
 ```
 
 Precedence for which store a command uses: `--store PATH` first, then `AGENT_MEMORY_STORE`, then the current workspace, then the default path.
+
+## Config file
+
+Set the default store and session once, instead of repeating `--store` and `--session` on every command. Create `.agent-memory/config.json` in the project directory:
+
+```json
+{"store": ".agent-memory/memory.jsonl", "session": "work"}
+```
+
+A global config file, `~/.config/agent-memory/config.json`, works the same way when there is no project-local one; the project-local file wins per key when both exist, so a local `session` can sit on top of a global `store`. Point at a different config file with `AGENT_MEMORY_CONFIG`. Either key may be left out, and a missing config file means the defaults are unchanged.
+
+Precedence for the store: `--store PATH` first, then `AGENT_MEMORY_STORE`, then the current workspace, then the config file, then the default path (`.agent-memory/memory.jsonl`). For the session, `--session` beats the config file, which beats the built-in default (`default` for `remember`, no filter for the commands that filter by session). A config file that is not valid JSON, or whose `store` or `session` is not a non-empty string, fails with a clear error and exit code 2.
+
 ## Terminal UI
 
 Browse notes interactively instead of re-running one-shot commands:
@@ -282,13 +319,13 @@ It uses the same store as the CLI: pass `--store PATH` before `tui`, or set `AGE
 
 ## How it works
 
-**Store.** Default `.agent-memory/memory.jsonl` in the current directory. Override with `--store PATH`, `AGENT_MEMORY_STORE`, or a workspace (see above). Each record has `id`, `timestamp`, `session`, `text`, `tags`. See [STORE.md](STORE.md) for the full file format. `init --force` without `--yes` only previews how many notes would be cleared; add `--yes` to clear them. Plain `init` never deletes notes.
+**Store.** Default `.agent-memory/memory.jsonl` in the current directory. Override with `--store PATH`, `AGENT_MEMORY_STORE`, a workspace, or the config file (see above). Each record has `id`, `timestamp`, `session`, `text`, `tags`. See [STORE.md](STORE.md) for the full file format. `init --force` without `--yes` only previews how many notes would be cleared; add `--yes` to clear them. Plain `init` never deletes notes.
 
 **List date range.** `--after` and `--before` include their boundary dates, using each note's UTC day. Use either flag alone or both together; they combine with the other filters before `--limit` and `--reverse`.
 
-**Recall.** By default, score is how many query words appear in the text or tags, plus a recency bonus, so a recent note can outrank an older note with an equal keyword score; ties break newest first. With `--exact`, the whole query must appear in the note text, ignoring case but preserving punctuation and whitespace. Tags do not count as phrase matches. Exact matches have equal scores and appear newest first with either `--sort` mode; an empty query lists newest notes. With `--fuzzy`, each query word scores 1 when it matches a word in the text or tags exactly or with a small typo (one edit, or two edits for words of 6 or more letters, where an insert, delete, substitute or swapped pair of letters each count as one edit; words shorter than 3 letters must match exactly). With `--regex`, the query is a regular expression searched over note text only, ignoring case; tags do not count, matches have equal scores and appear newest first, and an invalid pattern fails with a clear error and exit code 2. `--exact`, `--fuzzy` and `--regex` cannot be combined. All existing filters and `--limit` still apply. No embeddings, no LLM, so results are explainable and offline.
+**Recall.** By default, score is how many query words appear in the text or tags, plus a recency bonus, so a recent note can outrank an older note with an equal keyword score; ties break newest first. A query word of 3 or more letters also matches a word it starts, so `log` finds `login`, `logout` and `logs`, while a shorter word such as `lo` must match exactly; at an equal score an exact match ranks above a prefix match. With `--exact`, the whole query must appear in the note text, ignoring case but preserving punctuation and whitespace. Tags do not count as phrase matches. Exact matches have equal scores and appear newest first with either `--sort` mode; an empty query lists newest notes. With `--fuzzy`, each query word scores 1 when it matches a word in the text or tags exactly or with a small typo (one edit, or two edits for words of 6 or more letters, where an insert, delete, substitute or swapped pair of letters each count as one edit; words shorter than 3 letters must match exactly). With `--regex`, the query is a regular expression searched over note text only, ignoring case; tags do not count, matches have equal scores and appear newest first, and an invalid pattern fails with a clear error and exit code 2. `--exact`, `--fuzzy` and `--regex` cannot be combined. All existing filters and `--limit` still apply. No embeddings, no LLM, so results are explainable and offline.
 
-**Summary.** Counts by tag, by session and by UTC day for the last N days (default 7), plus the 5 newest notes. It never invents content.
+**Summary.** Counts by tag, by session and by UTC day for the last N days (default 7), plus the 5 newest notes. It never invents content. With `--format markdown` the same counts print as Markdown headings and bullet lists instead of JSON.
 
 **Compact.** `compact --before DATE` summarises notes dated strictly before the date (a note dated on the date itself is kept) into one extractive summary note per session, or per tag with `--group-by tag`. Each summary note lists the note texts it covers and records their ids in its text and in a `compacted_from` field, and it carries the `compacted` tag. The originals are copied to an archive file next to the store (`memory.archive.jsonl` for the default store) and stay in the live store unless `--delete-originals` is passed, so nothing is lost either way. `--dry-run` prints what would be compacted and changes nothing.
 

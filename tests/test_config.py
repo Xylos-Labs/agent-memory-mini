@@ -1,0 +1,266 @@
+"""Config file tests: unit tests for the loader plus CLI subprocess tests.
+
+The CLI tests never pass --store, run with cwd=tmp_path, point
+AGENT_MEMORY_WORKSPACES at a temp file so the real workspace config is
+never touched, and point HOME at a temp directory so the global config
+(~/.config/agent-memory/config.json) is isolated too.
+"""
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from agent_memory.__main__ import config_file_paths, load_config_file
+
+
+def _run_cfg(tmp_path, *args, extra_env=None):
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    env = dict(os.environ)
+    env["AGENT_MEMORY_WORKSPACES"] = str(tmp_path / "workspaces.json")
+    env["HOME"] = str(home)
+    env["USERPROFILE"] = str(home)
+    env.pop("AGENT_MEMORY_STORE", None)
+    env.pop("AGENT_MEMORY_CONFIG", None)
+    if extra_env:
+        env.update(extra_env)
+    if "COVERAGE_PROCESS_START" in env:
+        env["COVERAGE_FILE"] = str(Path(__file__).resolve().parent.parent / ".coverage")
+    return subprocess.run(
+        [sys.executable, "-m", "agent_memory", *args],
+        capture_output=True,
+        text=True,
+        cwd=str(tmp_path),
+        env=env,
+        check=False,
+    )
+
+
+def _write_local_config(tmp_path, data):
+    config_dir = tmp_path / ".agent-memory"
+    config_dir.mkdir(parents=True, exist_ok=True)
+    (config_dir / "config.json").write_text(json.dumps(data), encoding="utf-8")
+
+
+def _write_global_config(tmp_path, data):
+    config_dir = tmp_path / "home" / ".config" / "agent-memory"
+    config_dir.mkdir(parents=True, exist_ok=True)
+    (config_dir / "config.json").write_text(json.dumps(data), encoding="utf-8")
+
+
+# --- unit tests: config file loader ---
+
+
+def test_load_missing_config_returns_defaults(tmp_path):
+    assert load_config_file([tmp_path / "config.json"]) == {
+        "store": None,
+        "session": None,
+    }
+
+
+def test_load_config_reads_store_and_session(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text(
+        json.dumps({"store": "custom/memory.jsonl", "session": "work"}),
+        encoding="utf-8",
+    )
+    assert load_config_file([path]) == {
+        "store": "custom/memory.jsonl",
+        "session": "work",
+    }
+
+
+def test_load_config_ignores_unknown_keys(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"session": "work", "future": True}), encoding="utf-8")
+    assert load_config_file([path]) == {"store": None, "session": "work"}
+
+
+def test_load_config_local_beats_global_per_key(tmp_path):
+    global_path = tmp_path / "global.json"
+    global_path.write_text(
+        json.dumps({"store": "global/memory.jsonl", "session": "global"}),
+        encoding="utf-8",
+    )
+    local_path = tmp_path / "local.json"
+    local_path.write_text(json.dumps({"session": "work"}), encoding="utf-8")
+    # First path wins per key: local session, global store.
+    assert load_config_file([local_path, global_path]) == {
+        "store": "global/memory.jsonl",
+        "session": "work",
+    }
+
+
+def test_load_config_invalid_json_raises(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text("{not json", encoding="utf-8")
+    with pytest.raises(ValueError, match="not valid JSON"):
+        load_config_file([path])
+
+
+def test_load_config_non_object_raises(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text('["store"]', encoding="utf-8")
+    with pytest.raises(ValueError, match="must contain a JSON object"):
+        load_config_file([path])
+
+
+@pytest.mark.parametrize("bad", [42, "", "   "])
+def test_load_config_invalid_store_raises(tmp_path, bad):
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"store": bad}), encoding="utf-8")
+    with pytest.raises(ValueError, match="invalid 'store'"):
+        load_config_file([path])
+
+
+@pytest.mark.parametrize("bad", [42, ""])
+def test_load_config_invalid_session_raises(tmp_path, bad):
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"session": bad}), encoding="utf-8")
+    with pytest.raises(ValueError, match="invalid 'session'"):
+        load_config_file([path])
+
+
+def test_config_file_paths_uses_env_override(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_MEMORY_CONFIG", str(tmp_path / "custom.json"))
+    assert config_file_paths() == [tmp_path / "custom.json"]
+
+
+def test_config_file_paths_default_local_then_global(tmp_path, monkeypatch):
+    monkeypatch.delenv("AGENT_MEMORY_CONFIG", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    assert config_file_paths() == [
+        Path(".agent-memory") / "config.json",
+        tmp_path / ".config" / "agent-memory" / "config.json",
+    ]
+
+
+# --- CLI tests: config file behaviour ---
+
+
+def test_cli_missing_config_means_defaults(tmp_path):
+    result = _run_cfg(tmp_path, "remember", "a default note")
+    assert result.returncode == 0, result.stderr
+    saved = json.loads(result.stdout)
+    assert saved["session"] == "default"
+    assert (tmp_path / ".agent-memory" / "memory.jsonl").exists()
+
+
+def test_cli_config_sets_default_store_and_session(tmp_path):
+    _write_local_config(tmp_path, {"store": "custom/memory.jsonl", "session": "work"})
+    result = _run_cfg(tmp_path, "remember", "project note")
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["session"] == "work"
+    assert (tmp_path / "custom" / "memory.jsonl").exists()
+    assert not (tmp_path / ".agent-memory" / "memory.jsonl").exists()
+
+    result = _run_cfg(tmp_path, "list")
+    assert result.returncode == 0, result.stderr
+    assert [note["text"] for note in json.loads(result.stdout)] == ["project note"]
+
+
+def test_cli_config_session_filters_recall_and_list(tmp_path):
+    _write_local_config(tmp_path, {"session": "work"})
+    assert _run_cfg(tmp_path, "remember", "work note").returncode == 0
+    assert _run_cfg(tmp_path, "remember", "home note", "--session", "home").returncode == 0
+
+    result = _run_cfg(tmp_path, "recall", "note")
+    assert result.returncode == 0, result.stderr
+    assert [note["text"] for note in json.loads(result.stdout)] == ["work note"]
+
+    result = _run_cfg(tmp_path, "list")
+    assert result.returncode == 0, result.stderr
+    assert [note["text"] for note in json.loads(result.stdout)] == ["work note"]
+
+
+def test_cli_store_flag_beats_config(tmp_path):
+    _write_local_config(tmp_path, {"store": "custom/memory.jsonl", "session": "work"})
+    other = tmp_path / "other.jsonl"
+    result = _run_cfg(tmp_path, "--store", str(other), "remember", "flag note")
+    assert result.returncode == 0, result.stderr
+    assert other.exists()
+    assert not (tmp_path / "custom" / "memory.jsonl").exists()
+
+
+def test_cli_env_store_beats_config(tmp_path):
+    _write_local_config(tmp_path, {"store": "custom/memory.jsonl", "session": "work"})
+    other = tmp_path / "env.jsonl"
+    result = _run_cfg(
+        tmp_path, "remember", "env note", extra_env={"AGENT_MEMORY_STORE": str(other)}
+    )
+    assert result.returncode == 0, result.stderr
+    assert other.exists()
+    assert not (tmp_path / "custom" / "memory.jsonl").exists()
+
+
+def test_cli_session_flag_beats_config(tmp_path):
+    _write_local_config(tmp_path, {"session": "work"})
+    result = _run_cfg(tmp_path, "remember", "flag note", "--session", "home")
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["session"] == "home"
+
+    result = _run_cfg(tmp_path, "recall", "note", "--session", "home")
+    assert result.returncode == 0, result.stderr
+    assert [note["text"] for note in json.loads(result.stdout)] == ["flag note"]
+
+
+def test_cli_invalid_config_json_fails_with_exit_code_2(tmp_path):
+    config_dir = tmp_path / ".agent-memory"
+    config_dir.mkdir(parents=True, exist_ok=True)
+    (config_dir / "config.json").write_text("{not json", encoding="utf-8")
+    result = _run_cfg(tmp_path, "remember", "a note")
+    assert result.returncode == 2
+    assert "config file" in result.stderr
+    assert "not valid JSON" in result.stderr
+    assert result.stdout == ""
+
+
+def test_cli_invalid_global_config_json_fails(tmp_path):
+    config_dir = tmp_path / "home" / ".config" / "agent-memory"
+    config_dir.mkdir(parents=True, exist_ok=True)
+    config = config_dir / "config.json"
+    config.write_text("{broken", encoding="utf-8")
+    result = _run_cfg(tmp_path, "list")
+    assert result.returncode == 2
+    assert "config file" in result.stderr
+    assert "not valid JSON" in result.stderr
+
+
+def test_cli_global_config_used_when_no_local_config(tmp_path):
+    _write_global_config(tmp_path, {"store": "global/memory.jsonl", "session": "work"})
+    result = _run_cfg(tmp_path, "remember", "global note")
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["session"] == "work"
+    assert (tmp_path / "global" / "memory.jsonl").exists()
+
+
+def test_cli_local_config_beats_global_config(tmp_path):
+    _write_global_config(tmp_path, {"store": "global/memory.jsonl", "session": "global"})
+    _write_local_config(tmp_path, {"session": "work"})
+    result = _run_cfg(tmp_path, "remember", "local note")
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["session"] == "work"
+    # The global store still applies, since the local config sets no store.
+    assert (tmp_path / "global" / "memory.jsonl").exists()
+
+
+def test_cli_config_env_override(tmp_path):
+    custom = tmp_path / "custom-config.json"
+    custom.write_text(
+        json.dumps({"store": "custom/memory.jsonl", "session": "work"}),
+        encoding="utf-8",
+    )
+    result = _run_cfg(
+        tmp_path,
+        "remember",
+        "env config note",
+        extra_env={"AGENT_MEMORY_CONFIG": str(custom)},
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["session"] == "work"
+    assert (tmp_path / "custom" / "memory.jsonl").exists()
