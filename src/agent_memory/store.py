@@ -26,6 +26,7 @@ unlock attempt.
 
 import json
 import secrets
+import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -391,3 +392,14 @@ def decrypt_store(store_path: Path, passphrase: str) -> None:
         with store_path.open("w", encoding="utf-8") as f:
             for r in records:
                 f.write(json.dumps(r, ensure_ascii=False) + "\n")
+
+
+def backup(store_path: Path, now: datetime | None = None) -> Path:
+    """Copy *store_path* to a UTC timestamped backup in the same directory."""
+    if not store_path.is_file():
+        raise FileNotFoundError(store_path)
+    moment = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    stamp = moment.strftime("%Y-%m-%dT%H%M%S")
+    dest = store_path.parent / f"backup-{stamp}.jsonl"
+    shutil.copy2(store_path, dest)
+    return dest

@@ -1,4 +1,5 @@
 import json
+from datetime import datetime, timezone
 
 import pytest
 
@@ -274,3 +275,17 @@ def test_initialize_empty_file_with_passphrase_encrypts_it(tmp_path, fast_kdf):
     store_mod.initialize(p, passphrase=PASS)
     assert store_mod.is_encrypted(p)
     assert store_mod.load_all(p, passphrase=PASS) == []
+
+
+def test_backup_copies_store_with_utc_timestamp(tmp_path):
+    p = tmp_path / "memory.jsonl"
+    store_mod.append(p, "keep this note", tags=["backup"])
+    fixed_now = datetime(2026, 11, 29, 11, 30, 0, tzinfo=timezone.utc)
+    dest = store_mod.backup(p, now=fixed_now)
+    assert dest == tmp_path / "backup-2026-11-29T113000.jsonl"
+    assert dest.read_bytes() == p.read_bytes()
+
+
+def test_backup_missing_store_raises(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        store_mod.backup(tmp_path / "missing.jsonl")

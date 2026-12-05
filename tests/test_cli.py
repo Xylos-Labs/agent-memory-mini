@@ -3,11 +3,13 @@
 import argparse
 import csv
 import json
+import re
 import shlex
 import shutil
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 
@@ -241,6 +243,32 @@ def test_cli_init_is_idempotent_without_losing_data(tmp_path):
     assert second.returncode == 0, second.stderr
     assert second.stdout.strip() == f"Store ready at {store}"
     assert store.read_bytes() == content
+
+
+def test_cli_backup_copies_exact_store_contents(tmp_path):
+    store = tmp_path / "memory.jsonl"
+    saved = _run(tmp_path, "remember", "keep this note", "--tags", "ops")
+    assert saved.returncode == 0, saved.stderr
+    expected = store.read_bytes()
+
+    result = _run(tmp_path, "backup")
+
+    assert result.returncode == 0, result.stderr
+    line = result.stdout.strip()
+    assert line.startswith("Backed up to ")
+    backup_path = Path(line.removeprefix("Backed up to "))
+    assert backup_path.parent == tmp_path
+    assert re.fullmatch(r"backup-\d{4}-\d{2}-\d{2}T\d{6}\.jsonl", backup_path.name)
+    assert backup_path.read_bytes() == expected
+
+
+def test_cli_backup_missing_store_fails(tmp_path):
+    result = _run(tmp_path, "backup")
+
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert "store file not found" in result.stderr
+    assert list(tmp_path.glob("backup-*.jsonl")) == []
 
 
 def test_cli_init_force_without_yes_previews_and_clears_nothing(tmp_path):

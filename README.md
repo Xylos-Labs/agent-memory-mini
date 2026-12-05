@@ -37,6 +37,9 @@ python -m agent_memory sync
 python -m agent_memory init --force
 python -m agent_memory init --force --yes
 
+# Back up the store file to a UTC-timestamped copy in the same directory
+python -m agent_memory backup
+
 # Save a note
 python -m agent_memory remember "fixed login bug" --tags bug,auth
 # {"id": "a1b2c3d4", "timestamp": "...", "session": "default",

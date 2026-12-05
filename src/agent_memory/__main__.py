@@ -1246,6 +1246,17 @@ def cmd_tui(args) -> int:
     return tui_mod.run_tui(_store_path(args))
 
 
+def cmd_backup(args) -> int:
+    store_path = _store_path(args)
+    try:
+        dest = store_mod.backup(store_path)
+    except FileNotFoundError:
+        print(f"error: store file not found: {store_path}", file=sys.stderr)
+        return 2
+    print(f"Backed up to {dest}")
+    return 0
+
+
 def cmd_completion(args) -> int:
     try:
         script = generate_completion(build_parser(), args.shell)
@@ -1594,6 +1605,9 @@ def build_parser() -> argparse.ArgumentParser:
         description="Browse notes in an interactive terminal UI (stdlib curses).",
     )
     p.set_defaults(func=cmd_tui)
+
+    p = sub.add_parser("backup", help="Copy the store file to a timestamped backup.")
+    p.set_defaults(func=cmd_backup)
 
     p = sub.add_parser("completion", help="Print a shell completion script.")
     p.add_argument("shell", help="Shell to generate completion for (bash or zsh).")
