@@ -847,9 +847,51 @@ def cmd_edit(args) -> int:
 
 
 def cmd_forget(args) -> int:
-    if args.record_id and args.before:
-        print("error: provide either a record_id or --before, not both", file=sys.stderr)
+    targets = [bool(args.record_id), bool(args.before), bool(args.session), bool(args.tag)]
+    if sum(targets) > 1 and not (args.tag and (args.record_id or args.before)):
+        print(
+            "error: forget takes one target at a time: record_id, --before or --session",
+            file=sys.stderr,
+        )
         return 2
+    if args.session:
+        store_path = _store_path(args)
+        passphrase = _passphrase_for(store_path)
+        records = store_mod.load_all(store_path, passphrase=passphrase)
+        matches = sum(1 for r in records if r.get("session") == args.session)
+        noun = "note" if matches == 1 else "notes"
+        if not args.yes or args.dry_run:
+            print(
+                f"Would delete {matches} {noun} in session {args.session!r}. "
+                "Re-run with --yes to delete."
+            )
+            return 0
+        deleted = store_mod.delete_by_session(store_path, args.session, passphrase=passphrase)
+        noun = "note" if deleted == 1 else "notes"
+        print(f"Deleted {deleted} {noun}.")
+        _maybe_commit_store(store_path, f"forget session {args.session!r}")
+        return 0
+    if args.record_id and args.tag:
+        print("error: provide either a record_id or --tag, not both", file=sys.stderr)
+        return 2
+    if args.tag and args.before:
+        print("error: provide either --tag or --before, not both", file=sys.stderr)
+        return 2
+    if args.tag:
+        store_path = _store_path(args)
+        passphrase = _passphrase_for(store_path)
+        records = store_mod.load_all(store_path, passphrase=passphrase)
+        tag = args.tag.strip().lower()
+        matches = sum(1 for r in records if tag in [str(t).lower() for t in r.get("tags", [])])
+        if not args.yes or args.dry_run:
+            noun = "note" if matches == 1 else "notes"
+            print(f"Would delete {matches} {noun} tagged '{tag}'. Re-run with --yes to delete.")
+            return 0
+        deleted = store_mod.delete_by_tag(store_path, tag, passphrase=passphrase)
+        noun = "note" if deleted == 1 else "notes"
+        print(f"Deleted {deleted} {noun}.")
+        _maybe_commit_store(store_path, f"forget notes tagged {tag}")
+        return 0
     if args.before:
         cutoff = _parse_date(args.before, "--before")
         if cutoff is None:
@@ -878,7 +920,7 @@ def cmd_forget(args) -> int:
         _maybe_commit_store(store_path, f"forget notes before {cutoff.isoformat()}")
         return 0
     if not args.record_id:
-        print("error: forget requires a record_id or --before", file=sys.stderr)
+        print("error: forget requires a record_id, --before, --session or --tag", file=sys.stderr)
         return 2
     if args.dry_run:
         return cmd_show(args)
@@ -1481,7 +1523,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--tags", default=None, help="New tags, comma-separated (replaces old tags).")
     p.set_defaults(func=cmd_edit)
 
-    p = sub.add_parser("forget", help="Delete a note by id or bulk-delete with --before.")
+    p = sub.add_parser(
+        "forget",
+        help="Delete a note by id or bulk-delete with --before, --session or --tag.",
+    )
     p.add_argument("record_id", nargs="?", default=None)
     p.add_argument(
         "--dry-run",
@@ -1489,6 +1534,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="Print the record that would be deleted, without deleting it.",
     )
     p.add_argument("--before", default=None, help="Delete notes dated on or before YYYY-MM-DD.")
+    p.add_argument(
+        "--session",
+        default=None,
+        help="Delete all notes in this session (preview only, unless --yes is given).",
+    )
+    p.add_argument(
+        "--tag",
+        default=None,
+        help="Delete notes carrying this tag (use --yes to confirm).",
+    )
     p.add_argument("--yes", action="store_true", help="Confirm bulk deletion without prompting.")
     p.set_defaults(func=cmd_forget)
 

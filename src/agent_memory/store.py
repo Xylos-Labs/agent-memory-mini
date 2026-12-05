@@ -291,6 +291,34 @@ def delete(store_path: Path, record_id: str, passphrase: str | None = None) -> b
     return True
 
 
+def delete_by_session(store_path: Path, session: str, passphrase: str | None = None) -> int:
+    """Delete every record in *session*. Returns how many were removed."""
+    records = load_all(store_path, passphrase=passphrase)
+    keep = [r for r in records if r.get("session") != session]
+    deleted = len(records) - len(keep)
+    if deleted:
+        write_all(store_path, keep, passphrase=passphrase)
+    return deleted
+
+
+def delete_by_tag(store_path: Path, tag: str, passphrase: str | None = None) -> int:
+    """Delete every record carrying *tag*. Returns how many were removed.
+
+    Tags are stored lowercased and sorted by append, so matching is
+    case-insensitive and ignores surrounding whitespace. A missing or
+    empty store deletes nothing.
+    """
+    tag = (tag or "").strip().lower()
+    if not tag:
+        return 0
+    records = load_all(store_path, passphrase=passphrase)
+    keep = [r for r in records if tag not in [str(t).lower() for t in r.get("tags", [])]]
+    deleted = len(records) - len(keep)
+    if deleted:
+        write_all(store_path, keep, passphrase=passphrase)
+    return deleted
+
+
 def _write_encrypted(store_path: Path, records: list, passphrase: str) -> None:
     """Write *records* as one encryption envelope line."""
     store_path.parent.mkdir(parents=True, exist_ok=True)

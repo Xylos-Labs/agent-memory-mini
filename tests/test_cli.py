@@ -1603,10 +1603,81 @@ def test_cli_forget_before_validation_errors(tmp_path):
 
     both = _run(tmp_path, "forget", "abc12345", "--before", "2026-01-01")
     assert both.returncode == 2
-    assert "not both" in both.stderr
+    assert "one target at a time" in both.stderr
 
     missing = _run(tmp_path, "forget")
     assert missing.returncode == 2
+
+
+def test_cli_forget_session_preview_and_delete(tmp_path):
+    notes = [
+        {
+            "id": "old00001",
+            "timestamp": "2026-01-01T09:00:00+00:00",
+            "session": "old",
+            "text": "first old note",
+            "tags": [],
+        },
+        {
+            "id": "old00002",
+            "timestamp": "2026-01-02T09:00:00+00:00",
+            "session": "old",
+            "text": "second old note",
+            "tags": [],
+        },
+        {
+            "id": "new00003",
+            "timestamp": "2026-02-01T09:00:00+00:00",
+            "session": "current",
+            "text": "current note",
+            "tags": [],
+        },
+    ]
+    store_file = tmp_path / "memory.jsonl"
+    store_file.write_text("".join(json.dumps(n) + "\n" for n in notes), encoding="utf-8")
+
+    preview = _run(tmp_path, "forget", "--session", "old")
+    assert preview.returncode == 0, preview.stderr
+    assert "Would delete 2 notes in session 'old'" in preview.stdout
+    assert "--yes" in preview.stdout
+    # Preview must not delete anything
+    listed = json.loads(_run(tmp_path, "list").stdout)
+    assert len(listed) == 3
+
+    deleted = _run(tmp_path, "forget", "--session", "old", "--yes")
+    assert deleted.returncode == 0, deleted.stderr
+    assert "Deleted 2 notes." in deleted.stdout
+    remaining = json.loads(_run(tmp_path, "list").stdout)
+    assert [n["id"] for n in remaining] == ["new00003"]
+
+
+def test_cli_forget_session_dry_run_and_empty_session(tmp_path):
+    record = json.loads(_run(tmp_path, "remember", "solo note", "--session", "old").stdout)
+    assert record["session"] == "old"
+
+    preview = _run(tmp_path, "forget", "--session", "old", "--dry-run")
+    assert preview.returncode == 0, preview.stderr
+    assert "Would delete 1 note in session 'old'" in preview.stdout
+    assert json.loads(_run(tmp_path, "list").stdout) != []
+
+    deleted = _run(tmp_path, "forget", "--session", "old", "--yes")
+    assert deleted.returncode == 0, deleted.stderr
+    assert "Deleted 1 note." in deleted.stdout
+    assert json.loads(_run(tmp_path, "list").stdout) == []
+
+    empty = _run(tmp_path, "forget", "--session", "old", "--yes")
+    assert empty.returncode == 0, empty.stderr
+    assert "Deleted 0 notes." in empty.stdout
+
+
+def test_cli_forget_session_validation_errors(tmp_path):
+    both_id = _run(tmp_path, "forget", "abc12345", "--session", "old")
+    assert both_id.returncode == 2
+    assert "one target at a time" in both_id.stderr
+
+    both_before = _run(tmp_path, "forget", "--before", "2026-01-01", "--session", "old")
+    assert both_before.returncode == 2
+    assert "one target at a time" in both_before.stderr
 
 
 def test_cli_count_empty_store(empty_store_dir):
