@@ -279,3 +279,44 @@ def test_recall_regex_orders_matches_newest_first_and_limits(sort):
 def test_recall_regex_invalid_pattern_raises():
     with pytest.raises(re.error):
         search_mod.recall([_rec("hello")], "bug [", regex=True)
+
+
+def test_recall_prefix_matches_words_starting_with_query():
+    recs = [
+        _rec("login page style"),
+        _rec("logout flow"),
+        _rec("check the logs"),
+        _rec("database migration"),
+    ]
+    out = search_mod.recall(recs, "log", limit=10)
+    assert [r["text"] for r in out] == [
+        "check the logs",
+        "logout flow",
+        "login page style",
+    ]
+
+
+def test_recall_short_query_does_not_prefix_match():
+    recs = [_rec("login page style"), _rec("logout flow"), _rec("check the logs")]
+    assert search_mod.recall(recs, "lo") == []
+
+
+def test_recall_exact_match_ranks_above_prefix_match():
+    recs = [_rec("login page"), _rec("log entry")]
+    out = search_mod.recall(recs, "log")
+    assert [r["text"] for r in out] == ["log entry", "login page"]
+
+
+def test_recall_prefix_matches_tags():
+    recs = [_rec("something else", tags=["logging"])]
+    assert search_mod.recall(recs, "log") == recs
+
+
+def test_recall_three_char_token_matches_exact_and_prefix():
+    recs = [_rec("bug in the code"), _rec("bugs in the code"), _rec("unrelated")]
+    out = search_mod.recall(recs, "bug", limit=10)
+    assert [r["text"] for r in out] == ["bug in the code", "bugs in the code"]
+
+
+def test_recall_short_token_still_matches_exactly():
+    assert search_mod.recall([_rec("go to the shop")], "go") == [_rec("go to the shop")]

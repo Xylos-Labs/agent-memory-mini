@@ -13,6 +13,11 @@ Fuzzy mode tolerates small typos: a query token matches a note token when
 their edit distance is small (insert, delete, substitute or an adjacent
 transposition each cost 1). Regex mode searches the query as a regular
 expression over note text only, ignoring case.
+
+Keyword mode also matches by prefix: a query token of at least 3 characters
+matches a note token it starts, so `log` matches `login`, `logout` and
+`logs`, while a shorter token such as `lo` must match exactly. An exact
+match still ranks above a prefix match at an equal score.
 """
 
 import re
@@ -61,8 +66,32 @@ def recency_bonus(record: dict, now: datetime | None = None) -> float:
     return RECENCY_MAX_BONUS * 0.5 ** (age_days / RECENCY_HALF_LIFE_DAYS)
 
 
+def _prefix_matches(token: str, haystack: set) -> bool:
+    """True when `token` matches a haystack token exactly or as its prefix.
+
+    Tokens shorter than 3 characters must match exactly: a two-letter
+    prefix matches too many words to be useful.
+    """
+    if token in haystack:
+        return True
+    if len(token) < 3:
+        return False
+    return any(word.startswith(token) for word in haystack)
+
+
 def keyword_score(record: dict, query_tokens: list) -> int:
-    """Number of query tokens found in the record text or tags."""
+    """Number of query tokens found in the record text or tags.
+
+    A query token counts when it matches a record token exactly or as a
+    prefix of it (at least 3 characters); each token scores 1 either way.
+    """
+    haystack = " ".join([record.get("text", ""), " ".join(record.get("tags", []))])
+    hay = set(tokens(haystack))
+    return sum(1 for t in query_tokens if _prefix_matches(t, hay))
+
+
+def exact_token_count(record: dict, query_tokens: list) -> int:
+    """Number of query tokens that appear exactly in the record text or tags."""
     haystack = " ".join([record.get("text", ""), " ".join(record.get("tags", []))])
     hay = set(tokens(haystack))
     return sum(1 for t in query_tokens if t in hay)
@@ -143,7 +172,9 @@ def recall(
     sort="score": best score first, newest first on ties (default).
     sort="recency": newest first, ignoring score.
     Keyword scores add a recency bonus: 2 points for a note from today,
-    halving every 30 days.
+    halving every 30 days. A keyword token of at least 3 characters also
+    matches a note token it starts, with an exact match ranking above a
+    prefix match at an equal score; shorter tokens must match exactly.
     exact=True: match a case-insensitive phrase in text only. All matches have
     equal scores, so both sort modes return newest first.
     fuzzy=True: match query tokens tolerantly, so a small typo still matches.
@@ -159,6 +190,7 @@ def recall(
     scored = []
     for i, r in enumerate(records):
         score: float = 0.0
+        exact_count = 0
         if exact:
             score = int(phrase in r.get("text", "").casefold())
         elif regex:
@@ -171,14 +203,17 @@ def recall(
             if keyword_score(r, query_tokens) == 0:
                 continue
             score = score_record(r, query_tokens, now)
+            exact_count = exact_token_count(r, query_tokens)
         else:
             score = 0
-        scored.append((score, i, r))
+        scored.append((score, exact_count, i, r))
     # Keep only matches when there is a query; empty query lists newest.
     if query_tokens or exact or regex:
         scored = [s for s in scored if s[0] > 0]
     if sort == "recency":
-        scored.sort(key=lambda s: s[1], reverse=True)
+        scored.sort(key=lambda s: s[2], reverse=True)
     else:
-        scored.sort(key=lambda s: (s[0], s[1]), reverse=True)
-    return [r for _, _, r in scored[:limit]]
+        # Exact matches rank above prefix matches at an equal score; the
+        # recency bonus still orders within each group.
+        scored.sort(key=lambda s: (s[0], s[1], s[2]), reverse=True)
+    return [r for _, _, _, r in scored[:limit]]
