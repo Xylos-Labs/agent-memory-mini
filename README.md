@@ -108,6 +108,9 @@ python -m agent_memory export --after 2026-11-01 --before 2026-11-30 --out novem
 # Preserve record fields, including the tags array, as JSON Lines
 python -m agent_memory export --format jsonl --out notes.jsonl
 
+# Import notes back from a JSONL file (ids are regenerated, invalid lines are skipped)
+python -m agent_memory import notes.jsonl
+
 # Export a JSON array, or filter exported notes by tag
 python -m agent_memory export --format json --out notes.json
 python -m agent_memory export --tag auth --out auth-tagged.csv
