@@ -54,6 +54,10 @@ python -m agent_memory remember "login rollout" --date 2026-11-25 --tags auth --
 # Find it later by keyword (text + tags, best match first)
 python -m agent_memory recall "login bug"
 
+# A keyword of 3 or more letters also matches words it starts,
+# so "log" finds login, logout and logs; "lo" matches nothing
+python -m agent_memory recall "log"
+
 # Match a phrase in note text, ignoring case (newest match first)
 python -m agent_memory recall --exact "login bug"
 
@@ -280,7 +284,7 @@ It uses the same store as the CLI: pass `--store PATH` before `tui`, or set `AGE
 
 **List date range.** `--after` and `--before` include their boundary dates, using each note's UTC day. Use either flag alone or both together; they combine with the other filters before `--limit` and `--reverse`.
 
-**Recall.** By default, score is how many query words appear in the text or tags, plus a recency bonus, so a recent note can outrank an older note with an equal keyword score; ties break newest first. With `--exact`, the whole query must appear in the note text, ignoring case but preserving punctuation and whitespace. Tags do not count as phrase matches. Exact matches have equal scores and appear newest first with either `--sort` mode; an empty query lists newest notes. With `--fuzzy`, each query word scores 1 when it matches a word in the text or tags exactly or with a small typo (one edit, or two edits for words of 6 or more letters, where an insert, delete, substitute or swapped pair of letters each count as one edit; words shorter than 3 letters must match exactly). With `--regex`, the query is a regular expression searched over note text only, ignoring case; tags do not count, matches have equal scores and appear newest first, and an invalid pattern fails with a clear error and exit code 2. `--exact`, `--fuzzy` and `--regex` cannot be combined. All existing filters and `--limit` still apply. No embeddings, no LLM, so results are explainable and offline.
+**Recall.** By default, score is how many query words appear in the text or tags, plus a recency bonus, so a recent note can outrank an older note with an equal keyword score; ties break newest first. A query word of 3 or more letters also matches a word it starts, so `log` finds `login`, `logout` and `logs`, while a shorter word such as `lo` must match exactly; at an equal score an exact match ranks above a prefix match. With `--exact`, the whole query must appear in the note text, ignoring case but preserving punctuation and whitespace. Tags do not count as phrase matches. Exact matches have equal scores and appear newest first with either `--sort` mode; an empty query lists newest notes. With `--fuzzy`, each query word scores 1 when it matches a word in the text or tags exactly or with a small typo (one edit, or two edits for words of 6 or more letters, where an insert, delete, substitute or swapped pair of letters each count as one edit; words shorter than 3 letters must match exactly). With `--regex`, the query is a regular expression searched over note text only, ignoring case; tags do not count, matches have equal scores and appear newest first, and an invalid pattern fails with a clear error and exit code 2. `--exact`, `--fuzzy` and `--regex` cannot be combined. All existing filters and `--limit` still apply. No embeddings, no LLM, so results are explainable and offline.
 
 **Summary.** Counts by tag, by session and by UTC day for the last N days (default 7), plus the 5 newest notes. It never invents content.
 

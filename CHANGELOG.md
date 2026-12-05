@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Match recall keywords by prefix: a query word of at least 3 letters matches words it starts (`log` finds `login`, `logout` and `logs`), with an exact match ranking above a prefix match at an equal score; shorter words must match exactly (#6).
 - Print `recall`, `list`, or `summary` results as single-line JSON with `--json`; the default output stays indented (#13).
 
 ## [0.4.0] - 2026-12-03
