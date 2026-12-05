@@ -184,6 +184,37 @@ def find(store_path: Path, record_id: str, passphrase: str | None = None) -> dic
     return records[index] if index is not None else None
 
 
+def update(
+    store_path: Path,
+    record_id: str,
+    text: str | None = None,
+    tags: list | None = None,
+    passphrase: str | None = None,
+) -> dict | None:
+    """Update a note by id or unique id prefix. Returns the updated record.
+
+    Only the supplied fields change: `text` and/or `tags` are replaced,
+    while the id, timestamp and every other field are kept. Returns None
+    when no unique note matches. Raises ValueError on empty text.
+    """
+    if not (record_id or "").strip():
+        return None
+    if text is not None and not text.strip():
+        raise ValueError("note text must not be empty")
+    records = load_all(store_path, passphrase=passphrase)
+    index = _find_record_index(records, record_id)
+    if index is None:
+        return None
+    record = dict(records[index])
+    if text is not None:
+        record["text"] = text.strip()
+    if tags is not None:
+        record["tags"] = sorted({t.strip().lower() for t in tags if t.strip()})
+    records[index] = record
+    write_all(store_path, records, passphrase=passphrase)
+    return record
+
+
 def delete(store_path: Path, record_id: str, passphrase: str | None = None) -> bool:
     """Delete by id or unique id prefix. Returns True if one was removed."""
     if not (record_id or "").strip():

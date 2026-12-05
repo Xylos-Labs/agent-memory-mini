@@ -300,6 +300,62 @@ def test_cli_forget_dry_run_missing_id_fails(tmp_path):
     assert "no unique note with id 'nope1234'" in r.stderr
 
 
+def test_cli_edit_text_keeps_id_and_timestamp(tmp_path):
+    saved = _run(tmp_path, "remember", "fixed login bug", "--tags", "bug")
+    assert saved.returncode == 0, saved.stderr
+    record = json.loads(saved.stdout)
+    r = _run(tmp_path, "edit", record["id"], "--text", "fixed login bug properly")
+    assert r.returncode == 0, r.stderr
+    updated = json.loads(r.stdout)
+    assert updated["id"] == record["id"]
+    assert updated["timestamp"] == record["timestamp"]
+    assert updated["text"] == "fixed login bug properly"
+    assert updated["tags"] == ["bug"]
+    assert json.loads(_run(tmp_path, "show", record["id"]).stdout) == updated
+
+
+def test_cli_edit_tags_by_unique_prefix(tmp_path):
+    saved = _run(tmp_path, "remember", "fixed login bug", "--tags", "bug")
+    assert saved.returncode == 0, saved.stderr
+    record = json.loads(saved.stdout)
+    r = _run(tmp_path, "edit", record["id"][:4], "--tags", "Auth, Fixed")
+    assert r.returncode == 0, r.stderr
+    updated = json.loads(r.stdout)
+    assert updated["id"] == record["id"]
+    assert updated["timestamp"] == record["timestamp"]
+    assert updated["text"] == "fixed login bug"
+    assert updated["tags"] == ["auth", "fixed"]
+
+
+def test_cli_edit_unknown_id_fails(tmp_path):
+    saved = _run(tmp_path, "remember", "fixed login bug")
+    assert saved.returncode == 0, saved.stderr
+    before = (tmp_path / "memory.jsonl").read_bytes()
+    r = _run(tmp_path, "edit", "deadbeef", "--text", "new text")
+    assert r.returncode == 2
+    assert r.stdout == ""
+    assert "no unique note with id 'deadbeef'" in r.stderr
+    assert (tmp_path / "memory.jsonl").read_bytes() == before
+
+
+def test_cli_edit_requires_text_or_tags(tmp_path):
+    saved = _run(tmp_path, "remember", "fixed login bug")
+    assert saved.returncode == 0, saved.stderr
+    record = json.loads(saved.stdout)
+    r = _run(tmp_path, "edit", record["id"])
+    assert r.returncode == 2
+    assert "edit requires --text and/or --tags" in r.stderr
+
+
+def test_cli_edit_empty_text_fails(tmp_path):
+    saved = _run(tmp_path, "remember", "fixed login bug")
+    assert saved.returncode == 0, saved.stderr
+    record = json.loads(saved.stdout)
+    r = _run(tmp_path, "edit", record["id"], "--text", "   ")
+    assert r.returncode == 2
+    assert "empty" in r.stderr
+
+
 def test_cli_remember_date_backdates_note(tmp_path):
     r = _run(tmp_path, "remember", "met the client", "--date", "2026-11-20T10:00:00+00:00")
     assert r.returncode == 0, r.stderr

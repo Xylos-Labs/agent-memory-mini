@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - Print `recall`, `list`, or `summary` results as single-line JSON with `--json`; the default output stays indented (#13).
+- Update a note by id (or unique prefix) with `edit <id> --text ... --tags ...`; at least one of `--text` and `--tags` is required, and the id and timestamp are kept (#8).
 
 ## [0.4.0] - 2026-12-03
 

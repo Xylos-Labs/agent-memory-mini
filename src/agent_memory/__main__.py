@@ -8,6 +8,7 @@ Usage:
   python -m agent_memory count
   python -m agent_memory sessions
   python -m agent_memory forget a1b2c3d4
+  python -m agent_memory edit a1b2c3d4 --text "fixed login bug properly" --tags bug,auth
   python -m agent_memory resolve login.rate_limit --at 2026-12-12 --scope mobile
   python -m agent_memory conflicts login.rate_limit
   python -m agent_memory completion bash > ~/.bash_completion.d/agent-memory
@@ -611,6 +612,31 @@ def cmd_show(args) -> int:
     return 0
 
 
+def cmd_edit(args) -> int:
+    store_path = _store_path(args)
+    passphrase = _passphrase_for(store_path)
+    if args.text is None and args.tags is None:
+        print("error: edit requires --text and/or --tags", file=sys.stderr)
+        return 2
+    try:
+        record = store_mod.update(
+            store_path,
+            args.record_id,
+            text=args.text,
+            tags=args.tags.split(",") if args.tags is not None else None,
+            passphrase=passphrase,
+        )
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if record is None:
+        print(f"error: no unique note with id {args.record_id!r}", file=sys.stderr)
+        return 2
+    _maybe_commit_store(store_path, f"edit {record['id']}: {_short_text(record['text'])}")
+    _print_json(record)
+    return 0
+
+
 def cmd_forget(args) -> int:
     if args.record_id and args.before:
         print("error: provide either a record_id or --before, not both", file=sys.stderr)
@@ -1185,6 +1211,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Print the full record as JSON (default) or just the note text.",
     )
     p.set_defaults(func=cmd_show)
+
+    p = sub.add_parser("edit", help="Update a note by id.")
+    p.add_argument("record_id", help="Note ID or unique ID prefix.")
+    p.add_argument("--text", default=None, help="New note text.")
+    p.add_argument("--tags", default=None, help="New tags, comma-separated (replaces old tags).")
+    p.set_defaults(func=cmd_edit)
 
     p = sub.add_parser("forget", help="Delete a note by id or bulk-delete with --before.")
     p.add_argument("record_id", nargs="?", default=None)

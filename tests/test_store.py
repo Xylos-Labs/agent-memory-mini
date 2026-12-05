@@ -31,6 +31,42 @@ def test_delete_by_prefix(tmp_path):
     assert store_mod.delete(p, "deadbeef") is False
 
 
+def test_update_by_prefix(tmp_path):
+    p = tmp_path / "m.jsonl"
+    r1 = store_mod.append(p, "one", tags=["old"])
+    store_mod.append(p, "two")
+    updated = store_mod.update(p, r1["id"][:4], text="  one edited  ", tags=["New", " auth "])
+    assert updated is not None
+    assert updated["id"] == r1["id"]
+    assert updated["timestamp"] == r1["timestamp"]
+    assert updated["text"] == "one edited"
+    assert updated["tags"] == ["auth", "new"]
+    assert [r["text"] for r in store_mod.load_all(p)] == ["one edited", "two"]
+
+
+def test_update_text_only_keeps_tags(tmp_path):
+    p = tmp_path / "m.jsonl"
+    r1 = store_mod.append(p, "one", tags=["bug"])
+    updated = store_mod.update(p, r1["id"], text="one changed")
+    assert updated is not None
+    assert updated["tags"] == ["bug"]
+    assert updated["timestamp"] == r1["timestamp"]
+
+
+def test_update_unknown_id_returns_none(tmp_path):
+    p = tmp_path / "m.jsonl"
+    store_mod.append(p, "one")
+    assert store_mod.update(p, "deadbeef", text="nope") is None
+
+
+def test_update_empty_text_raises(tmp_path):
+    p = tmp_path / "m.jsonl"
+    r1 = store_mod.append(p, "one")
+    with pytest.raises(ValueError):
+        store_mod.update(p, r1["id"], text="   ")
+    assert store_mod.load_all(p) == [r1]
+
+
 def test_append_records_recorded_at_and_decision_fields(tmp_path):
     p = tmp_path / "m.jsonl"
     r = store_mod.append(

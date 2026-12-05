@@ -137,6 +137,10 @@ python -m agent_memory forget a1b2 --dry-run
 # Delete by id (or unique prefix)
 python -m agent_memory forget a1b2c3d4
 
+# Update a note's text and/or tags by id (or unique prefix); id and timestamp are kept
+python -m agent_memory edit a1b2c3d4 --text "fixed login bug properly"
+python -m agent_memory edit a1b2 --tags bug,auth
+
 # Preview compacting notes dated before a date (changes nothing)
 python -m agent_memory compact --before 2026-01-01 --dry-run
 
