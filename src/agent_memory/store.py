@@ -11,6 +11,9 @@ and `supersedes` (see resolve.py).
 
 No server, no database, no API key. The file is the memory.
 
+Every write takes the exclusive store lock (see locking.py), so two
+processes writing at once are serialised and no note is lost.
+
 An encrypted store holds one envelope line instead of JSONL (see
 crypto.py). The store functions take an optional `passphrase`: loading or
 writing an encrypted store without one raises EncryptedStoreError, and a
@@ -27,6 +30,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import crypto as crypto_mod
+from . import locking as locking_mod
 
 
 class EncryptedStoreError(ValueError):
@@ -95,10 +99,12 @@ def initialize(store_path: Path, passphrase: str | None = None) -> None:
         if passphrase is None:
             store_path.touch(exist_ok=True)
         else:
-            _write_encrypted(store_path, [], passphrase)
+            with locking_mod.acquire(store_path):
+                _write_encrypted(store_path, [], passphrase)
         return
     if passphrase is not None and not is_encrypted(store_path) and store_path.stat().st_size == 0:
-        _write_encrypted(store_path, [], passphrase)
+        with locking_mod.acquire(store_path):
+            _write_encrypted(store_path, [], passphrase)
 
 
 def append(
@@ -152,15 +158,16 @@ def append(
     if extra:
         record.update(extra)
     store_path.parent.mkdir(parents=True, exist_ok=True)
-    if is_encrypted(store_path):
-        if passphrase is None:
-            raise EncryptedStoreError("store is encrypted; a passphrase is required")
-        records = load_all(store_path, passphrase=passphrase)
-        records.append(record)
-        write_all(store_path, records, passphrase=passphrase)
-        return record
-    with store_path.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(record, ensure_ascii=False) + "\n")
+    with locking_mod.acquire(store_path):
+        if is_encrypted(store_path):
+            if passphrase is None:
+                raise EncryptedStoreError("store is encrypted; a passphrase is required")
+            records = load_all(store_path, passphrase=passphrase)
+            records.append(record)
+            _write_all(store_path, records, passphrase=passphrase)
+            return record
+        with store_path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(record, ensure_ascii=False) + "\n")
     return record
 
 
@@ -188,12 +195,13 @@ def delete(store_path: Path, record_id: str, passphrase: str | None = None) -> b
     """Delete by id or unique id prefix. Returns True if one was removed."""
     if not (record_id or "").strip():
         return False
-    records = load_all(store_path, passphrase=passphrase)
-    index = _find_record_index(records, record_id)
-    if index is None:
-        return False
-    del records[index]
-    write_all(store_path, records, passphrase=passphrase)
+    with locking_mod.acquire(store_path):
+        records = load_all(store_path, passphrase=passphrase)
+        index = _find_record_index(records, record_id)
+        if index is None:
+            return False
+        del records[index]
+        _write_all(store_path, records, passphrase=passphrase)
     return True
 
 
@@ -211,8 +219,20 @@ def write_all(store_path: Path, records: list, passphrase: str | None = None) ->
     one this raises EncryptedStoreError rather than silently downgrading
     the file to plain text. A plain store stays plain and a passphrase
     passed for it is ignored. Use encrypt_store to change the form.
+
+    The write holds the exclusive store lock (see locking.py), so two
+    processes rewriting the store at once cannot interleave.
     """
     store_path.parent.mkdir(parents=True, exist_ok=True)
+    with locking_mod.acquire(store_path):
+        _write_all(store_path, records, passphrase=passphrase)
+
+
+def _write_all(store_path: Path, records: list, passphrase: str | None = None) -> None:
+    """Write *records* to *store_path* without taking the lock.
+
+    Callers must already hold the lock (see write_all, append, delete).
+    """
     if is_encrypted(store_path):
         if passphrase is None:
             raise EncryptedStoreError("store is encrypted; a passphrase is required")
@@ -230,8 +250,9 @@ def encrypt_store(store_path: Path, passphrase: str) -> None:
     """
     if is_encrypted(store_path):
         raise ValueError("store is already encrypted")
-    records = load_all(store_path)
-    _write_encrypted(store_path, records, passphrase)
+    with locking_mod.acquire(store_path):
+        records = load_all(store_path)
+        _write_encrypted(store_path, records, passphrase)
 
 
 def decrypt_store(store_path: Path, passphrase: str) -> None:
@@ -242,8 +263,9 @@ def decrypt_store(store_path: Path, passphrase: str) -> None:
     """
     if not is_encrypted(store_path):
         raise ValueError("store is not encrypted")
-    records = load_all(store_path, passphrase=passphrase)
-    store_path.parent.mkdir(parents=True, exist_ok=True)
-    with store_path.open("w", encoding="utf-8") as f:
-        for r in records:
-            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+    with locking_mod.acquire(store_path):
+        records = load_all(store_path, passphrase=passphrase)
+        store_path.parent.mkdir(parents=True, exist_ok=True)
+        with store_path.open("w", encoding="utf-8") as f:
+            for r in records:
+                f.write(json.dumps(r, ensure_ascii=False) + "\n")

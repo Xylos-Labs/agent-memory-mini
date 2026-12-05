@@ -65,6 +65,25 @@ Older notes written before `recorded_at` existed may lack that field. `resolve` 
 
 A line that is not valid JSON makes the whole store fail to load: loading stops with an error and no records are returned, so every command that reads the store fails until the line is fixed. There is no partial load and no skipped bad line. Loading checks only that each line is valid JSON, not the field types or values, so a well-formed line with a wrong field type still loads.
 
+## Concurrent writes
+
+Every write (`remember`, `forget`, `compact`, `encrypt`, `decrypt`, and
+the MCP `remember` tool) takes an exclusive lock on the store before
+touching the file, so two processes writing at once are serialised:
+both notes land, none is lost, and no line is half-written. The lock
+file lives next to the store, named after it with `.lock` appended
+(`memory.jsonl.lock`); it is left in place after release, so an empty
+lock file next to a store is normal, not a leftover. The lock is
+released by the operating system when the holder exits, so a crashed
+writer never leaves a stale lock behind. On Linux it is `fcntl.flock`,
+on Windows `msvcrt.locking`, and the standard library only - there are
+no new dependencies.
+
+A write waits up to 5 seconds for the lock, then fails with a clear
+`store is locked by another process` error and exit code 2 instead of
+hanging. Set `AGENT_MEMORY_LOCK_TIMEOUT` (seconds) to change the wait.
+Reads (`recall`, `list`, `summary`, `resolve`) never take the lock.
+
 ## Encrypted stores
 
 `init --encrypt` or `encrypt` turns the store into one line: a JSON envelope holding base64 fields (`format`, `kdf`, `iterations`, `salt`, `nonce`, `ciphertext`, `tag`). The note text, tags, sessions and ids are inside the ciphertext, so the file is not readable as plain JSONL; only the size and the fact that it is encrypted are visible. `decrypt` turns it back into plain JSONL. See `src/agent_memory/crypto.py` for the construction (PBKDF2-HMAC-SHA256 key derivation, HMAC-SHA256 counter-mode encryption, encrypt-then-MAC authentication) and its limits: it is not AES, there is no passphrase recovery, and a wrong passphrase fails before anything is written, so the file is never corrupted by a bad unlock attempt.

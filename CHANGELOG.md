@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - Print `recall`, `list`, or `summary` results as single-line JSON with `--json`; the default output stays indented (#13).
+- Lock the store file for every write, so concurrent `remember` calls from two processes both land with no lost or half-written lines; a lock that cannot be taken within 5 seconds (or `AGENT_MEMORY_LOCK_TIMEOUT`) fails with a clear error and exit code 2 instead of hanging (#33).
 
 ## [0.4.0] - 2026-12-03
 
