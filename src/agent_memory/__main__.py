@@ -470,7 +470,11 @@ def cmd_summary(args) -> int:
     records = store_mod.load_all(_store_path(args), passphrase=_passphrase_for(_store_path(args)))
     if args.session:
         records = [r for r in records if r.get("session") == args.session]
-    _print_json(summary_mod.summarise(records, days=args.days, top=args.top), single_line=args.json)
+    result = summary_mod.summarise(records, days=args.days, top=args.top)
+    if args.format == "markdown":
+        print(summary_mod.render_markdown(result), end="")
+        return 0
+    _print_json(result, single_line=args.json)
     return 0
 
 
@@ -1130,6 +1134,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--session", default=None)
     p.add_argument(
         "--top", type=int, default=None, help="Limit by_tag and by_session to the top N entries."
+    )
+    p.add_argument(
+        "--format",
+        choices=("json", "markdown"),
+        default="json",
+        help="Print the summary as JSON (default) or as Markdown headings "
+        "and bullet lists (ignores --json).",
     )
     p.add_argument("--json", action="store_true", help="Print the JSON result on one line.")
     p.set_defaults(func=cmd_summary)

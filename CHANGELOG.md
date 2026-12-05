@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Print `summary` as Markdown headings and bullet lists with `--format markdown`; the default output stays JSON (#10).
 - Print `recall`, `list`, or `summary` results as single-line JSON with `--json`; the default output stays indented (#13).
 
 ## [0.4.0] - 2026-12-03
