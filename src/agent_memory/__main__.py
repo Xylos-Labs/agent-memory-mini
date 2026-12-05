@@ -20,9 +20,12 @@ Usage:
   python -m agent_memory decrypt
 
 Store: JSONL, default .agent-memory/memory.jsonl in the current directory.
-Override with --store PATH or AGENT_MEMORY_STORE. An encrypted store
-needs its passphrase: set AGENT_MEMORY_PASSPHRASE, or run in a terminal
-and answer the prompt. See crypto.py for how encryption works.
+Override with --store PATH or AGENT_MEMORY_STORE. A config file
+(.agent-memory/config.json in the current directory, or
+~/.config/agent-memory/config.json) can set the default store and session.
+An encrypted store needs its passphrase: set AGENT_MEMORY_PASSPHRASE, or
+run in a terminal and answer the prompt. See crypto.py for how encryption
+works.
   python -m agent_memory workspace add myproject \
       --store ~/projects/myproject/.agent-memory/memory.jsonl
   python -m agent_memory workspace use myproject
@@ -57,6 +60,57 @@ from . import workspaces as workspaces_mod
 
 DEFAULT_STORE = Path(".agent-memory") / "memory.jsonl"
 PASSPHRASE_ENV = "AGENT_MEMORY_PASSPHRASE"
+CONFIG_ENV_VAR = "AGENT_MEMORY_CONFIG"
+LOCAL_CONFIG_FILE = Path(".agent-memory") / "config.json"
+
+
+def config_file_paths() -> list:
+    """Config file paths, in precedence order (first wins per key).
+
+    AGENT_MEMORY_CONFIG names a single config file when set. Otherwise the
+    project-local .agent-memory/config.json wins over the global
+    ~/.config/agent-memory/config.json, which lives next to the workspace
+    config (workspaces.json) but is a separate file.
+    """
+    override = os.environ.get(CONFIG_ENV_VAR, "").strip()
+    if override:
+        return [Path(override).expanduser()]
+    return [
+        LOCAL_CONFIG_FILE,
+        Path.home() / ".config" / "agent-memory" / "config.json",
+    ]
+
+
+def load_config_file(paths=None) -> dict:
+    """Load the config file, merged across locations.
+
+    Returns {"store": str | None, "session": str | None}; a missing config
+    file means both are None, so the defaults are unchanged. When both
+    config files exist, the project-local one wins per key. Unknown keys
+    are ignored. Raises ValueError with a clear message when a config
+    file exists but is not a JSON object, or when "store" or "session"
+    is present but is not a non-empty string.
+    """
+    merged: dict = {"store": None, "session": None}
+    for path in reversed(paths if paths is not None else config_file_paths()):
+        if not path.exists():
+            continue
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            raise ValueError(f"config file {path} is not valid JSON: {exc}") from exc
+        if not isinstance(data, dict):
+            raise ValueError(f"config file {path} must contain a JSON object")
+        for key in ("store", "session"):
+            if key not in data or data[key] is None:
+                continue
+            value = data[key]
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(
+                    f"config file {path} has an invalid {key!r}: expected a non-empty string"
+                )
+            merged[key] = value.strip()
+    return merged
 
 
 class _NeedsExit(Exception):
@@ -143,6 +197,13 @@ def _new_passphrase() -> str:
 
 
 def _store_path(args) -> Path:
+    """Store path, in precedence order.
+
+    --store beats AGENT_MEMORY_STORE, which beats the current workspace,
+    which beats the config file, which beats the default path. A config
+    file with invalid JSON raises ValueError, which main() turns into a
+    clear error with exit code 2.
+    """
     env = os.environ.get("AGENT_MEMORY_STORE", "").strip()
     if getattr(args, "store", None):
         return Path(args.store)
@@ -151,7 +212,24 @@ def _store_path(args) -> Path:
     workspace_store = workspaces_mod.current_store(workspaces_mod.config_path())
     if workspace_store is not None:
         return workspace_store
+    config_store = load_config_file().get("store")
+    if config_store is not None:
+        return Path(config_store).expanduser()
     return DEFAULT_STORE
+
+
+def _default_session(args, *, default=None):
+    """Session for *args*: --session beats the config file, which beats *default*.
+
+    For remember, pass default="default"; for commands that filter by
+    session, leave it as None so no filter applies without a config value.
+    """
+    if getattr(args, "session", None):
+        return args.session
+    config_session = load_config_file().get("session")
+    if config_session is not None:
+        return config_session
+    return default
 
 
 def _print_json(obj, *, single_line: bool = False) -> None:
@@ -294,7 +372,7 @@ def cmd_remember(args) -> int:
             store_path,
             text,
             tags=args.tags.split(",") if args.tags else [],
-            session=args.session,
+            session=_default_session(args, default="default"),
             timestamp=timestamp,
             policy_key=args.policy_key,
             scope=args.scope,
@@ -457,8 +535,9 @@ def cmd_recall(args) -> int:
         if before is None:
             return 2
     records = store_mod.load_all(_store_path(args), passphrase=_passphrase_for(_store_path(args)))
-    if args.session:
-        records = [r for r in records if r.get("session") == args.session]
+    session = _default_session(args)
+    if session:
+        records = [r for r in records if r.get("session") == session]
     if args.tag:
         tag = args.tag.strip().lower()
         records = [r for r in records if tag in {t.lower() for t in r.get("tags", [])}]
@@ -499,8 +578,9 @@ def cmd_list(args) -> int:
         if before is None:
             return 2
     records = store_mod.load_all(_store_path(args), passphrase=_passphrase_for(_store_path(args)))
-    if args.session:
-        records = [r for r in records if r.get("session") == args.session]
+    session = _default_session(args)
+    if session:
+        records = [r for r in records if r.get("session") == session]
     if args.tag:
         tag = args.tag.strip().lower()
         records = [r for r in records if tag in {t.lower() for t in r.get("tags", [])}]
@@ -521,6 +601,9 @@ def cmd_summary(args) -> int:
         print("error: --top must be a positive integer", file=sys.stderr)
         return 2
     records = store_mod.load_all(_store_path(args), passphrase=_passphrase_for(_store_path(args)))
+    session = _default_session(args)
+    if session:
+        records = [r for r in records if r.get("session") == session]
     if args.session:
         records = [r for r in records if r.get("session") == args.session]
     result = summary_mod.summarise(records, days=args.days, top=args.top)
@@ -535,8 +618,9 @@ def cmd_count(args) -> int:
         print("error: --days must be a positive integer", file=sys.stderr)
         return 2
     records = store_mod.load_all(_store_path(args), passphrase=_passphrase_for(_store_path(args)))
-    if args.session:
-        records = [r for r in records if r.get("session") == args.session]
+    session = _default_session(args)
+    if session:
+        records = [r for r in records if r.get("session") == session]
     if args.tag:
         tag = args.tag.strip().lower()
         records = [r for r in records if tag in {t.lower() for t in r.get("tags", [])}]
@@ -559,8 +643,9 @@ def cmd_sessions(args) -> int:
 
 def cmd_tags(args) -> int:
     records = store_mod.load_all(_store_path(args), passphrase=_passphrase_for(_store_path(args)))
-    if args.session:
-        records = [r for r in records if r.get("session") == args.session]
+    session = _default_session(args)
+    if session:
+        records = [r for r in records if r.get("session") == session]
     counts = summary_mod.count_tags(records)
     if args.sort == "count":
         counts = dict(sorted(counts.items(), key=lambda item: (-item[1], item[0])))
@@ -590,8 +675,9 @@ def cmd_export(args) -> int:
         if before is None:
             return 2
     records = store_mod.load_all(_store_path(args), passphrase=_passphrase_for(_store_path(args)))
-    if args.session:
-        records = [r for r in records if r.get("session") == args.session]
+    session = _default_session(args)
+    if session:
+        records = [r for r in records if r.get("session") == session]
     if args.tag:
         tag = args.tag.strip().lower()
         records = [r for r in records if tag in {t.lower() for t in r.get("tags", [])}]
@@ -1177,7 +1263,11 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("remember", help="Save a note.")
     p.add_argument("text", nargs="?", default=None)
     p.add_argument("--tags", default="")
-    p.add_argument("--session", default="default")
+    p.add_argument(
+        "--session",
+        default=None,
+        help="Session for the note (default: the config file session, else 'default').",
+    )
     p.add_argument(
         "--stdin", action="store_true", help="Read the note text from stdin instead of an argument."
     )
@@ -1252,7 +1342,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Match the query as a regular expression over note text, ignoring case.",
     )
     p.add_argument("--limit", type=int, default=5)
-    p.add_argument("--session", default=None)
+    p.add_argument(
+        "--session",
+        default=None,
+        help="Only use notes in this session (default: the config file session).",
+    )
     p.add_argument("--tag", default=None)
     p.add_argument("--tags", default=None, help="Only search notes having all of these tags.")
     p.add_argument("--days", type=int, help="Only search notes from the last N days.")
@@ -1274,7 +1368,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("list", help="List newest notes.")
     p.add_argument("--limit", type=int, default=10)
-    p.add_argument("--session", default=None)
+    p.add_argument(
+        "--session",
+        default=None,
+        help="Only use notes in this session (default: the config file session).",
+    )
     p.add_argument("--after", default=None, help="Only list notes on or after YYYY-MM-DD.")
     p.add_argument("--before", default=None, help="Only list notes on or before YYYY-MM-DD.")
     p.add_argument("--tag", default=None)
@@ -1286,7 +1384,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("summary", help="Counts by tag and session.")
     p.add_argument("--days", type=int, default=7)
-    p.add_argument("--session", default=None)
+    p.add_argument(
+        "--session",
+        default=None,
+        help="Only use notes in this session (default: the config file session).",
+    )
     p.add_argument(
         "--top", type=int, default=None, help="Limit by_tag and by_session to the top N entries."
     )
@@ -1306,7 +1408,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_summary)
 
     p = sub.add_parser("count", help="Print the number of notes as JSON.")
-    p.add_argument("--session", default=None)
+    p.add_argument(
+        "--session",
+        default=None,
+        help="Only use notes in this session (default: the config file session).",
+    )
     p.add_argument("--tag", default=None, help="Only count notes having this tag.")
     p.add_argument("--days", type=int, help="Only count notes from the last N days.")
     p.set_defaults(func=cmd_count)
@@ -1321,7 +1427,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_sessions)
 
     p = sub.add_parser("tags", help="List tags and their note counts.")
-    p.add_argument("--session", default=None)
+    p.add_argument(
+        "--session",
+        default=None,
+        help="Only use notes in this session (default: the config file session).",
+    )
     p.add_argument(
         "--sort",
         choices=("count", "name"),
@@ -1339,7 +1449,11 @@ def build_parser() -> argparse.ArgumentParser:
         "(default: id,timestamp,session,text,tags). CSV only.",
     )
     p.add_argument("--out", default=None, help="Write to this file (default: stdout)")
-    p.add_argument("--session", default=None)
+    p.add_argument(
+        "--session",
+        default=None,
+        help="Only use notes in this session (default: the config file session).",
+    )
     p.add_argument("--tag", default=None, help="Only export notes having this tag.")
     p.add_argument("--tags", default=None, help="Only export notes having all of these tags.")
     p.add_argument("--days", type=int, help="Only export notes from the last N days.")
