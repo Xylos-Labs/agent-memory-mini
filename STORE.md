@@ -15,7 +15,14 @@ Override it in this order of precedence:
 1. `--store PATH` on the command line (wins over everything else).
 2. The `AGENT_MEMORY_STORE` environment variable.
 3. The current workspace's store (see Workspaces in the README).
-4. The default path above.
+4. The `store` value in the config file (see Config file in the README):
+   `.agent-memory/config.json` in the current directory, or
+   `~/.config/agent-memory/config.json` when there is no project-local one.
+5. The default path above.
+
+The config file can also set a default `session`, used for new notes and
+as the session filter when `--session` is not given. A config file that
+is not valid JSON fails with a clear error and exit code 2.
 
 `agent-memory init` creates the store directory and an empty store file if they are missing. `remember` also creates them on first use. If the file does not exist, the store is empty.
 

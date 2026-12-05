@@ -82,6 +82,16 @@ def test_group_records_by_tag():
     assert [r["id"] for r in groups["(untagged)"]] == ["aaaa0002"]
 
 
+def test_group_records_by_tag_normalizes_case_and_spacing():
+    notes = [
+        _note("aaaa0001", "one", "2025-12-01", tags=["Bug", " AUTH "]),
+        _note("aaaa0002", "two", "2025-12-02", tags=[" bug "]),
+    ]
+    groups = compact_mod.group_records(notes, "tag")
+    assert list(groups) == ["bug", "auth"]
+    assert [r["id"] for r in groups["bug"]] == ["aaaa0001", "aaaa0002"]
+
+
 def test_build_summary_text_records_source_ids():
     notes = [
         _note("aaaa0001", "fixed login bug", "2025-12-01"),

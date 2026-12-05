@@ -165,6 +165,15 @@ def _lock_is_stale(lock_path: Path) -> bool:
         except ValueError:
             pid = None
     if pid is not None:
+        if os.name != "posix":
+            # On Windows, os.kill(pid, 0) is not a liveness check: the
+            # signal 0 is CTRL_C_EVENT, so it would broadcast Ctrl+C to
+            # the console session (and can fall back to terminating the
+            # process). A recorded pid can therefore never be verified
+            # stale here, so be conservative and keep the lock. This
+            # only matters for the fallback path, which Windows never
+            # uses (msvcrt locking is always available there).
+            return False
         try:
             os.kill(pid, 0)
         except ProcessLookupError:

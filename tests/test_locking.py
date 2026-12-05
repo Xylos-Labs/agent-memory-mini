@@ -229,12 +229,20 @@ def test_concurrent_write_all_keeps_file_valid_jsonl(tmp_path):
 # --- O_EXCL fallback lock (used where neither fcntl nor msvcrt exists) ---
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="pid liveness via os.kill(pid, 0) is POSIX-only; on Windows 0 is CTRL_C_EVENT",
+)
 def test_fallback_lock_reclaims_lock_of_dead_process(tmp_path):
     lock_path = tmp_path / "memory.jsonl.lock"
     lock_path.write_text("999999", encoding="utf-8")
     assert locking_mod._lock_is_stale(lock_path) is True
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="pid liveness via os.kill(pid, 0) is POSIX-only; on Windows 0 is CTRL_C_EVENT",
+)
 def test_fallback_lock_keeps_lock_of_live_process(tmp_path):
     lock_path = tmp_path / "memory.jsonl.lock"
     lock_path.write_text(str(os.getpid()), encoding="utf-8")

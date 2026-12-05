@@ -7,7 +7,9 @@ Usage:
   python -m agent_memory summary --days 7
   python -m agent_memory count
   python -m agent_memory sessions
+  python -m agent_memory import notes.jsonl
   python -m agent_memory forget a1b2c3d4
+  python -m agent_memory edit a1b2c3d4 --text "fixed login bug properly" --tags bug,auth
   python -m agent_memory resolve login.rate_limit --at 2026-12-12 --scope mobile
   python -m agent_memory conflicts login.rate_limit
   python -m agent_memory completion bash > ~/.bash_completion.d/agent-memory
@@ -18,9 +20,12 @@ Usage:
   python -m agent_memory decrypt
 
 Store: JSONL, default .agent-memory/memory.jsonl in the current directory.
-Override with --store PATH or AGENT_MEMORY_STORE. An encrypted store
-needs its passphrase: set AGENT_MEMORY_PASSPHRASE, or run in a terminal
-and answer the prompt. See crypto.py for how encryption works.
+Override with --store PATH or AGENT_MEMORY_STORE. A config file
+(.agent-memory/config.json in the current directory, or
+~/.config/agent-memory/config.json) can set the default store and session.
+An encrypted store needs its passphrase: set AGENT_MEMORY_PASSPHRASE, or
+run in a terminal and answer the prompt. See crypto.py for how encryption
+works.
   python -m agent_memory workspace add myproject \
       --store ~/projects/myproject/.agent-memory/memory.jsonl
   python -m agent_memory workspace use myproject
@@ -55,6 +60,57 @@ from . import workspaces as workspaces_mod
 
 DEFAULT_STORE = Path(".agent-memory") / "memory.jsonl"
 PASSPHRASE_ENV = "AGENT_MEMORY_PASSPHRASE"
+CONFIG_ENV_VAR = "AGENT_MEMORY_CONFIG"
+LOCAL_CONFIG_FILE = Path(".agent-memory") / "config.json"
+
+
+def config_file_paths() -> list:
+    """Config file paths, in precedence order (first wins per key).
+
+    AGENT_MEMORY_CONFIG names a single config file when set. Otherwise the
+    project-local .agent-memory/config.json wins over the global
+    ~/.config/agent-memory/config.json, which lives next to the workspace
+    config (workspaces.json) but is a separate file.
+    """
+    override = os.environ.get(CONFIG_ENV_VAR, "").strip()
+    if override:
+        return [Path(override).expanduser()]
+    return [
+        LOCAL_CONFIG_FILE,
+        Path.home() / ".config" / "agent-memory" / "config.json",
+    ]
+
+
+def load_config_file(paths=None) -> dict:
+    """Load the config file, merged across locations.
+
+    Returns {"store": str | None, "session": str | None}; a missing config
+    file means both are None, so the defaults are unchanged. When both
+    config files exist, the project-local one wins per key. Unknown keys
+    are ignored. Raises ValueError with a clear message when a config
+    file exists but is not a JSON object, or when "store" or "session"
+    is present but is not a non-empty string.
+    """
+    merged: dict = {"store": None, "session": None}
+    for path in reversed(paths if paths is not None else config_file_paths()):
+        if not path.exists():
+            continue
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            raise ValueError(f"config file {path} is not valid JSON: {exc}") from exc
+        if not isinstance(data, dict):
+            raise ValueError(f"config file {path} must contain a JSON object")
+        for key in ("store", "session"):
+            if key not in data or data[key] is None:
+                continue
+            value = data[key]
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(
+                    f"config file {path} has an invalid {key!r}: expected a non-empty string"
+                )
+            merged[key] = value.strip()
+    return merged
 
 
 class _NeedsExit(Exception):
@@ -141,6 +197,13 @@ def _new_passphrase() -> str:
 
 
 def _store_path(args) -> Path:
+    """Store path, in precedence order.
+
+    --store beats AGENT_MEMORY_STORE, which beats the current workspace,
+    which beats the config file, which beats the default path. A config
+    file with invalid JSON raises ValueError, which main() turns into a
+    clear error with exit code 2.
+    """
     env = os.environ.get("AGENT_MEMORY_STORE", "").strip()
     if getattr(args, "store", None):
         return Path(args.store)
@@ -149,7 +212,24 @@ def _store_path(args) -> Path:
     workspace_store = workspaces_mod.current_store(workspaces_mod.config_path())
     if workspace_store is not None:
         return workspace_store
+    config_store = load_config_file().get("store")
+    if config_store is not None:
+        return Path(config_store).expanduser()
     return DEFAULT_STORE
+
+
+def _default_session(args, *, default=None):
+    """Session for *args*: --session beats the config file, which beats *default*.
+
+    For remember, pass default="default"; for commands that filter by
+    session, leave it as None so no filter applies without a config value.
+    """
+    if getattr(args, "session", None):
+        return args.session
+    config_session = load_config_file().get("session")
+    if config_session is not None:
+        return config_session
+    return default
 
 
 def _print_json(obj, *, single_line: bool = False) -> None:
@@ -188,6 +268,26 @@ def _parse_moment(value: str, flag: str) -> str | None:
         )
         return None
     return moment.isoformat()
+
+
+def _format_age(stamp: str) -> str:
+    """Human age of an ISO 8601 timestamp, e.g. "just now" or "2 hours ago"."""
+    try:
+        when = datetime.fromisoformat(stamp)
+    except ValueError:
+        return stamp
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    seconds = (datetime.now(timezone.utc) - when).total_seconds()
+    if seconds < 60:
+        return "just now"
+    minutes = int(seconds // 60)
+    if minutes < 60:
+        unit = "minute" if minutes == 1 else "minutes"
+        return f"{minutes} {unit} ago"
+    hours = minutes // 60
+    unit = "hour" if hours == 1 else "hours"
+    return f"{hours} {unit} ago"
 
 
 def cmd_remember(args) -> int:
@@ -237,12 +337,22 @@ def cmd_remember(args) -> int:
             print(f"error: no unique note with id {args.supersedes!r}", file=sys.stderr)
             return 2
         supersedes = target["id"]
+    if not args.no_duplicate_check:
+        duplicate = store_mod.find_recent_duplicate(
+            store_mod.load_all(store_path, passphrase=passphrase), text
+        )
+        if duplicate is not None:
+            stamp = duplicate.get("recorded_at") or duplicate.get("timestamp", "")
+            print(
+                f"warning: duplicate of {duplicate['id']} saved at {stamp} ({_format_age(stamp)})",
+                file=sys.stderr,
+            )
     try:
         record = store_mod.append(
             store_path,
             text,
             tags=args.tags.split(",") if args.tags else [],
-            session=args.session,
+            session=_default_session(args, default="default"),
             timestamp=timestamp,
             policy_key=args.policy_key,
             scope=args.scope,
@@ -405,10 +515,12 @@ def cmd_recall(args) -> int:
         if before is None:
             return 2
     records = store_mod.load_all(_store_path(args), passphrase=_passphrase_for(_store_path(args)))
-    if args.session:
-        records = [r for r in records if r.get("session") == args.session]
+    session = _default_session(args)
+    if session:
+        records = [r for r in records if r.get("session") == session]
     if args.tag:
-        records = [r for r in records if args.tag.lower() in r.get("tags", [])]
+        tag = args.tag.strip().lower()
+        records = [r for r in records if tag in {t.lower() for t in r.get("tags", [])}]
     records = summary_mod.filter_by_tags(records, args.tags)
     if args.days is not None:
         records = summary_mod.recent_records(records, args.days)
@@ -447,10 +559,12 @@ def cmd_list(args) -> int:
         if before is None:
             return 2
     records = store_mod.load_all(_store_path(args), passphrase=_passphrase_for(_store_path(args)))
-    if args.session:
-        records = [r for r in records if r.get("session") == args.session]
+    session = _default_session(args)
+    if session:
+        records = [r for r in records if r.get("session") == session]
     if args.tag:
-        records = [r for r in records if args.tag.lower() in r.get("tags", [])]
+        tag = args.tag.strip().lower()
+        records = [r for r in records if tag in {t.lower() for t in r.get("tags", [])}]
     records = summary_mod.filter_by_tags(records, args.tags)
     if args.days is not None:
         records = summary_mod.recent_records(records, args.days)
@@ -468,9 +582,16 @@ def cmd_summary(args) -> int:
         print("error: --top must be a positive integer", file=sys.stderr)
         return 2
     records = store_mod.load_all(_store_path(args), passphrase=_passphrase_for(_store_path(args)))
+    session = _default_session(args)
+    if session:
+        records = [r for r in records if r.get("session") == session]
     if args.session:
         records = [r for r in records if r.get("session") == args.session]
-    _print_json(summary_mod.summarise(records, days=args.days, top=args.top), single_line=args.json)
+    result = summary_mod.summarise(records, days=args.days, top=args.top)
+    if args.format == "markdown":
+        print(summary_mod.render_markdown(result), end="")
+        return 0
+    _print_json(result, single_line=args.json)
     return 0
 
 
@@ -479,10 +600,11 @@ def cmd_count(args) -> int:
         print("error: --days must be a positive integer", file=sys.stderr)
         return 2
     records = store_mod.load_all(_store_path(args), passphrase=_passphrase_for(_store_path(args)))
-    if args.session:
-        records = [r for r in records if r.get("session") == args.session]
+    session = _default_session(args)
+    if session:
+        records = [r for r in records if r.get("session") == session]
     if args.tag:
-        tag = args.tag.lower()
+        tag = args.tag.strip().lower()
         records = [r for r in records if tag in {t.lower() for t in r.get("tags", [])}]
     if args.days is not None:
         records = summary_mod.recent_records(records, args.days)
@@ -503,8 +625,9 @@ def cmd_sessions(args) -> int:
 
 def cmd_tags(args) -> int:
     records = store_mod.load_all(_store_path(args), passphrase=_passphrase_for(_store_path(args)))
-    if args.session:
-        records = [r for r in records if r.get("session") == args.session]
+    session = _default_session(args)
+    if session:
+        records = [r for r in records if r.get("session") == session]
     counts = summary_mod.count_tags(records)
     if args.sort == "count":
         counts = dict(sorted(counts.items(), key=lambda item: (-item[1], item[0])))
@@ -534,10 +657,12 @@ def cmd_export(args) -> int:
         if before is None:
             return 2
     records = store_mod.load_all(_store_path(args), passphrase=_passphrase_for(_store_path(args)))
-    if args.session:
-        records = [r for r in records if r.get("session") == args.session]
+    session = _default_session(args)
+    if session:
+        records = [r for r in records if r.get("session") == session]
     if args.tag:
-        records = [r for r in records if args.tag.lower() in r.get("tags", [])]
+        tag = args.tag.strip().lower()
+        records = [r for r in records if tag in {t.lower() for t in r.get("tags", [])}]
     records = summary_mod.filter_by_tags(records, args.tags)
     if args.days is not None:
         records = summary_mod.recent_records(records, args.days)
@@ -597,6 +722,73 @@ def _export_records(args, records, out, columns) -> int:
     return 0
 
 
+def cmd_import(args) -> int:
+    """Import notes from a JSONL file into the store.
+
+    Each line must be one JSON object with a non-empty string `text`;
+    `tags` must be a list of strings and `session` a string when present.
+    Valid lines are appended with a fresh id; invalid lines are reported
+    by line number on stderr and skipped, never aborting the run.
+    """
+    store_path = _store_path(args)
+    passphrase = _passphrase_for(store_path)
+    input_path = Path(args.file)
+    if not input_path.exists():
+        print(f"error: no such file: {input_path}", file=sys.stderr)
+        return 2
+    try:
+        lines = input_path.read_text(encoding="utf-8").splitlines()
+    except OSError as exc:
+        print(f"error: cannot read {input_path}: {exc}", file=sys.stderr)
+        return 2
+    imported = 0
+    skipped = 0
+    for number, raw_line in enumerate(lines, start=1):
+        if not raw_line.strip():
+            continue
+        try:
+            value = json.loads(raw_line)
+        except json.JSONDecodeError as exc:
+            print(f"skipped line {number}: invalid JSON: {exc}", file=sys.stderr)
+            skipped += 1
+            continue
+        reason = _import_line_error(value)
+        if reason is not None:
+            print(f"skipped line {number}: {reason}", file=sys.stderr)
+            skipped += 1
+            continue
+        store_mod.append(
+            store_path,
+            value["text"],
+            tags=value.get("tags") or [],
+            session=value.get("session") or "default",
+            passphrase=passphrase,
+        )
+        imported += 1
+    print(f"Imported {imported} notes, skipped {skipped} lines.")
+    if imported:
+        _maybe_commit_store(store_path, f"import {imported} notes from {input_path.name}")
+    return 0
+
+
+def _import_line_error(value) -> str | None:
+    """Why *value* is not an importable record, or None when it is valid."""
+    if not isinstance(value, dict):
+        return "line is not a JSON object"
+    text = value.get("text")
+    if not isinstance(text, str) or not text.strip():
+        return "missing or empty text"
+    tags = value.get("tags")
+    if tags is not None and (
+        not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags)
+    ):
+        return "tags must be a list of strings"
+    session = value.get("session")
+    if session is not None and not isinstance(session, str):
+        return "session must be a string"
+    return None
+
+
 def cmd_show(args) -> int:
     record = store_mod.find(
         _store_path(args), args.record_id, passphrase=_passphrase_for(_store_path(args))
@@ -611,10 +803,56 @@ def cmd_show(args) -> int:
     return 0
 
 
+def cmd_edit(args) -> int:
+    store_path = _store_path(args)
+    passphrase = _passphrase_for(store_path)
+    if args.text is None and args.tags is None:
+        print("error: edit requires --text and/or --tags", file=sys.stderr)
+        return 2
+    try:
+        record = store_mod.update(
+            store_path,
+            args.record_id,
+            text=args.text,
+            tags=args.tags.split(",") if args.tags is not None else None,
+            passphrase=passphrase,
+        )
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if record is None:
+        print(f"error: no unique note with id {args.record_id!r}", file=sys.stderr)
+        return 2
+    _maybe_commit_store(store_path, f"edit {record['id']}: {_short_text(record['text'])}")
+    _print_json(record)
+    return 0
+
+
 def cmd_forget(args) -> int:
     if args.record_id and args.before:
         print("error: provide either a record_id or --before, not both", file=sys.stderr)
         return 2
+    if args.record_id and args.tag:
+        print("error: provide either a record_id or --tag, not both", file=sys.stderr)
+        return 2
+    if args.tag and args.before:
+        print("error: provide either --tag or --before, not both", file=sys.stderr)
+        return 2
+    if args.tag:
+        store_path = _store_path(args)
+        passphrase = _passphrase_for(store_path)
+        records = store_mod.load_all(store_path, passphrase=passphrase)
+        tag = args.tag.strip().lower()
+        matches = sum(1 for r in records if tag in [str(t).lower() for t in r.get("tags", [])])
+        if not args.yes or args.dry_run:
+            noun = "note" if matches == 1 else "notes"
+            print(f"Would delete {matches} {noun} tagged '{tag}'. Re-run with --yes to delete.")
+            return 0
+        deleted = store_mod.delete_by_tag(store_path, tag, passphrase=passphrase)
+        noun = "note" if deleted == 1 else "notes"
+        print(f"Deleted {deleted} {noun}.")
+        _maybe_commit_store(store_path, f"forget notes tagged {tag}")
+        return 0
     if args.before:
         cutoff = _parse_date(args.before, "--before")
         if cutoff is None:
@@ -643,7 +881,7 @@ def cmd_forget(args) -> int:
         _maybe_commit_store(store_path, f"forget notes before {cutoff.isoformat()}")
         return 0
     if not args.record_id:
-        print("error: forget requires a record_id or --before", file=sys.stderr)
+        print("error: forget requires a record_id, --before or --tag", file=sys.stderr)
         return 2
     if args.dry_run:
         return cmd_show(args)
@@ -1028,9 +1266,18 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("remember", help="Save a note.")
     p.add_argument("text", nargs="?", default=None)
     p.add_argument("--tags", default="")
-    p.add_argument("--session", default="default")
+    p.add_argument(
+        "--session",
+        default=None,
+        help="Session for the note (default: the config file session, else 'default').",
+    )
     p.add_argument(
         "--stdin", action="store_true", help="Read the note text from stdin instead of an argument."
+    )
+    p.add_argument(
+        "--no-duplicate-check",
+        action="store_true",
+        help="Skip the warning when the same text was saved in the last 24 hours.",
     )
     p.add_argument(
         "--date", default=None, help="Backdate the note, ISO 8601 timestamp (default: now)."
@@ -1098,7 +1345,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Match the query as a regular expression over note text, ignoring case.",
     )
     p.add_argument("--limit", type=int, default=5)
-    p.add_argument("--session", default=None)
+    p.add_argument(
+        "--session",
+        default=None,
+        help="Only use notes in this session (default: the config file session).",
+    )
     p.add_argument("--tag", default=None)
     p.add_argument("--tags", default=None, help="Only search notes having all of these tags.")
     p.add_argument("--days", type=int, help="Only search notes from the last N days.")
@@ -1115,7 +1366,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("list", help="List newest notes.")
     p.add_argument("--limit", type=int, default=10)
-    p.add_argument("--session", default=None)
+    p.add_argument(
+        "--session",
+        default=None,
+        help="Only use notes in this session (default: the config file session).",
+    )
     p.add_argument("--after", default=None, help="Only list notes on or after YYYY-MM-DD.")
     p.add_argument("--before", default=None, help="Only list notes on or before YYYY-MM-DD.")
     p.add_argument("--tag", default=None)
@@ -1127,15 +1382,30 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("summary", help="Counts by tag and session.")
     p.add_argument("--days", type=int, default=7)
-    p.add_argument("--session", default=None)
+    p.add_argument(
+        "--session",
+        default=None,
+        help="Only use notes in this session (default: the config file session).",
+    )
     p.add_argument(
         "--top", type=int, default=None, help="Limit by_tag and by_session to the top N entries."
+    )
+    p.add_argument(
+        "--format",
+        choices=("json", "markdown"),
+        default="json",
+        help="Print the summary as JSON (default) or as Markdown headings "
+        "and bullet lists (ignores --json).",
     )
     p.add_argument("--json", action="store_true", help="Print the JSON result on one line.")
     p.set_defaults(func=cmd_summary)
 
     p = sub.add_parser("count", help="Print the number of notes as JSON.")
-    p.add_argument("--session", default=None)
+    p.add_argument(
+        "--session",
+        default=None,
+        help="Only use notes in this session (default: the config file session).",
+    )
     p.add_argument("--tag", default=None, help="Only count notes having this tag.")
     p.add_argument("--days", type=int, help="Only count notes from the last N days.")
     p.set_defaults(func=cmd_count)
@@ -1150,7 +1420,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_sessions)
 
     p = sub.add_parser("tags", help="List tags and their note counts.")
-    p.add_argument("--session", default=None)
+    p.add_argument(
+        "--session",
+        default=None,
+        help="Only use notes in this session (default: the config file session).",
+    )
     p.add_argument(
         "--sort",
         choices=("count", "name"),
@@ -1168,13 +1442,21 @@ def build_parser() -> argparse.ArgumentParser:
         "(default: id,timestamp,session,text,tags). CSV only.",
     )
     p.add_argument("--out", default=None, help="Write to this file (default: stdout)")
-    p.add_argument("--session", default=None)
+    p.add_argument(
+        "--session",
+        default=None,
+        help="Only use notes in this session (default: the config file session).",
+    )
     p.add_argument("--tag", default=None, help="Only export notes having this tag.")
     p.add_argument("--tags", default=None, help="Only export notes having all of these tags.")
     p.add_argument("--days", type=int, help="Only export notes from the last N days.")
     p.add_argument("--after", default=None, help="Only export notes on or after YYYY-MM-DD.")
     p.add_argument("--before", default=None, help="Only export notes on or before YYYY-MM-DD.")
     p.set_defaults(func=cmd_export)
+
+    p = sub.add_parser("import", help="Import notes from a JSONL file.")
+    p.add_argument("file", help="Path to the JSONL file to import.")
+    p.set_defaults(func=cmd_import)
 
     p = sub.add_parser("show", help="Print one note.")
     p.add_argument("record_id", help="Note ID or unique ID prefix.")
@@ -1186,6 +1468,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.set_defaults(func=cmd_show)
 
+    p = sub.add_parser("edit", help="Update a note by id.")
+    p.add_argument("record_id", help="Note ID or unique ID prefix.")
+    p.add_argument("--text", default=None, help="New note text.")
+    p.add_argument("--tags", default=None, help="New tags, comma-separated (replaces old tags).")
+    p.set_defaults(func=cmd_edit)
+
     p = sub.add_parser("forget", help="Delete a note by id or bulk-delete with --before.")
     p.add_argument("record_id", nargs="?", default=None)
     p.add_argument(
@@ -1194,6 +1482,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Print the record that would be deleted, without deleting it.",
     )
     p.add_argument("--before", default=None, help="Delete notes dated on or before YYYY-MM-DD.")
+    p.add_argument(
+        "--tag",
+        default=None,
+        help="Delete notes carrying this tag (use --yes to confirm).",
+    )
     p.add_argument("--yes", action="store_true", help="Confirm bulk deletion without prompting.")
     p.set_defaults(func=cmd_forget)
 
