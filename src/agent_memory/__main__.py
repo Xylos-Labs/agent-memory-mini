@@ -830,7 +830,7 @@ def cmd_edit(args) -> int:
 
 def cmd_forget(args) -> int:
     targets = [bool(args.record_id), bool(args.before), bool(args.session), bool(args.tag)]
-    if sum(targets) > 1:
+    if sum(targets) > 1 and not (args.tag and (args.record_id or args.before)):
         print(
             "error: forget takes one target at a time: record_id, --before or --session",
             file=sys.stderr,
@@ -852,6 +852,7 @@ def cmd_forget(args) -> int:
         noun = "note" if deleted == 1 else "notes"
         print(f"Deleted {deleted} {noun}.")
         _maybe_commit_store(store_path, f"forget session {args.session!r}")
+          return 0
     if args.record_id and args.tag:
         print("error: provide either a record_id or --tag, not both", file=sys.stderr)
         return 2
@@ -1495,8 +1496,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_edit)
 
     p = sub.add_parser(
-       "forget",
-       help="Delete a note by id or bulk-delete with --before, --session or --tag.",
+        "forget",
+        help="Delete a note by id or bulk-delete with --before, --session or --tag.",
     )
     p.add_argument("record_id", nargs="?", default=None)
     p.add_argument(
