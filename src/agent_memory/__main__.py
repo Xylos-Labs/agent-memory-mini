@@ -1495,8 +1495,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_edit)
 
     p = sub.add_parser(
-      "forget",
-      help="Delete a note by id or bulk-delete with --before, --session or --tag.",
+       "forget",
+       help="Delete a note by id or bulk-delete with --before, --session or --tag.",
     )
     p.add_argument("record_id", nargs="?", default=None)
     p.add_argument(
