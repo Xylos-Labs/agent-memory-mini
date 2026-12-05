@@ -298,7 +298,7 @@ def delete_by_session(store_path: Path, session: str, passphrase: str | None = N
     deleted = len(records) - len(keep)
     if deleted:
       write_all(store_path, keep, passphrase=passphrase)
-  return deleted
+    return deleted
 
 
 def delete_by_tag(store_path: Path, tag: str, passphrase: str | None = None) -> int:
