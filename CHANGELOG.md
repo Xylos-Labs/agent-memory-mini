@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Save the `recall` or `summary` JSON result to a file with `--out`, writing the exact JSON that is printed and creating parent directories when needed (#14).
 - Print `recall`, `list`, or `summary` results as single-line JSON with `--json`; the default output stays indented (#13).
 
 ## [0.4.0] - 2026-12-03

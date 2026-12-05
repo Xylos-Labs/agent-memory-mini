@@ -62,6 +62,50 @@ def test_cli_json_prints_same_result_on_one_line(tmp_path, args):
     assert json.loads(compact.stdout) == json.loads(pretty.stdout)
 
 
+def test_cli_recall_out_writes_same_json_and_still_prints(tmp_path):
+    saved = _run(tmp_path, "remember", "fixed login bug", "--tags", "bug,auth")
+    assert saved.returncode == 0, saved.stderr
+
+    out = tmp_path / "nested" / "results.json"
+    r = _run(tmp_path, "recall", "login", "--out", str(out))
+    assert r.returncode == 0, r.stderr
+    assert out.is_file()
+    assert out.read_text(encoding="utf-8") == r.stdout
+    assert json.loads(r.stdout)[0]["text"] == "fixed login bug"
+
+
+def test_cli_summary_out_writes_same_json_and_still_prints(tmp_path):
+    saved = _run(tmp_path, "remember", "fixed login bug", "--tags", "bug,auth")
+    assert saved.returncode == 0, saved.stderr
+
+    out = tmp_path / "nested" / "summary.json"
+    r = _run(tmp_path, "summary", "--out", str(out))
+    assert r.returncode == 0, r.stderr
+    assert out.is_file()
+    assert out.read_text(encoding="utf-8") == r.stdout
+    assert json.loads(r.stdout)["total"] == 1
+
+
+def test_cli_recall_out_with_json_writes_single_line(tmp_path):
+    saved = _run(tmp_path, "remember", "fixed login bug")
+    assert saved.returncode == 0, saved.stderr
+
+    out = tmp_path / "results.json"
+    r = _run(tmp_path, "recall", "login", "--json", "--out", str(out))
+    assert r.returncode == 0, r.stderr
+    assert out.read_text(encoding="utf-8") == r.stdout
+    assert len(r.stdout.splitlines()) == 1
+
+
+def test_cli_recall_out_unwritable_path_errors(tmp_path):
+    blocker = tmp_path / "blocker"
+    blocker.write_text("not a directory", encoding="utf-8")
+    r = _run(tmp_path, "recall", "login", "--out", str(blocker / "results.json"))
+    assert r.returncode == 2
+    assert "cannot write" in r.stderr
+    assert str(blocker / "results.json") in r.stderr
+
+
 def test_cli_summary_empty_store(empty_store_dir):
     r = _run(empty_store_dir, "summary")
     assert r.returncode == 0, r.stderr
