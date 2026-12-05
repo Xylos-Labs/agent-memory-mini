@@ -59,6 +59,51 @@ def count_tags(records: list) -> dict[str, int]:
     return dict(Counter(t for r in records for t in r.get("tags", [])).most_common())
 
 
+def _one_line(text: str) -> str:
+    """Collapse *text* to a single line, for a Markdown bullet."""
+    return " ".join(str(text or "").split())
+
+
+def render_markdown(summary: dict) -> str:
+    """Render a `summarise` dict as Markdown headings and bullet lists.
+
+    The same counts the JSON output carries: total, recent, by tag, by
+    session and by UTC day, plus the newest notes. Empty sections print
+    a single "- none" bullet so the shape stays stable.
+    """
+
+    def _section(lines: list, heading: str, counts: dict) -> None:
+        lines.append(f"## {heading}")
+        lines.append("")
+        if counts:
+            lines.extend(f"- {key}: {value}" for key, value in counts.items())
+        else:
+            lines.append("- none")
+        lines.append("")
+
+    lines = [f"# Summary (last {summary.get('days', 7)} days)", ""]
+    lines.append(f"Total: {summary.get('total', 0)}")
+    lines.append(f"Recent: {summary.get('recent', 0)}")
+    lines.append("")
+    _section(lines, "By tag", summary.get("by_tag", {}))
+    _section(lines, "By session", summary.get("by_session", {}))
+    _section(lines, "By day", summary.get("by_day", {}))
+    lines.append("## Latest")
+    lines.append("")
+    latest = summary.get("latest", [])
+    if latest:
+        for note in latest:
+            tags = ", ".join(note.get("tags", []))
+            suffix = f" [{tags}]" if tags else ""
+            lines.append(
+                f"- {note.get('timestamp', '')} ({note.get('session', 'default')}) "
+                f"{_one_line(note.get('text', ''))}{suffix}"
+            )
+    else:
+        lines.append("- none")
+    return "\n".join(lines) + "\n"
+
+
 def summarise(records: list, days: int = 7, top: int | None = None) -> dict:
     recent = recent_records(records, days)
     tag_counts = Counter(t for r in recent for t in r.get("tags", []))

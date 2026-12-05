@@ -7,6 +7,7 @@ Usage:
   python -m agent_memory summary --days 7
   python -m agent_memory count
   python -m agent_memory sessions
+  python -m agent_memory import notes.jsonl
   python -m agent_memory forget a1b2c3d4
   python -m agent_memory resolve login.rate_limit --at 2026-12-12 --scope mobile
   python -m agent_memory conflicts login.rate_limit
@@ -170,7 +171,7 @@ def _print_json_out(obj, *, single_line: bool = False, out: str | None = None) -
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(text + "\n", encoding="utf-8")
         except OSError as exc:
-            print(f"error: cannot write {out!r}: {exc}", file=sys.stderr)
+            print(f"error: cannot write {out}: {exc}", file=sys.stderr)
             return 2
     print(text)
     return 0
@@ -489,11 +490,11 @@ def cmd_summary(args) -> int:
     records = store_mod.load_all(_store_path(args), passphrase=_passphrase_for(_store_path(args)))
     if args.session:
         records = [r for r in records if r.get("session") == args.session]
-    return _print_json_out(
-        summary_mod.summarise(records, days=args.days, top=args.top),
-        single_line=args.json,
-        out=args.out,
-    )
+    result = summary_mod.summarise(records, days=args.days, top=args.top)
+    if args.format == "markdown":
+        print(summary_mod.render_markdown(result), end="")
+        return 0
+    return _print_json_out(result, single_line=args.json, out=args.out)
 
 
 def cmd_count(args) -> int:
@@ -617,6 +618,73 @@ def _export_records(args, records, out, columns) -> int:
     for r in records:
         writer.writerow([_export_column_value(r, column) for column in columns])
     return 0
+
+
+def cmd_import(args) -> int:
+    """Import notes from a JSONL file into the store.
+
+    Each line must be one JSON object with a non-empty string `text`;
+    `tags` must be a list of strings and `session` a string when present.
+    Valid lines are appended with a fresh id; invalid lines are reported
+    by line number on stderr and skipped, never aborting the run.
+    """
+    store_path = _store_path(args)
+    passphrase = _passphrase_for(store_path)
+    input_path = Path(args.file)
+    if not input_path.exists():
+        print(f"error: no such file: {input_path}", file=sys.stderr)
+        return 2
+    try:
+        lines = input_path.read_text(encoding="utf-8").splitlines()
+    except OSError as exc:
+        print(f"error: cannot read {input_path}: {exc}", file=sys.stderr)
+        return 2
+    imported = 0
+    skipped = 0
+    for number, raw_line in enumerate(lines, start=1):
+        if not raw_line.strip():
+            continue
+        try:
+            value = json.loads(raw_line)
+        except json.JSONDecodeError as exc:
+            print(f"skipped line {number}: invalid JSON: {exc}", file=sys.stderr)
+            skipped += 1
+            continue
+        reason = _import_line_error(value)
+        if reason is not None:
+            print(f"skipped line {number}: {reason}", file=sys.stderr)
+            skipped += 1
+            continue
+        store_mod.append(
+            store_path,
+            value["text"],
+            tags=value.get("tags") or [],
+            session=value.get("session") or "default",
+            passphrase=passphrase,
+        )
+        imported += 1
+    print(f"Imported {imported} notes, skipped {skipped} lines.")
+    if imported:
+        _maybe_commit_store(store_path, f"import {imported} notes from {input_path.name}")
+    return 0
+
+
+def _import_line_error(value) -> str | None:
+    """Why *value* is not an importable record, or None when it is valid."""
+    if not isinstance(value, dict):
+        return "line is not a JSON object"
+    text = value.get("text")
+    if not isinstance(text, str) or not text.strip():
+        return "missing or empty text"
+    tags = value.get("tags")
+    if tags is not None and (
+        not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags)
+    ):
+        return "tags must be a list of strings"
+    session = value.get("session")
+    if session is not None and not isinstance(session, str):
+        return "session must be a string"
+    return None
 
 
 def cmd_show(args) -> int:
@@ -1158,6 +1226,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--top", type=int, default=None, help="Limit by_tag and by_session to the top N entries."
     )
+    p.add_argument(
+        "--format",
+        choices=("json", "markdown"),
+        default="json",
+        help="Print the summary as JSON (default) or as Markdown headings "
+        "and bullet lists (ignores --json).",
+    )
     p.add_argument("--json", action="store_true", help="Print the JSON result on one line.")
     p.add_argument(
         "--out",
@@ -1207,6 +1282,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--after", default=None, help="Only export notes on or after YYYY-MM-DD.")
     p.add_argument("--before", default=None, help="Only export notes on or before YYYY-MM-DD.")
     p.set_defaults(func=cmd_export)
+
+    p = sub.add_parser("import", help="Import notes from a JSONL file.")
+    p.add_argument("file", help="Path to the JSONL file to import.")
+    p.set_defaults(func=cmd_import)
 
     p = sub.add_parser("show", help="Print one note.")
     p.add_argument("record_id", help="Note ID or unique ID prefix.")

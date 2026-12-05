@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Print `summary` as Markdown headings and bullet lists with `--format markdown`; the default output stays JSON (#10).
+- Match recall keywords by prefix: a query word of at least 3 letters matches words it starts (`log` finds `login`, `logout` and `logs`), with an exact match ranking above a prefix match at an equal score; shorter words must match exactly (#6).
+- Import notes from a JSONL file with `agent-memory import <file>`; valid records are appended with fresh ids, keeping their text, tags and session, while invalid lines are reported by line number on stderr and skipped (#5).
 - Save the `recall` or `summary` JSON result to a file with `--out`, writing the exact JSON that is printed and creating parent directories when needed (#14).
 - Print `recall`, `list`, or `summary` results as single-line JSON with `--json`; the default output stays indented (#13).
 

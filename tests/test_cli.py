@@ -1126,6 +1126,46 @@ def test_cli_summary_top_zero_fails(tmp_path):
     assert "--top must be a positive integer" in r.stderr
 
 
+def test_cli_summary_format_markdown(tmp_path):
+    _run(tmp_path, "remember", "a", "--tags", "bug", "--session", "work")
+    _run(tmp_path, "remember", "b", "--tags", "bug", "--session", "work")
+    _run(tmp_path, "remember", "c", "--tags", "copy", "--session", "home")
+    r = _run(tmp_path, "summary", "--days", "7", "--format", "markdown")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.startswith("# Summary (last 7 days)\n")
+    assert "Total: 3" in r.stdout
+    assert "## By tag\n\n- bug: 2\n- copy: 1" in r.stdout
+    assert "## By session\n\n- work: 2\n- home: 1" in r.stdout
+    assert "## Latest" in r.stdout
+    assert "(work) b [bug]" in r.stdout
+    assert "(home) c [copy]" in r.stdout
+    with pytest.raises(json.JSONDecodeError):
+        json.loads(r.stdout)
+
+
+def test_cli_summary_format_markdown_empty_store(empty_store_dir):
+    r = _run(empty_store_dir, "summary", "--format", "markdown")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.startswith("# Summary (last 7 days)\n")
+    assert "Total: 0" in r.stdout
+    assert "## By tag\n\n- none" in r.stdout
+
+
+def test_cli_summary_format_invalid(tmp_path):
+    r = _run(tmp_path, "summary", "--format", "xml")
+    assert r.returncode == 2
+    assert "invalid choice" in r.stderr
+
+
+def test_cli_summary_default_stays_json(tmp_path):
+    _run(tmp_path, "remember", "a", "--tags", "bug")
+    r = _run(tmp_path, "summary")
+    assert r.returncode == 0, r.stderr
+    out = json.loads(r.stdout)
+    assert out["total"] == 1
+    assert out["by_tag"] == {"bug": 1}
+
+
 def test_cli_list_reverse_with_filters_and_limit(tmp_path):
     now = datetime.now(timezone.utc)
     rows = [
