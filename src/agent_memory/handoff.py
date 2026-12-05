@@ -138,7 +138,12 @@ def render_handoff(records: list, days: int = 7) -> str:
 
     lines.append("## Top tags")
     lines.append("")
-    tag_counts = Counter(t for r in recent for t in r.get("tags", []))
+    tag_counts = Counter(
+        t.strip().lower()
+        for r in recent
+        for t in r.get("tags", [])
+        if isinstance(t, str) and t.strip()
+    )
     top = sorted(tag_counts.items(), key=lambda item: (-item[1], item[0]))[:TOP_TAGS]
     if top:
         for tag, count in top:
