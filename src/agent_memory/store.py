@@ -68,19 +68,37 @@ def _new_id() -> str:
     return secrets.token_hex(4)
 
 
+def normalize_tags(tags) -> list:
+    """Lowercase, strip, dedupe and sort tags; drop empties and non-strings.
+
+    This is the one place tag normalization lives: every write path and
+    every read path goes through it, so a tag is stored once no matter
+    how it was typed ("Bug", " bug ", "BUG" all become "bug").
+    """
+    return sorted({t.strip().lower() for t in (tags or []) if isinstance(t, str) and t.strip()})
+
+
 def load_all(store_path: Path, passphrase: str | None = None) -> list:
     """Return all records in file order. Missing file means no records.
 
     An encrypted store needs its passphrase: without one this raises
     EncryptedStoreError, with a wrong one crypto.DecryptionError.
     A passphrase is ignored for a plain store.
+
+    Tags on every record are normalized on the way out, so notes stored
+    before normalization (mixed case, surrounding spaces, duplicates)
+    come back in the same canonical form as new notes.
     """
     text = _read_text(store_path)
     if crypto_mod.is_encrypted_text(text):
         if passphrase is None:
             raise EncryptedStoreError("store is encrypted; a passphrase is required")
         text = crypto_mod.decrypt_text(text.strip().splitlines()[0], passphrase)
-    return _parse_jsonl(text)
+    records = _parse_jsonl(text)
+    for record in records:
+        if isinstance(record.get("tags"), list):
+            record["tags"] = normalize_tags(record["tags"])
+    return records
 
 
 def initialize(store_path: Path, passphrase: str | None = None) -> None:
@@ -121,7 +139,8 @@ def append(
     received, so `--date` (which only backdates `timestamp`) never changes
     it. Decision fields are stored only when supplied; `effective_from`
     defaults to `recorded_at` and `scope` defaults to "all" for a decision
-    note.
+    note. Tags are normalized (see normalize_tags): lowercased, stripped,
+    deduplicated and sorted, with empty tags dropped.
 
     An encrypted store is rewritten whole (decrypt, append, re-encrypt)
     instead of appending one line, so the file never holds a mix of plain
@@ -139,7 +158,7 @@ def append(
         "recorded_at": recorded_at,
         "session": session or "default",
         "text": text,
-        "tags": sorted({t.strip().lower() for t in (tags or []) if t.strip()}),
+        "tags": normalize_tags(tags),
     }
     if policy_key:
         record["policy_key"] = policy_key.strip()

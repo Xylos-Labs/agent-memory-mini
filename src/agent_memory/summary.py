@@ -56,12 +56,25 @@ def count_sessions(records: list) -> dict[str, int]:
 
 
 def count_tags(records: list) -> dict[str, int]:
-    return dict(Counter(t for r in records for t in r.get("tags", [])).most_common())
+    """Count notes per tag, merging case and spacing variants ("Bug", " bug ")."""
+    return dict(
+        Counter(
+            t.strip().lower()
+            for r in records
+            for t in r.get("tags", [])
+            if isinstance(t, str) and t.strip()
+        ).most_common()
+    )
 
 
 def summarise(records: list, days: int = 7, top: int | None = None) -> dict:
     recent = recent_records(records, days)
-    tag_counts = Counter(t for r in recent for t in r.get("tags", []))
+    tag_counts = Counter(
+        t.strip().lower()
+        for r in recent
+        for t in r.get("tags", [])
+        if isinstance(t, str) and t.strip()
+    )
     session_counts = count_sessions(recent)
     if top is not None:
         session_counts = dict(list(session_counts.items())[:top])

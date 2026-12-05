@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from agent_memory import store as store_mod
@@ -11,6 +13,35 @@ def test_append_and_load(tmp_path):
     assert r["session"] == "s1"
     assert len(r["id"]) == 8
     assert store_mod.load_all(p) == [r]
+
+
+def test_append_normalizes_duplicate_and_empty_tags(tmp_path):
+    p = tmp_path / "memory.jsonl"
+    r = store_mod.append(p, "fixed login bug", tags=["Bug", "bug", " AUTH ", "", "  "])
+    assert r["tags"] == ["auth", "bug"]
+
+
+def test_normalize_tags():
+    assert store_mod.normalize_tags(["Bug", " bug ", "BUG", "", "  ", "auth"]) == [
+        "auth",
+        "bug",
+    ]
+    assert store_mod.normalize_tags(None) == []
+    assert store_mod.normalize_tags([]) == []
+
+
+def test_load_all_normalizes_legacy_tags(tmp_path):
+    p = tmp_path / "memory.jsonl"
+    legacy = {
+        "id": "a1b2c3d4",
+        "timestamp": "2026-11-29T11:30:00+00:00",
+        "recorded_at": "2026-11-29T11:30:00+00:00",
+        "session": "default",
+        "text": "old login bug",
+        "tags": ["Bug", " bug ", "AUTH", "", "auth"],
+    }
+    p.write_text(json.dumps(legacy) + "\n", encoding="utf-8")
+    assert store_mod.load_all(p)[0]["tags"] == ["auth", "bug"]
 
 
 def test_append_empty_raises(tmp_path):

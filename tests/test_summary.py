@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta, timezone
 
-from agent_memory.summary import summarise
+from agent_memory.summary import count_tags, summarise
 
 
 def test_summary_counts_recent_notes_by_utc_day():
@@ -19,6 +19,14 @@ def test_summary_counts_recent_notes_by_utc_day():
         first.date().isoformat(): 2,
         second.date().isoformat(): 1,
     }
+
+
+def test_count_tags_merges_case_and_spacing_variants():
+    notes = [
+        {"tags": ["Bug", "auth"]},
+        {"tags": [" bug ", "AUTH", ""]},
+    ]
+    assert count_tags(notes) == {"bug": 2, "auth": 2}
 
 
 def test_summary_empty_store_has_no_days():

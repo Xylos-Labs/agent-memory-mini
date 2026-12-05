@@ -598,6 +598,36 @@ def test_cli_recall_tag_filter(tmp_path):
     assert len(out) == 1 and "bug" in out[0]["tags"]
 
 
+def test_cli_remember_normalizes_tags(tmp_path):
+    saved = _run(tmp_path, "remember", "fixed login bug", "--tags", " Bug , AUTH ,bug, , ")
+    assert saved.returncode == 0, saved.stderr
+    assert json.loads(saved.stdout)["tags"] == ["auth", "bug"]
+    listed = _run(tmp_path, "list")
+    assert listed.returncode == 0, listed.stderr
+    assert json.loads(listed.stdout)[0]["tags"] == ["auth", "bug"]
+
+
+def test_cli_tag_filter_matches_legacy_mixed_case_tags(tmp_path):
+    store = tmp_path / "memory.jsonl"
+    note = {
+        "id": "a1b2c3d4",
+        "timestamp": "2026-11-29T11:30:00+00:00",
+        "recorded_at": "2026-11-29T11:30:00+00:00",
+        "session": "default",
+        "text": "old login bug",
+        "tags": ["Bug", " Auth "],
+    }
+    store.write_text(json.dumps(note) + "\n", encoding="utf-8")
+    recalled = _run(tmp_path, "recall", "login", "--tag", " Bug ")
+    assert recalled.returncode == 0, recalled.stderr
+    out = json.loads(recalled.stdout)
+    assert [row["text"] for row in out] == ["old login bug"]
+    assert out[0]["tags"] == ["auth", "bug"]
+    counted = _run(tmp_path, "tags")
+    assert counted.returncode == 0, counted.stderr
+    assert json.loads(counted.stdout) == {"auth": 1, "bug": 1}
+
+
 def test_cli_list_tags_requires_all_tags(tmp_path):
     _run(tmp_path, "remember", "fixed login bug", "--tags", "bug,auth")
     _run(tmp_path, "remember", "login page copy", "--tags", "copy,auth")

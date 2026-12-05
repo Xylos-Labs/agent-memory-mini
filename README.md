@@ -41,6 +41,8 @@ python -m agent_memory init --force --yes
 python -m agent_memory remember "fixed login bug" --tags bug,auth
 # {"id": "a1b2c3d4", "timestamp": "...", "session": "default",
 #  "text": "fixed login bug", "tags": ["auth", "bug"]}
+# Tags are normalized on remember: lowercased, stripped of surrounding
+# whitespace, deduplicated and sorted, so --tags " Bug , AUTH ,bug" stores ["auth", "bug"].
 
 # Read one note back by id (full record as JSON), or just its text
 python -m agent_memory show a1b2c3d4
