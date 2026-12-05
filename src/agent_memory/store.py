@@ -297,7 +297,7 @@ def delete_by_session(store_path: Path, session: str, passphrase: str | None = N
     keep = [r for r in records if r.get("session") != session]
     deleted = len(records) - len(keep)
     if deleted:
-      write_all(store_path, keep, passphrase=passphrase)
+       write_all(store_path, keep, passphrase=passphrase)
     return deleted
 
 
