@@ -274,3 +274,29 @@ def test_initialize_empty_file_with_passphrase_encrypts_it(tmp_path, fast_kdf):
     store_mod.initialize(p, passphrase=PASS)
     assert store_mod.is_encrypted(p)
     assert store_mod.load_all(p, passphrase=PASS) == []
+
+
+def test_validate_store_reports_valid_and_bad_lines(tmp_path):
+    p = tmp_path / "m.jsonl"
+    assert store_mod.validate_store(p) == (0, 0, [])
+
+    p.write_text(
+        '{"id": "a1b2c3d4", "text": "good note"}\n'
+        "\n"
+        "{bad json\n"
+        "[1, 2, 3]\n"
+        '{"id": "e5f6a7b8"}\n'
+        '{"text": "no id"}\n'
+        "{}\n",
+        encoding="utf-8",
+    )
+    checked, valid, errors = store_mod.validate_store(p)
+    assert checked == 6
+    assert valid == 1
+    assert errors == [
+        (3, "not valid JSON"),
+        (4, "not a JSON object"),
+        (5, "missing text"),
+        (6, "missing id"),
+        (7, "missing id, missing text"),
+    ]

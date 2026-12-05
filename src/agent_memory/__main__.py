@@ -1246,6 +1246,14 @@ def cmd_tui(args) -> int:
     return tui_mod.run_tui(_store_path(args))
 
 
+def cmd_doctor(args) -> int:
+    checked, valid, errors = store_mod.validate_store(_store_path(args))
+    print(f"Checked {checked} lines: {valid} valid, {len(errors)} bad.")
+    for lineno, reason in errors:
+        print(f"Line {lineno}: {reason}")
+    return 2 if errors else 0
+
+
 def cmd_completion(args) -> int:
     try:
         script = generate_completion(build_parser(), args.shell)
@@ -1594,6 +1602,9 @@ def build_parser() -> argparse.ArgumentParser:
         description="Browse notes in an interactive terminal UI (stdlib curses).",
     )
     p.set_defaults(func=cmd_tui)
+
+    p = sub.add_parser("doctor", help="Validate the JSONL store line by line.")
+    p.set_defaults(func=cmd_doctor)
 
     p = sub.add_parser("completion", help="Print a shell completion script.")
     p.add_argument("shell", help="Shell to generate completion for (bash or zsh).")

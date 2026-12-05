@@ -391,3 +391,40 @@ def decrypt_store(store_path: Path, passphrase: str) -> None:
         with store_path.open("w", encoding="utf-8") as f:
             for r in records:
                 f.write(json.dumps(r, ensure_ascii=False) + "\n")
+
+
+def validate_store(store_path: Path) -> tuple[int, int, list[tuple[int, str]]]:
+    """Validate each non-empty line in *store_path*.
+
+    Returns ``(checked, valid, errors)`` where ``errors`` is a list of
+    ``(line_number, reason)`` tuples (1-based). Missing store returns
+    ``(0, 0, [])``.
+    """
+    if not store_path.exists():
+        return 0, 0, []
+    checked = 0
+    valid = 0
+    errors: list[tuple[int, str]] = []
+    for lineno, raw_line in enumerate(store_path.read_text(encoding="utf-8").splitlines(), start=1):
+        line = raw_line.strip()
+        if not line:
+            continue
+        checked += 1
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError:
+            errors.append((lineno, "not valid JSON"))
+            continue
+        if not isinstance(obj, dict):
+            errors.append((lineno, "not a JSON object"))
+            continue
+        missing = []
+        if not isinstance(obj.get("id"), str) or not obj["id"].strip():
+            missing.append("missing id")
+        if not isinstance(obj.get("text"), str) or not obj["text"].strip():
+            missing.append("missing text")
+        if missing:
+            errors.append((lineno, ", ".join(missing)))
+            continue
+        valid += 1
+    return checked, valid, errors

@@ -37,6 +37,9 @@ python -m agent_memory sync
 python -m agent_memory init --force
 python -m agent_memory init --force --yes
 
+# Validate every line in the store file and report any corrupt records
+python -m agent_memory doctor
+
 # Save a note
 python -m agent_memory remember "fixed login bug" --tags bug,auth
 # {"id": "a1b2c3d4", "timestamp": "...", "session": "default",

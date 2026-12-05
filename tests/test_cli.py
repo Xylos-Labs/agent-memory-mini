@@ -243,6 +243,36 @@ def test_cli_init_is_idempotent_without_losing_data(tmp_path):
     assert store.read_bytes() == content
 
 
+def test_cli_doctor_missing_store_reports_zero_and_exits_zero(tmp_path):
+    result = _run(tmp_path, "doctor")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "Checked 0 lines: 0 valid, 0 bad."
+    assert not (tmp_path / "memory.jsonl").exists()
+
+
+def test_cli_doctor_valid_store_exits_zero(tmp_path):
+    _run(tmp_path, "remember", "first note")
+    _run(tmp_path, "remember", "second note")
+    result = _run(tmp_path, "doctor")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "Checked 2 lines: 2 valid, 0 bad."
+
+
+def test_cli_doctor_reports_bad_line_and_exits_two(tmp_path):
+    store = tmp_path / "memory.jsonl"
+    store.write_text(
+        '{"id": "aaaa0001", "text": "valid note"}\nnot json at all\n{"id": "aaaa0002"}\n',
+        encoding="utf-8",
+    )
+    result = _run(tmp_path, "doctor")
+    assert result.returncode == 2
+    assert result.stdout.splitlines() == [
+        "Checked 3 lines: 1 valid, 2 bad.",
+        "Line 2: not valid JSON",
+        "Line 3: missing text",
+    ]
+
+
 def test_cli_init_force_without_yes_previews_and_clears_nothing(tmp_path):
     store = tmp_path / "memory.jsonl"
     _run(tmp_path, "init")
