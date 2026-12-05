@@ -72,8 +72,8 @@ def test_delete_by_session(tmp_path):
     assert store_mod.delete_by_session(p, "old") == 0
     assert [r["text"] for r in store_mod.load_all(p)] == ["three"]
 
-    
-    def test_update_by_prefix(tmp_path):
+
+def test_update_by_prefix(tmp_path):
     p = tmp_path / "m.jsonl"
     r1 = store_mod.append(p, "one", tags=["old"])
     store_mod.append(p, "two")
