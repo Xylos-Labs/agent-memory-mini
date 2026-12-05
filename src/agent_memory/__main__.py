@@ -612,9 +612,30 @@ def cmd_show(args) -> int:
 
 
 def cmd_forget(args) -> int:
-    if args.record_id and args.before:
-        print("error: provide either a record_id or --before, not both", file=sys.stderr)
+    targets = [bool(args.record_id), bool(args.before), bool(args.session)]
+    if sum(targets) > 1:
+        print(
+            "error: forget takes one target at a time: record_id, --before or --session",
+            file=sys.stderr,
+        )
         return 2
+    if args.session:
+        store_path = _store_path(args)
+        passphrase = _passphrase_for(store_path)
+        records = store_mod.load_all(store_path, passphrase=passphrase)
+        matches = sum(1 for r in records if r.get("session") == args.session)
+        noun = "note" if matches == 1 else "notes"
+        if not args.yes or args.dry_run:
+            print(
+                f"Would delete {matches} {noun} in session {args.session!r}. "
+                "Re-run with --yes to delete."
+            )
+            return 0
+        deleted = store_mod.delete_by_session(store_path, args.session, passphrase=passphrase)
+        noun = "note" if deleted == 1 else "notes"
+        print(f"Deleted {deleted} {noun}.")
+        _maybe_commit_store(store_path, f"forget session {args.session!r}")
+        return 0
     if args.before:
         cutoff = _parse_date(args.before, "--before")
         if cutoff is None:
@@ -643,7 +664,7 @@ def cmd_forget(args) -> int:
         _maybe_commit_store(store_path, f"forget notes before {cutoff.isoformat()}")
         return 0
     if not args.record_id:
-        print("error: forget requires a record_id or --before", file=sys.stderr)
+        print("error: forget requires a record_id, --before or --session", file=sys.stderr)
         return 2
     if args.dry_run:
         return cmd_show(args)
@@ -1186,7 +1207,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.set_defaults(func=cmd_show)
 
-    p = sub.add_parser("forget", help="Delete a note by id or bulk-delete with --before.")
+    p = sub.add_parser(
+        "forget", help="Delete a note by id or bulk-delete with --before or --session."
+    )
     p.add_argument("record_id", nargs="?", default=None)
     p.add_argument(
         "--dry-run",
@@ -1194,6 +1217,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Print the record that would be deleted, without deleting it.",
     )
     p.add_argument("--before", default=None, help="Delete notes dated on or before YYYY-MM-DD.")
+    p.add_argument(
+        "--session",
+        default=None,
+        help="Delete all notes in this session (preview only, unless --yes is given).",
+    )
     p.add_argument("--yes", action="store_true", help="Confirm bulk deletion without prompting.")
     p.set_defaults(func=cmd_forget)
 

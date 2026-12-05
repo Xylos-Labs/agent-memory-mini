@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - Print `recall`, `list`, or `summary` results as single-line JSON with `--json`; the default output stays indented (#13).
+- Delete every note in one session with `forget --session NAME`: without `--yes` it previews how many notes would be deleted and deletes nothing; with `--yes` it deletes only that session's notes and prints the count. Giving more than one forget target (record id, `--before` or `--session`) fails with exit code 2 (#42).
 
 ## [0.4.0] - 2026-12-03
 

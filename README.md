@@ -137,6 +137,10 @@ python -m agent_memory forget a1b2 --dry-run
 # Delete by id (or unique prefix)
 python -m agent_memory forget a1b2c3d4
 
+# Preview deleting every note in one session, then confirm it
+python -m agent_memory forget --session old
+python -m agent_memory forget --session old --yes
+
 # Preview compacting notes dated before a date (changes nothing)
 python -m agent_memory compact --before 2026-01-01 --dry-run
 
