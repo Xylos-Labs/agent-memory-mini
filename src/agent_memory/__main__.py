@@ -852,7 +852,7 @@ def cmd_forget(args) -> int:
         noun = "note" if deleted == 1 else "notes"
         print(f"Deleted {deleted} {noun}.")
         _maybe_commit_store(store_path, f"forget session {args.session!r}")
-          return 0
+        return 0
     if args.record_id and args.tag:
         print("error: provide either a record_id or --tag, not both", file=sys.stderr)
         return 2
