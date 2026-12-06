@@ -120,3 +120,49 @@ def test_import_appends_to_existing_store(tmp_path):
     assert result.stdout.strip() == "Imported 1 notes, skipped 0 lines."
     records = _store_records(tmp_path)
     assert [r["text"] for r in records] == ["already here", "imported note"]
+
+
+def test_import_dry_run_valid_file_does_not_create_or_modify_store(tmp_path):
+    source = tmp_path / "notes.jsonl"
+    _write_jsonl(
+        source,
+        [
+            json.dumps({"text": "first note", "tags": ["a"], "session": "work"}),
+            json.dumps({"text": "second note"}),
+        ],
+    )
+    result = _run(tmp_path, "import", str(source), "--dry-run")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "Would import 2 notes, skip 0 lines."
+    assert not (tmp_path / "memory.jsonl").exists()
+
+
+def test_import_dry_run_mixed_lines_reports_skipped_line_numbers(tmp_path):
+    saved = _run(tmp_path, "remember", "existing note")
+    assert saved.returncode == 0, saved.stderr
+
+    source = tmp_path / "mixed.jsonl"
+    _write_jsonl(
+        source,
+        [
+            json.dumps({"text": "valid one"}),
+            json.dumps({"text": "valid two"}),
+            "{bad json",
+            json.dumps({"text": "valid three"}),
+            json.dumps({"text": "   "}),
+        ],
+    )
+    result = _run(tmp_path, "import", str(source), "--dry-run")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "Would import 3 notes, skip 2 lines (3, 5)."
+    assert "skipped line 3:" in result.stderr
+    assert "skipped line 5:" in result.stderr
+    records = _store_records(tmp_path)
+    assert [r["text"] for r in records] == ["existing note"]
+
+
+def test_import_dry_run_missing_file_is_an_error(tmp_path):
+    result = _run(tmp_path, "import", str(tmp_path / "missing.jsonl"), "--dry-run")
+    assert result.returncode == 2
+    assert "error: no such file" in result.stderr
+    assert not (tmp_path / "memory.jsonl").exists()
