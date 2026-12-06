@@ -40,6 +40,13 @@ python -m agent_memory init --force --yes
 # Back up the store file to a UTC-timestamped copy in the same directory
 python -m agent_memory backup
 
+# List backups by modification time, newest first, with UTC dates and sizes
+python -m agent_memory backups
+
+# Preview cleanup by file modification time, then confirm deletion
+python -m agent_memory backups --clean --older-than 30d
+python -m agent_memory backups --clean --older-than 30d --yes
+
 # Validate every line in the store file and report any corrupt records
 python -m agent_memory doctor
 
