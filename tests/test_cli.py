@@ -3,6 +3,7 @@
 import argparse
 import csv
 import json
+import os
 import re
 import shlex
 import shutil
@@ -269,6 +270,139 @@ def test_cli_backup_missing_store_fails(tmp_path):
     assert result.stdout == ""
     assert "store file not found" in result.stderr
     assert list(tmp_path.glob("backup-*.jsonl")) == []
+
+
+def test_cli_backups_lists_newest_first_with_dates_and_sizes(tmp_path):
+    store = tmp_path / "memory.jsonl"
+    saved = _run(tmp_path, "remember", "keep this note")
+    assert saved.returncode == 0, saved.stderr
+    size = store.stat().st_size
+
+    older = tmp_path / "backup-2000-01-02T120000.jsonl"
+    newer = tmp_path / "backup-2000-01-01T120000.jsonl"
+    for backup, day in [(older, 1), (newer, 2)]:
+        result = _run(tmp_path, "backup")
+        assert result.returncode == 0, result.stderr
+        Path(result.stdout.strip().removeprefix("Backed up to ")).rename(backup)
+        modified = datetime(2026, 12, day, 12, tzinfo=timezone.utc).timestamp()
+        os.utime(backup, (modified, modified))
+    (tmp_path / "backup-2026-12-03T120000.jsonl").mkdir()
+    (tmp_path / "other.jsonl").touch()
+
+    expected = [
+        f"{newer.name}  2026-12-02 12:00:00 UTC  {size} bytes",
+        f"{older.name}  2026-12-01 12:00:00 UTC  {size} bytes",
+    ]
+    result = _run(tmp_path, "backups")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == expected
+
+    store.unlink()
+    result = _run(tmp_path, "backups")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == expected
+
+
+def test_cli_backups_equal_mtime_lists_newer_filename_first(tmp_path):
+    # backup() copies with copy2, so two backups of an unchanged store share
+    # one mtime; the later filename timestamp is the newer backup.
+    earlier = tmp_path / "backup-2026-12-01T120000.jsonl"
+    later = tmp_path / "backup-2026-12-02T120000.jsonl"
+    modified = datetime(2026, 12, 1, 12, tzinfo=timezone.utc).timestamp()
+    for backup in (earlier, later):
+        backup.write_bytes(b"note\n")
+        os.utime(backup, (modified, modified))
+
+    result = _run(tmp_path, "backups")
+
+    assert result.returncode == 0, result.stderr
+    assert [line.split()[0] for line in result.stdout.splitlines()] == [
+        later.name,
+        earlier.name,
+    ]
+
+
+@pytest.mark.parametrize("store_name", ["memory.jsonl", "missing/memory.jsonl"])
+def test_cli_backups_empty_listing(tmp_path, store_name):
+    result = _run(tmp_path, "backups", store_path=tmp_path / store_name)
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "No backups found."
+
+
+@pytest.mark.parametrize("confirm", [False, True], ids=["preview", "confirmed"])
+def test_cli_backups_clean_uses_mtime_and_requires_confirmation(tmp_path, confirm):
+    store = tmp_path / "memory.jsonl"
+    old = tmp_path / "backup-2026-12-06T120000.jsonl"
+    recent = tmp_path / "backup-2026-01-01T120000.jsonl"
+    now = datetime.now(timezone.utc)
+    for path, age in [(store, 40), (old, 40), (recent, 2)]:
+        path.touch()
+        modified = (now - timedelta(days=age)).timestamp()
+        os.utime(path, (modified, modified))
+
+    flags = ("--yes",) if confirm else ()
+    result = _run(tmp_path, "backups", "--clean", "--older-than", "30d", *flags)
+
+    assert result.returncode == 0, result.stderr
+    if confirm:
+        assert result.stdout.strip() == "Deleted 1 backup."
+    else:
+        assert result.stdout.strip() == (
+            "Would delete 1 backup older than 30 days. Re-run with --yes to delete."
+        )
+    assert old.exists() is (not confirm)
+    assert recent.is_file()
+    assert store.is_file()
+
+
+def test_cli_backups_clean_keeps_live_store_with_backup_name(tmp_path):
+    store = tmp_path / "backup-2026-10-01T120000.jsonl"
+    backup = tmp_path / "backup-2026-10-02T120000.jsonl"
+    content = b'{"id":"saved","text":"live memory"}\n'
+    store.write_bytes(content)
+    backup.write_bytes(content)
+    modified = (datetime.now(timezone.utc) - timedelta(days=40)).timestamp()
+    for path in (store, backup):
+        os.utime(path, (modified, modified))
+
+    result = _run(tmp_path, "backups", "--clean", "--older-than", "30d", "--yes", store_path=store)
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "Deleted 1 backup."
+    assert not backup.exists()
+    assert store.read_bytes() == content
+
+
+def test_cli_backups_clean_reports_no_matches(tmp_path):
+    backup = tmp_path / "backup-2026-12-06T120000.jsonl"
+    backup.touch()
+    modified = (datetime.now(timezone.utc) - timedelta(days=2)).timestamp()
+    os.utime(backup, (modified, modified))
+
+    result = _run(tmp_path, "backups", "--clean", "--older-than", "30d", "--yes")
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "No backups older than 30 days."
+    assert backup.is_file()
+
+
+@pytest.mark.parametrize(
+    ("flags", "message"),
+    [
+        (("--clean", "--older-than", "30"), "--older-than must be"),
+        (("--clean", "--older-than", "1.5d"), "--older-than must be"),
+        (("--clean", "--older-than", "30d\n"), "--older-than must be"),
+        (("--clean",), "--clean requires --older-than"),
+        (("--older-than", "30d"), "--older-than requires --clean"),
+    ],
+)
+def test_cli_backups_rejects_invalid_options(tmp_path, flags, message):
+    result = _run(tmp_path, "backups", *flags)
+
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert result.stderr.startswith(f"error: {message}")
 
 
 def test_cli_doctor_missing_store_reports_zero_and_exits_zero(tmp_path):
