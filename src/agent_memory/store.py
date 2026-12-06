@@ -25,8 +25,10 @@ unlock attempt.
 """
 
 import json
+import re
 import secrets
 import shutil
+import stat
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -403,6 +405,31 @@ def backup(store_path: Path, now: datetime | None = None) -> Path:
     dest = store_path.parent / f"backup-{stamp}.jsonl"
     shutil.copy2(store_path, dest)
     return dest
+
+
+def list_backups(store_path: Path) -> list[Path]:
+    """Find backup files beside the store, ordered by newest modification time."""
+    resolved_store = store_path.resolve()
+    backups = []
+    for path in store_path.parent.glob("backup-*.jsonl"):
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISREG(info.st_mode) and path.resolve() != resolved_store:
+            backups.append((path, info.st_mtime_ns))
+    # Filename timestamps break mtime ties: backup() copies the store with
+    # copy2, so two backups of an unchanged store share one mtime while the
+    # later-created one carries the later timestamp in its name.
+    backups.sort(key=lambda item: item[0].name, reverse=True)
+    backups.sort(key=lambda item: -item[1])
+    return [path for path, _ in backups]
+
+
+def parse_older_than(value: str) -> int | None:
+    """Parse a duration in whole days, written as digits followed by d."""
+    match = re.fullmatch(r"([0-9]+)d", value)
+    return int(match[1]) if match else None
 
 
 def validate_store(store_path: Path) -> tuple[int, int, list[tuple[int, str]]]:
