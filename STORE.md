@@ -70,7 +70,11 @@ Older notes written before `recorded_at` existed may lack that field. `resolve` 
 
 ## Bad lines
 
-A line that is not valid JSON makes the whole store fail to load: loading stops with an error and no records are returned, so every command that reads the store fails until the line is fixed. There is no partial load and no skipped bad line. Loading checks only that each line is valid JSON, not the field types or values, so a well-formed line with a wrong field type still loads.
+Normal reads such as `list` fail on invalid JSON instead of skipping the bad line.
+For a plain JSONL store, run `agent-memory doctor` to report bad line numbers
+without modifying the file. It checks JSON syntax and requires each record to
+have an `id` and `text`, but does not validate every field. Back up the file
+before editing it, then rerun `doctor` to check your corrections.
 
 ## Concurrent writes
 
@@ -97,11 +101,9 @@ Reads (`recall`, `list`, `summary`, `resolve`) never take the lock.
 
 An encrypted store needs its passphrase for every command: `AGENT_MEMORY_PASSPHRASE` when set, else an interactive prompt. Without either, commands fail with exit code 2. A plain store never asks for a passphrase, and no command silently changes a store from encrypted to plain or back: writing an encrypted store without a passphrase is refused, and encrypting or decrypting is only done by `init --encrypt`, `encrypt` or `decrypt`.
 
-To fix a bad line, open the file, find the line the error points to, and either correct the JSON or delete the line. Keep a backup copy of the file before editing, so a mistake can be undone.
-
 ## Hand-editing
 
-Hand-editing is allowed. Keep these rules so the file stays readable by the tool:
+Only hand-edit a plain JSONL store, not an encrypted store. Keep these rules so the file stays readable by the tool:
 
 - One valid JSON object per line, each line ending with a newline.
 - Keep `id` values unique, 8 lowercase hex characters.
