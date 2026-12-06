@@ -112,3 +112,19 @@ def current_store(path: Path) -> Path | None:
     config = load_config(path)
     entry = config["workspaces"].get(config["current"])
     return Path(entry["store"]) if entry else None
+
+
+def remove_workspace(path: Path, name: str) -> None:
+    """Remove a workspace entry from the config.
+
+    Raises ValueError when attempting to remove the active workspace, and
+    KeyError when the workspace does not exist in config['workspaces'].
+    """
+    name = validate_name(name)
+    config = load_config(path)
+    if name == config["current"]:
+        raise ValueError("cannot remove the current workspace, switch first")
+    if name not in config["workspaces"]:
+        raise KeyError(name)
+    del config["workspaces"][name]
+    save_config(path, config)

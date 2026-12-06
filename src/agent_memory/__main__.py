@@ -1254,6 +1254,17 @@ def cmd_workspace_list(args) -> int:
     return 0
 
 
+def cmd_workspace_remove(args) -> int:
+    name = args.name.strip()
+    try:
+        workspaces_mod.remove_workspace(workspaces_mod.config_path(), name)
+    except KeyError:
+        print(f"error: unknown workspace {name!r}", file=sys.stderr)
+        return 2
+    print(f"Removed workspace {name}.")
+    return 0
+
+
 def cmd_tui(args) -> int:
     return tui_mod.run_tui(_store_path(args))
 
@@ -1673,6 +1684,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     wp = ws.add_parser("list", help="List workspaces, marking the current one with *.")
     wp.set_defaults(func=cmd_workspace_list)
+
+    wp = ws.add_parser("remove", help="Remove a named workspace from the config.")
+    wp.add_argument("name", help="Workspace name to remove.")
+    wp.set_defaults(func=cmd_workspace_remove)
     p = sub.add_parser(
         "tui",
         help="Browse notes in an interactive terminal UI.",

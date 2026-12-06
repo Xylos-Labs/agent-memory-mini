@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Remove named workspaces with `agent-memory workspace remove <name>`, refusing to remove the currently active workspace or an unknown name (#176).
 - Preview JSONL imports without modifying the store using `agent-memory import <file> --dry-run`, printing the count of valid notes and skipped line numbers (#171).
 - List timestamped store backups with `agent-memory backups` and prune old files with `--clean --older-than 30d --yes`. Omit `--yes` to preview the deletion (#179).
 

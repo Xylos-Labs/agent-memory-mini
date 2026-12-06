@@ -302,3 +302,39 @@ def test_cli_corrupt_config_fails_cleanly(tmp_path):
     assert result.returncode == 2
     assert "not valid JSON" in result.stderr
     assert "Traceback" not in result.stderr
+
+
+def test_remove_workspace_unit_and_guards(tmp_path):
+    path = _config(tmp_path)
+    workspaces_mod.add_workspace(path, "proj", str(tmp_path / "p" / "memory.jsonl"))
+    workspaces_mod.use_workspace(path, "proj")
+    with pytest.raises(ValueError, match="cannot remove the current workspace"):
+        workspaces_mod.remove_workspace(path, "proj")
+
+    workspaces_mod.use_workspace(path, "default")
+    workspaces_mod.remove_workspace(path, "proj")
+    assert workspaces_mod.load_config(path)["workspaces"] == {}
+
+    with pytest.raises(KeyError):
+        workspaces_mod.remove_workspace(path, "missing")
+
+
+def test_cli_workspace_remove_and_errors(tmp_path):
+    proj_store = tmp_path / "proj" / "memory.jsonl"
+    added = _run_ws(tmp_path, "workspace", "add", "old-project", "--store", str(proj_store))
+    assert added.returncode == 0
+    assert _run_ws(tmp_path, "workspace", "use", "old-project").returncode == 0
+
+    active = _run_ws(tmp_path, "workspace", "remove", "old-project")
+    assert active.returncode == 2
+    assert "cannot remove the current workspace" in active.stderr
+
+    assert _run_ws(tmp_path, "workspace", "use", "default").returncode == 0
+    removed = _run_ws(tmp_path, "workspace", "remove", "old-project")
+    assert removed.returncode == 0, removed.stderr
+    assert removed.stdout == "Removed workspace old-project.\n"
+    assert workspaces_mod.load_config(_config(tmp_path))["workspaces"] == {}
+
+    unknown = _run_ws(tmp_path, "workspace", "remove", "old-project")
+    assert unknown.returncode == 2
+    assert "unknown workspace 'old-project'" in unknown.stderr
