@@ -291,7 +291,7 @@ agent-memory workspace list
 # * myproject (/home/user/projects/myproject/.agent-memory/memory.jsonl)
 ```
 
-The current workspace is marked with `*`. Every command (`remember`, `recall`, `list`, `mcp`, and the rest) then uses that workspace's store until you switch back with `agent-memory workspace use default`. Re-adding a name updates its store. The default workspace is `default` and, unless you add an explicit entry for it, uses the normal default store.
+The current workspace is marked with `*`. Commands that use a store, such as `remember`, `recall`, `list`, and `mcp`, use the selected workspace's store unless you pass `--store PATH` or set `AGENT_MEMORY_STORE`. Switch back with `agent-memory workspace use default`. Re-adding a name updates its store. If `default` has no explicit store, commands fall back to the [config file](#config-file) and then the built-in path.
 
 Workspace config lives in a small JSON file, `~/.config/agent-memory/workspaces.json` (override with `AGENT_MEMORY_WORKSPACES`):
 
@@ -299,7 +299,7 @@ Workspace config lives in a small JSON file, `~/.config/agent-memory/workspaces.
 {"current": "myproject", "workspaces": {"myproject": {"store": "/home/user/projects/myproject/.agent-memory/memory.jsonl"}}}
 ```
 
-Precedence for which store a command uses: `--store PATH` first, then `AGENT_MEMORY_STORE`, then the current workspace, then the default path.
+Store precedence: `--store PATH`, then `AGENT_MEMORY_STORE`, then the current workspace's configured store, then the [config file](#config-file), then the built-in path (`.agent-memory/memory.jsonl`).
 
 ## Config file
 
