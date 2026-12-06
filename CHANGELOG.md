@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-06
+
 ### Added
 
 - Delete notes by tag with `forget --tag <tag>`: without `--yes` it previews how many notes would be deleted, with `--yes` it deletes them and prints the count; a record id and `--tag` (or `--tag` and `--before`) together fail with a clear error (#11).
@@ -21,10 +23,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Delete every note in one session with `forget --session NAME`: without `--yes` it previews how many notes would be deleted and deletes nothing; with `--yes` it deletes only that session's notes and prints the count. Giving more than one forget target (record id, `--before` or `--session`) fails with exit code 2 (#42).
 - Back up the store file to a UTC-timestamped copy with `agent-memory backup` (#15).
 - Validate the JSONL store line by line with `agent-memory doctor` (#39).
+- Document MCP server config examples for Claude Desktop, Cursor, VS Code and Gemini CLI in the README.
 
 ### Fixed
 
 - Normalize tags on remember: mixed-case and spaced tags are lowercased, stripped, deduplicated and sorted, empty tags are dropped, and notes stored before this change are read back normalized too, so `recall`, `list`, `export`, `tags` and `summary` all agree on one spelling (#59).
+- Fix the Windows CI run: skip the curses-based TUI tests on Windows (no `_curses` module) and fix Windows-only path-separator and read-only-file test failures, so the full suite passes on Windows (#148).
 
 ## [0.4.0] - 2026-12-03
 
@@ -109,7 +113,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Validate that `recall --limit` and `list --limit` are positive integers (#21).
 - Run the test suite in CI on Python 3.10, 3.11, and 3.12 (#22).
 
-[Unreleased]: https://github.com/Xylos-Labs/agent-memory-mini/compare/v0.4.0...main
+[Unreleased]: https://github.com/Xylos-Labs/agent-memory-mini/compare/v0.5.0...main
+[0.5.0]: https://github.com/Xylos-Labs/agent-memory-mini/releases/tag/v0.5.0
 [0.4.0]: https://github.com/Xylos-Labs/agent-memory-mini/releases/tag/v0.4.0
 [0.3.0]: https://github.com/Xylos-Labs/agent-memory-mini/releases/tag/v0.3.0
 [0.2.0]: https://github.com/Xylos-Labs/agent-memory-mini/releases/tag/v0.2.0
