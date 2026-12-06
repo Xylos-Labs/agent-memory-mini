@@ -42,6 +42,7 @@ import json
 import os
 import re
 import sys
+import time
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -1257,6 +1258,55 @@ def cmd_backup(args) -> int:
     return 0
 
 
+def _clean_backups(store_path: Path, days: int, confirm: bool) -> int:
+    cutoff = time.time_ns() - days * 86_400 * 10**9
+    count = 0
+    for path in store_mod.list_backups(store_path):
+        try:
+            if path.stat().st_mtime_ns >= cutoff:
+                continue
+            if confirm:
+                path.unlink()
+        except FileNotFoundError:
+            continue
+        count += 1
+
+    noun = "backup" if count == 1 else "backups"
+    age = f"{days} {'day' if days == 1 else 'days'}"
+    if count == 0:
+        print(f"No backups older than {age}.")
+    elif confirm:
+        print(f"Deleted {count} {noun}.")
+    else:
+        print(f"Would delete {count} {noun} older than {age}. Re-run with --yes to delete.")
+    return 0
+
+
+def cmd_backups(args) -> int:
+    if args.clean:
+        if args.older_than is None:
+            raise ValueError("--clean requires --older-than")
+        days = store_mod.parse_older_than(args.older_than)
+        if days is None:
+            raise ValueError("--older-than must be a number of days followed by d (e.g. 30d)")
+        return _clean_backups(_store_path(args), days, args.yes)
+    if args.older_than is not None:
+        raise ValueError("--older-than requires --clean")
+
+    found = False
+    for path in store_mod.list_backups(_store_path(args)):
+        try:
+            info = path.stat()
+        except FileNotFoundError:
+            continue
+        modified = datetime.fromtimestamp(info.st_mtime, timezone.utc)
+        print(f"{path.name}  {modified:%Y-%m-%d %H:%M:%S} UTC  {info.st_size} bytes")
+        found = True
+    if not found:
+        print("No backups found.")
+    return 0
+
+
 def cmd_doctor(args) -> int:
     checked, valid, errors = store_mod.validate_store(_store_path(args))
     print(f"Checked {checked} lines: {valid} valid, {len(errors)} bad.")
@@ -1616,6 +1666,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("backup", help="Copy the store file to a timestamped backup.")
     p.set_defaults(func=cmd_backup)
+
+    p = sub.add_parser("backups", help="List or prune store backups.")
+    p.add_argument("--clean", action="store_true", help="Prune old backups with --older-than.")
+    p.add_argument("--older-than", metavar="Nd", help="Minimum backup age for --clean (e.g. 30d).")
+    p.add_argument("--yes", action="store_true", help="Confirm bulk deletion without prompting.")
+    p.set_defaults(func=cmd_backups)
 
     p = sub.add_parser("doctor", help="Validate the JSONL store line by line.")
     p.set_defaults(func=cmd_doctor)
