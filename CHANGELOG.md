@@ -20,6 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Save the `recall` or `summary` JSON result to a file with `--out`, writing the exact JSON that is printed and creating parent directories when needed (#14).
 - Delete every note in one session with `forget --session NAME`: without `--yes` it previews how many notes would be deleted and deletes nothing; with `--yes` it deletes only that session's notes and prints the count. Giving more than one forget target (record id, `--before` or `--session`) fails with exit code 2 (#42).
 - Back up the store file to a UTC-timestamped copy with `agent-memory backup` (#15).
+- Validate the JSONL store line by line with `agent-memory doctor` (#39).
 
 ### Fixed
 
