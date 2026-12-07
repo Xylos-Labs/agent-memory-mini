@@ -135,6 +135,8 @@ python -m agent_memory export --format jsonl --out notes.jsonl
 
 # Import notes back from a JSONL file (ids are regenerated, invalid lines are skipped)
 python -m agent_memory import notes.jsonl
+# Preview how many notes would import and which lines would be skipped, without writing
+python -m agent_memory import notes.jsonl --dry-run
 
 # Export a JSON array, or filter exported notes by tag
 python -m agent_memory export --format json --out notes.json

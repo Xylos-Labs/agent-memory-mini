@@ -748,9 +748,12 @@ def cmd_import(args) -> int:
     `tags` must be a list of strings and `session` a string when present.
     Valid lines are appended with a fresh id; invalid lines are reported
     by line number on stderr and skipped, never aborting the run.
+    With `--dry-run`, validates the file and previews counts without
+    modifying or unlocking the store.
     """
+    dry_run = bool(getattr(args, "dry_run", False))
     store_path = _store_path(args)
-    passphrase = _passphrase_for(store_path)
+    passphrase = None if dry_run else _passphrase_for(store_path)
     input_path = Path(args.file)
     if not input_path.exists():
         print(f"error: no such file: {input_path}", file=sys.stderr)
@@ -761,7 +764,7 @@ def cmd_import(args) -> int:
         print(f"error: cannot read {input_path}: {exc}", file=sys.stderr)
         return 2
     imported = 0
-    skipped = 0
+    skipped_lines: list[int] = []
     for number, raw_line in enumerate(lines, start=1):
         if not raw_line.strip():
             continue
@@ -769,22 +772,30 @@ def cmd_import(args) -> int:
             value = json.loads(raw_line)
         except json.JSONDecodeError as exc:
             print(f"skipped line {number}: invalid JSON: {exc}", file=sys.stderr)
-            skipped += 1
+            skipped_lines.append(number)
             continue
         reason = _import_line_error(value)
         if reason is not None:
             print(f"skipped line {number}: {reason}", file=sys.stderr)
-            skipped += 1
+            skipped_lines.append(number)
             continue
-        store_mod.append(
-            store_path,
-            value["text"],
-            tags=value.get("tags") or [],
-            session=value.get("session") or "default",
-            passphrase=passphrase,
-        )
+        if not dry_run:
+            store_mod.append(
+                store_path,
+                value["text"],
+                tags=value.get("tags") or [],
+                session=value.get("session") or "default",
+                passphrase=passphrase,
+            )
         imported += 1
-    print(f"Imported {imported} notes, skipped {skipped} lines.")
+    if dry_run:
+        if skipped_lines:
+            joined = ", ".join(str(n) for n in skipped_lines)
+            print(f"Would import {imported} notes, skip {len(skipped_lines)} lines ({joined}).")
+        else:
+            print(f"Would import {imported} notes, skip 0 lines.")
+        return 0
+    print(f"Imported {imported} notes, skipped {len(skipped_lines)} lines.")
     if imported:
         _maybe_commit_store(store_path, f"import {imported} notes from {input_path.name}")
     return 0
@@ -1574,6 +1585,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("import", help="Import notes from a JSONL file.")
     p.add_argument("file", help="Path to the JSONL file to import.")
+    p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Validate the file and preview counts without writing to the store.",
+    )
     p.set_defaults(func=cmd_import)
 
     p = sub.add_parser("show", help="Print one note.")
