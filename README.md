@@ -298,6 +298,9 @@ agent-memory workspace use myproject
 agent-memory workspace list
 #   default (.agent-memory/memory.jsonl)
 # * myproject (/home/user/projects/myproject/.agent-memory/memory.jsonl)
+agent-memory workspace use default
+agent-memory workspace remove myproject
+# Removed workspace myproject.
 ```
 
 The current workspace is marked with `*`. Commands that use a store, such as `remember`, `recall`, `list`, and `mcp`, use the selected workspace's store unless you pass `--store PATH` or set `AGENT_MEMORY_STORE`. Switch back with `agent-memory workspace use default`. Re-adding a name updates its store. If `default` has no explicit store, commands fall back to the [config file](#config-file) and then the built-in path.
