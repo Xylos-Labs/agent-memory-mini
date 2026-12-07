@@ -322,6 +322,14 @@ A global config file, `~/.config/agent-memory/config.json`, works the same way w
 
 Precedence for the store: `--store PATH` first, then `AGENT_MEMORY_STORE`, then the current workspace, then the config file, then the default path (`.agent-memory/memory.jsonl`). For the session, `--session` beats the config file, which beats the built-in default (`default` for `remember`, no filter for the commands that filter by session). A config file that is not valid JSON, or whose `store` or `session` is not a non-empty string, fails with a clear error and exit code 2.
 
+Inspect the effective settings and update the config file from the CLI:
+
+```bash
+python -m agent_memory config show
+python -m agent_memory config set session work
+python -m agent_memory config set store ~/.local/share/agent-memory/memory.jsonl
+```
+
 ## Terminal UI
 
 Browse notes interactively instead of re-running one-shot commands:
