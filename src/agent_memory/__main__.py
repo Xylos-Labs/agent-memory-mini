@@ -197,6 +197,22 @@ def _new_passphrase() -> str:
     return first
 
 
+def _effective_store(args) -> tuple[Path, str]:
+    """Effective store path and its source label."""
+    if getattr(args, "store", None):
+        return Path(args.store), "from flag"
+    env = os.environ.get("AGENT_MEMORY_STORE", "").strip()
+    if env:
+        return Path(env), "from env var"
+    workspace_store = workspaces_mod.current_store(workspaces_mod.config_path())
+    if workspace_store is not None:
+        return workspace_store, "from workspace"
+    config_store = load_config_file().get("store")
+    if config_store is not None:
+        return Path(config_store).expanduser(), "from config file"
+    return DEFAULT_STORE, "default"
+
+
 def _store_path(args) -> Path:
     """Store path, in precedence order.
 
@@ -205,18 +221,17 @@ def _store_path(args) -> Path:
     file with invalid JSON raises ValueError, which main() turns into a
     clear error with exit code 2.
     """
-    env = os.environ.get("AGENT_MEMORY_STORE", "").strip()
-    if getattr(args, "store", None):
-        return Path(args.store)
-    if env:
-        return Path(env)
-    workspace_store = workspaces_mod.current_store(workspaces_mod.config_path())
-    if workspace_store is not None:
-        return workspace_store
-    config_store = load_config_file().get("store")
-    if config_store is not None:
-        return Path(config_store).expanduser()
-    return DEFAULT_STORE
+    return _effective_store(args)[0]
+
+
+def _effective_session(args) -> tuple[str, str]:
+    """Effective default session and its source label."""
+    if getattr(args, "session", None):
+        return args.session, "from flag"
+    config_session = load_config_file().get("session")
+    if config_session is not None:
+        return config_session, "from config file"
+    return "default", "default"
 
 
 def _default_session(args, *, default=None):
@@ -1337,6 +1352,57 @@ def cmd_doctor(args) -> int:
     return 2 if errors else 0
 
 
+def _writable_config_path() -> Path:
+    """Config file path to update on `config set`."""
+    paths = config_file_paths()
+    if len(paths) == 1:
+        return paths[0]
+    if LOCAL_CONFIG_FILE.exists():
+        return LOCAL_CONFIG_FILE
+    return paths[-1]
+
+
+def cmd_config_show(args) -> int:
+    """Print the effective store and session along with where each came from."""
+    store_val, store_source = _effective_store(args)
+    session_val, session_source = _effective_session(args)
+    print(f"store: {store_val} ({store_source})")
+    print(f"session: {session_val} ({session_source})")
+    return 0
+
+
+def cmd_config_set(args) -> int:
+    """Write a `store` or `session` setting to the active config file."""
+    key = args.key
+    if key not in ("store", "session"):
+        print(
+            f"error: unknown config key {key!r}; expected 'store' or 'session'",
+            file=sys.stderr,
+        )
+        return 2
+    value = args.value.strip()
+    if not value:
+        print(f"error: value for {key!r} must not be empty", file=sys.stderr)
+        return 2
+
+    target = _writable_config_path()
+    data: dict = {}
+    if target.exists():
+        try:
+            loaded = json.loads(target.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            raise ValueError(f"config file {target} is not valid JSON: {exc}") from exc
+        if not isinstance(loaded, dict):
+            raise ValueError(f"config file {target} must contain a JSON object")
+        data = loaded
+
+    data[key] = value
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    print(f"Set {key} to {value} in {target}.")
+    return 0
+
+
 def cmd_completion(args) -> int:
     try:
         script = generate_completion(build_parser(), args.shell)
@@ -1688,6 +1754,21 @@ def build_parser() -> argparse.ArgumentParser:
     wp = ws.add_parser("remove", help="Remove a named workspace from the config.")
     wp.add_argument("name", help="Workspace name to remove.")
     wp.set_defaults(func=cmd_workspace_remove)
+    p = sub.add_parser("config", help="Inspect or update config file settings.")
+    cfg = p.add_subparsers(dest="config_command", required=True)
+
+    cp = cfg.add_parser("show", help="Show the effective store and session and their source.")
+    cp.add_argument(
+        "--session",
+        default=None,
+        help="Override session to inspect flag precedence.",
+    )
+    cp.set_defaults(func=cmd_config_show)
+
+    cp = cfg.add_parser("set", help="Set store or session in the config file.")
+    cp.add_argument("key", help="Config key to set ('store' or 'session').")
+    cp.add_argument("value", help="Value to save.")
+    cp.set_defaults(func=cmd_config_set)
     p = sub.add_parser(
         "tui",
         help="Browse notes in an interactive terminal UI.",

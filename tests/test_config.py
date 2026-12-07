@@ -264,3 +264,61 @@ def test_cli_config_env_override(tmp_path):
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout)["session"] == "work"
     assert (tmp_path / "custom" / "memory.jsonl").exists()
+
+
+def test_cli_config_show_reports_sources(tmp_path):
+    default_res = _run_cfg(tmp_path, "config", "show")
+    assert default_res.returncode == 0, default_res.stderr
+    assert default_res.stdout.splitlines() == [
+        f"store: {Path('.agent-memory') / 'memory.jsonl'} (default)",
+        "session: default (default)",
+    ]
+
+    _write_global_config(tmp_path, {"store": "global/memory.jsonl", "session": "work"})
+    cfg_res = _run_cfg(tmp_path, "config", "show")
+    assert cfg_res.returncode == 0, cfg_res.stderr
+    assert cfg_res.stdout.splitlines() == [
+        f"store: {Path('global/memory.jsonl')} (from config file)",
+        "session: work (from config file)",
+    ]
+
+    env_res = _run_cfg(
+        tmp_path,
+        "config",
+        "show",
+        "--session",
+        "review",
+        extra_env={"AGENT_MEMORY_STORE": "env/memory.jsonl"},
+    )
+    assert env_res.returncode == 0, env_res.stderr
+    assert env_res.stdout.splitlines() == [
+        f"store: {Path('env/memory.jsonl')} (from env var)",
+        "session: review (from flag)",
+    ]
+
+    flag_res = _run_cfg(tmp_path, "--store", "flag/memory.jsonl", "config", "show")
+    assert flag_res.returncode == 0, flag_res.stderr
+    assert flag_res.stdout.splitlines()[0] == f"store: {Path('flag/memory.jsonl')} (from flag)"
+
+
+def test_cli_config_set_writes_global_or_local_and_rejects_unknown_key(tmp_path):
+    res = _run_cfg(tmp_path, "config", "set", "session", "work")
+    assert res.returncode == 0, res.stderr
+    global_cfg = tmp_path / "home" / ".config" / "agent-memory" / "config.json"
+    assert f"Set session to work in {global_cfg}." == res.stdout.strip()
+    assert json.loads(global_cfg.read_text(encoding="utf-8")) == {"session": "work"}
+
+    res2 = _run_cfg(tmp_path, "config", "set", "store", "custom/mem.jsonl")
+    assert res2.returncode == 0, res2.stderr
+    assert json.loads(global_cfg.read_text(encoding="utf-8")) == {
+        "session": "work",
+        "store": "custom/mem.jsonl",
+    }
+
+    bad_key = _run_cfg(tmp_path, "config", "set", "unknown", "val")
+    assert bad_key.returncode == 2
+    assert "unknown config key" in bad_key.stderr
+
+    bad_val = _run_cfg(tmp_path, "config", "set", "session", "   ")
+    assert bad_val.returncode == 2
+    assert "must not be empty" in bad_val.stderr
