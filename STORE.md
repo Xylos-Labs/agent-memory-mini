@@ -16,8 +16,9 @@ Override it in this order of precedence:
 2. The `AGENT_MEMORY_STORE` environment variable.
 3. The current workspace's store (see Workspaces in the README).
 4. The `store` value in the config file (see Config file in the README):
-   `.agent-memory/config.json` in the current directory, or
-   `~/.config/agent-memory/config.json` when there is no project-local one.
+   `.agent-memory/config.json` in the current directory overrides
+   `~/.config/agent-memory/config.json` per key. If the local file only sets
+   `session`, the global `store` still applies.
 5. The default path above.
 
 The config file can also set a default `session`, used for new notes and
