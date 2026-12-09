@@ -51,6 +51,7 @@ from . import compact as compact_mod
 from . import crypto as crypto_mod
 from . import gitsync as gitsync_mod
 from . import handoff as handoff_mod
+from . import history as history_mod
 from . import mcp as mcp_mod
 from . import resolve as resolve_mod
 from . import search as search_mod
@@ -574,7 +575,41 @@ def cmd_recall(args) -> int:
     except re.error as exc:
         print(f"error: invalid regex {args.query!r}: {exc}", file=sys.stderr)
         return 2
+    filters = {
+        "session": session,
+        "tag": args.tag,
+        "tags": args.tags,
+        "days": args.days,
+        "after": args.after,
+        "before": args.before,
+        "limit": args.limit,
+        "sort": args.sort,
+        "exact": args.exact,
+        "fuzzy": args.fuzzy,
+        "regex": args.regex,
+    }
+    returned_ids = [r.get("id", "") for r in results if r.get("id")]
+    history_mod.log_recall(_store_path(args), args.query, filters, returned_ids)
     return _print_json_out(results, single_line=args.json, out=args.out)
+
+
+def cmd_history(args) -> int:
+    if not _validate_limit(args.limit):
+        print("error: --limit must be a positive integer", file=sys.stderr)
+        return 2
+    if args.days is not None and args.days < 1:
+        print("error: --days must be a positive integer", file=sys.stderr)
+        return 2
+    entries, skipped = history_mod.load_history(
+        _store_path(args),
+        limit=args.limit,
+        days=args.days,
+    )
+    if skipped:
+        noun = "entry" if skipped == 1 else "entries"
+        print(f"warning: skipped {skipped} malformed recall history {noun}", file=sys.stderr)
+    print(history_mod.format_history(entries))
+    return 0
 
 
 def cmd_list(args) -> int:
@@ -1521,6 +1556,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Only check notes applying to this app (default: all scopes).",
     )
     p.set_defaults(func=cmd_conflicts)
+
+    p = sub.add_parser("history", help="Show recent recall history.")
+    p.add_argument("--limit", type=int, default=20)
+    p.add_argument("--days", type=int, default=None, help="Only entries from the last N days.")
+    p.set_defaults(func=cmd_history)
 
     p = sub.add_parser("recall", help="Search notes by keyword, fuzzy match, regex.")
     p.add_argument("query")
