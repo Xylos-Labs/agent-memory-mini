@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Make the TUI delete confirmation explicit: only lowercase `y` deletes the selected note; any other key cancels without changing the store.
+
 ### Added
 
 - Remove named workspaces with `agent-memory workspace remove <name>`, refusing to remove the currently active workspace or an unknown name (#176).

@@ -349,8 +349,10 @@ agent-memory tui
 | Enter | View the selected note in full |
 | / | Search (type to filter, Esc or Enter when done, Esc again clears) |
 | a | Add a note (type the text, `#tag` words become tags, Enter saves) |
-| d | Delete the selected note (y confirms, n cancels) |
+| d | Ask to delete the selected note (only lowercase y confirms; any other key cancels) |
 | q | Quit (Esc goes back from a note) |
+
+Pressing `d` shows `Delete this note? (y/n)` with the selected note. Press `y` to delete it; any other key cancels and leaves the store unchanged.
 
 It uses the same store as the CLI: pass `--store PATH` before `tui`, or set `AGENT_MEMORY_STORE`. Stdlib curses only, no new dependency. Quitting restores the terminal; without an interactive terminal it exits with a clear error instead of hanging.
 

@@ -194,16 +194,17 @@ def handle_key(state: TuiState, key: str | None) -> str | None:
 
     Returns ACTION_QUIT, ACTION_SAVE or ACTION_DELETE when the caller
     should act on the key (quit, save the add buffer, delete the selected
-    note); otherwise returns None. Unknown keys are ignored.
+    note); otherwise returns None. Unknown keys cancel confirmation and
+    are ignored in other modes.
     """
+    if state.mode == "confirm":
+        return _handle_confirm_key(state, key)
     if key is None:
         return None
     if state.mode == "detail":
         return _handle_detail_key(state, key)
     if state.mode == "add":
         return _handle_add_key(state, key)
-    if state.mode == "confirm":
-        return _handle_confirm_key(state, key)
     return _handle_list_key(state, key)
 
 
@@ -269,11 +270,10 @@ def _handle_add_key(state: TuiState, key: str) -> str | None:
     return None
 
 
-def _handle_confirm_key(state: TuiState, key: str) -> str | None:
+def _handle_confirm_key(state: TuiState, key: str | None) -> str | None:
     if key == "y":
         return ACTION_DELETE
-    if key in ("n", ESC, "q"):
-        state.mode = "list"
+    state.mode = "list"
     return None
 
 
@@ -325,7 +325,7 @@ def _footer(screen, state: TuiState, height: int, width: int) -> None:
         "list": "Up/Down or j/k move - Enter view - / search - a add - d delete - q quit",
         "detail": "Up/Down scroll - q/Esc back to list",
         "add": "Enter save - Esc cancel - #tag adds a tag",
-        "confirm": "y delete - n/Esc cancel",
+        "confirm": "y delete - any other key cancels",
     }
     if state.searching:
         hints["list"] = "type to filter - Backspace deletes - Esc/Enter done"
@@ -393,7 +393,7 @@ def draw_confirm(screen, state: TuiState) -> None:
     if record is None:
         _safe_addstr(screen, 2, 0, "No note selected.")
     else:
-        _safe_addstr(screen, 2, 0, "Delete this note?")
+        _safe_addstr(screen, 2, 0, "Delete this note? (y/n)")
         _safe_addstr(screen, 3, 0, truncate(format_list_line(record, width), width))
     _footer(screen, state, height, width)
     screen.refresh()
