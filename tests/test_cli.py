@@ -603,6 +603,29 @@ def test_cli_edit_tags_by_unique_prefix(tmp_path):
     assert updated["tags"] == ["auth", "fixed"]
 
 
+def test_cli_edit_moves_note_to_another_session(tmp_path):
+    saved = _run(tmp_path, "remember", "fixed login bug", "--tags", "bug", "--session", "triage")
+    assert saved.returncode == 0, saved.stderr
+    record = json.loads(saved.stdout)
+
+    moved = _run(tmp_path, "edit", record["id"][:4], "--session", "auth-refactor")
+    assert moved.returncode == 0, moved.stderr
+    expected = {**record, "session": "auth-refactor"}
+    assert json.loads(moved.stdout) == expected
+    assert json.loads(_run(tmp_path, "list", "--session", "auth-refactor").stdout) == [expected]
+    assert json.loads(_run(tmp_path, "list", "--session", "triage").stdout) == []
+
+
+def test_cli_edit_rejects_blank_session(tmp_path):
+    saved = _run(tmp_path, "remember", "fixed login bug", "--session", "triage")
+    assert saved.returncode == 0, saved.stderr
+    record = json.loads(saved.stdout)
+    r = _run(tmp_path, "edit", record["id"], "--session", "   ")
+    assert r.returncode == 2
+    assert "session must not be empty" in r.stderr
+    assert json.loads(_run(tmp_path, "show", record["id"]).stdout) == record
+
+
 def test_cli_edit_unknown_id_fails(tmp_path):
     saved = _run(tmp_path, "remember", "fixed login bug")
     assert saved.returncode == 0, saved.stderr
@@ -614,13 +637,13 @@ def test_cli_edit_unknown_id_fails(tmp_path):
     assert (tmp_path / "memory.jsonl").read_bytes() == before
 
 
-def test_cli_edit_requires_text_or_tags(tmp_path):
+def test_cli_edit_requires_at_least_one_field(tmp_path):
     saved = _run(tmp_path, "remember", "fixed login bug")
     assert saved.returncode == 0, saved.stderr
     record = json.loads(saved.stdout)
     r = _run(tmp_path, "edit", record["id"])
     assert r.returncode == 2
-    assert "edit requires --text and/or --tags" in r.stderr
+    assert "edit requires at least one of --text, --tags or --session" in r.stderr
 
 
 def test_cli_edit_empty_text_fails(tmp_path):

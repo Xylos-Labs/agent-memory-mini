@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Move a note to another session with `edit <id> --session <name>` without changing its id or timestamp (#172).
 - Remove named workspaces with `agent-memory workspace remove <name>`, refusing to remove the currently active workspace or an unknown name (#176).
 - Inspect the effective store and session (with source) using `agent-memory config show`, and update `store` or `session` in the config file using `agent-memory config set <key> <value>` (#173).
 - Preview JSONL imports without modifying the store using `agent-memory import <file> --dry-run`, printing the count of valid notes and skipped line numbers (#171).
