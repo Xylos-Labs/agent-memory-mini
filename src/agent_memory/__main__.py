@@ -851,8 +851,8 @@ def cmd_show(args) -> int:
 def cmd_edit(args) -> int:
     store_path = _store_path(args)
     passphrase = _passphrase_for(store_path)
-    if args.text is None and args.tags is None:
-        print("error: edit requires --text and/or --tags", file=sys.stderr)
+    if args.text is None and args.tags is None and args.session is None:
+        print("error: edit requires at least one of --text, --tags or --session", file=sys.stderr)
         return 2
     try:
         record = store_mod.update(
@@ -860,6 +860,7 @@ def cmd_edit(args) -> int:
             args.record_id,
             text=args.text,
             tags=args.tags.split(",") if args.tags is not None else None,
+            session=args.session,
             passphrase=passphrase,
         )
     except ValueError as exc:
@@ -1683,6 +1684,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("record_id", help="Note ID or unique ID prefix.")
     p.add_argument("--text", default=None, help="New note text.")
     p.add_argument("--tags", default=None, help="New tags, comma-separated (replaces old tags).")
+    p.add_argument("--session", help="Move the note to this session.")
     p.set_defaults(func=cmd_edit)
 
     p = sub.add_parser(

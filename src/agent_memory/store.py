@@ -263,17 +263,20 @@ def update(
     text: str | None = None,
     tags: list | None = None,
     passphrase: str | None = None,
+    *,
+    session: str | None = None,
 ) -> dict | None:
-    """Update a note by id or unique id prefix. Returns the updated record.
+    """Update the supplied text, tags or session by id or unique id prefix.
 
-    Only the supplied fields change: `text` and/or `tags` are replaced,
-    while the id, timestamp and every other field are kept. Returns None
-    when no unique note matches. Raises ValueError on empty text.
+    The id, timestamp and all unspecified fields are kept. Returns None
+    when no unique note matches. Raises ValueError on empty text or session.
     """
     if not (record_id or "").strip():
         return None
     if text is not None and not text.strip():
         raise ValueError("note text must not be empty")
+    if session is not None and not session.strip():
+        raise ValueError("session must not be empty")
     records = load_all(store_path, passphrase=passphrase)
     index = _find_record_index(records, record_id)
     if index is None:
@@ -283,6 +286,8 @@ def update(
         record["text"] = text.strip()
     if tags is not None:
         record["tags"] = sorted({t.strip().lower() for t in tags if t.strip()})
+    if session is not None:
+        record["session"] = session
     records[index] = record
     write_all(store_path, records, passphrase=passphrase)
     return record
