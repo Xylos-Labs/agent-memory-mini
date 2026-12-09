@@ -24,6 +24,7 @@ from typing import TextIO
 from . import __version__
 from . import crypto as crypto_mod
 from . import gitsync as gitsync_mod
+from . import history as history_mod
 from . import resolve as resolve_mod
 from . import search as search_mod
 from . import store as store_mod
@@ -182,7 +183,21 @@ def _tool_recall(store_path, args, passphrase=None):
     if days is not None:
         records = summary_mod.recent_records(records, days)
     records = summary_mod.filter_by_date(records, after, before)
-    return search_mod.recall(records, query, limit=limit, sort=sort, exact=exact)
+    results = search_mod.recall(records, query, limit=limit, sort=sort, exact=exact)
+    filters = {
+        "session": args.get("session"),
+        "tag": args.get("tag"),
+        "tags": args.get("tags"),
+        "days": days,
+        "after": args.get("after"),
+        "before": args.get("before"),
+        "limit": limit,
+        "sort": sort,
+        "exact": exact,
+    }
+    returned_ids = [r.get("id", "") for r in results if r.get("id")]
+    history_mod.log_recall(store_path, query, filters, returned_ids)
+    return results
 
 
 def _tool_list(store_path, args, passphrase=None):

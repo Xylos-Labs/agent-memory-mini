@@ -368,6 +368,24 @@ It uses the same store as the CLI: pass `--store PATH` before `tui`, or set `AGE
 
 **Resolve.** `resolve <policy_key>` answers "what did we know on this date, for this app, at that time?" A decision note carries `recorded_at` (set automatically when the note is stored, never changed by `remember --date`), `effective_from` (when it takes effect, defaults to `recorded_at`), an optional `valid_until`, a `scope` (`mobile`, `web`, or `all`), and an optional `supersedes` id. `resolve` only trusts notes with these fields, picks the applicable note with the latest `effective_from`, and returns its text plus `source_id`. `--as-of` limits the evidence to what was recorded by that time. If two applicable notes conflict it returns `ambiguous` with both notes; if none applies it returns `insufficient_evidence`.
 
+## Recall history
+
+Every successful `recall` (via CLI or MCP) appends an entry to `recall-history.jsonl` next to the effective `memory.jsonl` store, recording the timestamp, query, applied filters, and returned note IDs. History logging is append-only and best-effort: if writing the history file fails, `recall` still returns its results normally.
+
+```bash
+agent-memory history
+# show the 20 most recent recall operations, newest first
+
+agent-memory history --limit 10
+# show at most 10 entries
+
+agent-memory history --days 7
+# restrict to the last 7 days
+
+agent-memory history --days 7 --limit 10
+# combine time window and limit
+```
+
 ## Encryption
 
 Notes can contain secrets and private decisions. Encrypt the store so it is safe to back up and sync:
