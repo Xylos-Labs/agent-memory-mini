@@ -416,7 +416,14 @@ def cmd_resolve(args) -> int:
         if as_of is None:
             return 2
     records = store_mod.load_all(_store_path(args), passphrase=_passphrase_for(_store_path(args)))
-    _print_json(resolve_mod.resolve(records, args.policy_key, at=at, scope=args.scope, as_of=as_of))
+    explanation: list[str] | None = [] if args.explain else None
+    result = resolve_mod.resolve(
+        records, args.policy_key, at=at, scope=args.scope, as_of=as_of, explanation=explanation
+    )
+    if explanation is None:
+        _print_json(result)
+    else:
+        print("\n".join(explanation))
     return 0
 
 
@@ -1510,6 +1517,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Knowledge cutoff: only evidence recorded by this time counts.",
     )
+    p.add_argument("--explain", action="store_true", help="Explain the chosen and skipped notes.")
     p.set_defaults(func=cmd_resolve)
     p = sub.add_parser(
         "conflicts", help="List decision notes that contradict each other for one policy key."

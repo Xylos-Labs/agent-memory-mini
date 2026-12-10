@@ -191,7 +191,12 @@ def test_mcp_resolve_valid_until_and_as_of(client):
     client.initialize()
     client.tool_text(
         "remember",
-        {"text": "9", "policy_key": "login.rate_limit", "valid_until": "2026-12-10"},
+        {
+            "text": "9",
+            "policy_key": "login.rate_limit",
+            "effective_from": "2026-12-08",
+            "valid_until": "2026-12-10",
+        },
     )
     before_expiry = client.tool_text(
         "resolve", {"policy_key": "login.rate_limit", "at": "2026-12-09"}
