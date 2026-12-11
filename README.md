@@ -50,6 +50,11 @@ python -m agent_memory backups --clean --older-than 30d --yes
 # Validate every line in the store file and report any corrupt records
 python -m agent_memory doctor
 
+# Fix safe problems (missing trailing newline, duplicate ids, unparseable
+# timestamps), backing up the store first; anything it cannot fix safely
+# is reported, not changed
+python -m agent_memory doctor --fix
+
 # Save a note
 python -m agent_memory remember "fixed login bug" --tags bug,auth
 # {"id": "a1b2c3d4", "timestamp": "...", "session": "default",
