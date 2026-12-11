@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Inspect the effective store and session (with source) using `agent-memory config show`, and update `store` or `session` in the config file using `agent-memory config set <key> <value>` (#173).
 - Preview JSONL imports without modifying the store using `agent-memory import <file> --dry-run`, printing the count of valid notes and skipped line numbers (#171).
 - List timestamped store backups with `agent-memory backups` and prune old files with `--clean --older-than 30d --yes`. Omit `--yes` to preview the deletion (#179).
+- Support `--session` and `--tag` filters (case-insensitive) on `agent-memory count` and combine them with `--days` (#180).
 
 ## [0.5.0] - 2026-12-06
 
