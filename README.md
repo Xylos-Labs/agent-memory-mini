@@ -99,10 +99,12 @@ python -m agent_memory sessions
 python -m agent_memory sessions --sort count   # most notes first, ties by name
 python -m agent_memory sessions --sort name    # alphabetical
 
-# Count notes, or only recent ones in one session or tag
+# Count notes, or filter by session, tag (case-insensitive), and/or recent days
 python -m agent_memory count
-python -m agent_memory count --days 7
-python -m agent_memory count --session auth --tag bug
+python -m agent_memory count --session auth-refactor
+python -m agent_memory count --tag bug
+python -m agent_memory count --tag bug --days 7
+python -m agent_memory count --session auth-refactor --tag bug --days 7
 
 # Recall within one session or tag only
 python -m agent_memory recall "login" --session auth
