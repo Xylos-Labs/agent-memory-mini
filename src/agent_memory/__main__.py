@@ -1352,6 +1352,24 @@ def cmd_backups(args) -> int:
 
 
 def cmd_doctor(args) -> int:
+    if getattr(args, "fix", False):
+        try:
+            fixes, remaining, backup_path = store_mod.fix_store(_store_path(args))
+        except store_mod.EncryptedStoreError:
+            print(
+                "error: doctor --fix cannot fix an encrypted store; decrypt the store first",
+                file=sys.stderr,
+            )
+            return 2
+        if backup_path is not None:
+            print(f"Backed up to {backup_path}")
+        for fix in fixes:
+            print(f"Fixed {fix}")
+        for lineno, reason in remaining:
+            print(f"Line {lineno}: {reason} (cannot fix safely)")
+        checked, valid, errors = store_mod.validate_store(_store_path(args))
+        print(f"Checked {checked} lines: {valid} valid, {len(errors)} bad.")
+        return 2 if remaining or errors else 0
     checked, valid, errors = store_mod.validate_store(_store_path(args))
     print(f"Checked {checked} lines: {valid} valid, {len(errors)} bad.")
     for lineno, reason in errors:
@@ -1794,6 +1812,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_backups)
 
     p = sub.add_parser("doctor", help="Validate the JSONL store line by line.")
+    p.add_argument(
+        "--fix",
+        action="store_true",
+        help="Fix safe problems (missing trailing newline, duplicate ids,"
+        " unparseable timestamps), backing up the store first.",
+    )
     p.set_defaults(func=cmd_doctor)
 
     p = sub.add_parser("completion", help="Print a shell completion script.")
