@@ -315,3 +315,207 @@ def test_validate_store_reports_valid_and_bad_lines(tmp_path):
         (6, "missing id"),
         (7, "missing id, missing text"),
     ]
+
+
+# --- doctor --fix ---------------------------------------------------------
+
+FIX_NOW = datetime(2026, 12, 1, 0, 0, 0, tzinfo=timezone.utc)
+
+
+def _record(record_id, text, timestamp="2026-11-29T11:30:00+00:00"):
+    record = {"id": record_id, "text": text}
+    if timestamp is not None:
+        record["timestamp"] = timestamp
+        record["recorded_at"] = timestamp
+    return record
+
+
+def _write_records(p, records, trailing_newline=True):
+    text = "".join(json.dumps(r) + "\n" for r in records)
+    if not trailing_newline:
+        text = text[:-1]
+    p.write_text(text, encoding="utf-8")
+    return text
+
+
+def test_fix_store_missing_trailing_newline(tmp_path):
+    p = tmp_path / "m.jsonl"
+    before = _write_records(
+        p, [_record("a1b2c3d4", "one"), _record("e5f6a7b8", "two")], trailing_newline=False
+    )
+    fixes, remaining, backup_path = store_mod.fix_store(p, now=FIX_NOW)
+    assert fixes == ["missing trailing newline"]
+    assert remaining == []
+    assert backup_path == tmp_path / "backup-2026-12-01T000000.jsonl"
+    assert backup_path.read_text(encoding="utf-8") == before
+    assert p.read_text(encoding="utf-8") == before + "\n"
+    assert [r["text"] for r in store_mod.load_all(p)] == ["one", "two"]
+
+
+def test_fix_store_duplicate_ids_reassign_rest(tmp_path):
+    p = tmp_path / "m.jsonl"
+    before = _write_records(
+        p, [_record("a1b2c3d4", "one"), _record("a1b2c3d4", "two"), _record("a1b2c3d4", "three")]
+    )
+    fixes, remaining, backup_path = store_mod.fix_store(p, now=FIX_NOW)
+    assert remaining == []
+    assert backup_path is not None
+    assert backup_path.read_bytes() == before.encode("utf-8")
+    records = store_mod.load_all(p)
+    assert records[0]["id"] == "a1b2c3d4"
+    assert len({r["id"] for r in records}) == 3
+    assert all(len(r["id"]) == 8 for r in records)
+    assert [r["text"] for r in records] == ["one", "two", "three"]
+    assert len(fixes) == 2
+    assert fixes[0].startswith("duplicate id a1b2c3d4 on line 2 ")
+    assert records[1]["id"] in fixes[0]
+    assert records[2]["id"] in fixes[1]
+
+
+def test_fix_store_new_id_avoids_collisions(tmp_path, monkeypatch):
+    p = tmp_path / "m.jsonl"
+    _write_records(p, [_record("a1b2c3d4", "one"), _record("a1b2c3d4", "two")])
+    ids = iter(["a1b2c3d4", "ffffffff"])
+    monkeypatch.setattr(store_mod, "_new_id", lambda: next(ids))
+    store_mod.fix_store(p, now=FIX_NOW)
+    assert [r["id"] for r in store_mod.load_all(p)] == ["a1b2c3d4", "ffffffff"]
+
+
+def test_fix_store_unparseable_timestamp_prev_plus_one_second(tmp_path):
+    p = tmp_path / "m.jsonl"
+    _write_records(
+        p,
+        [
+            _record("a1b2c3d4", "one", "2026-11-29T11:30:00+00:00"),
+            _record("e5f6a7b8", "two", "not a date"),
+            _record("c9d8e7f6", "three", "2026-11-29T11:30:10+00:00"),
+        ],
+    )
+    fixes, remaining, _ = store_mod.fix_store(p, now=FIX_NOW)
+    assert remaining == []
+    assert len(fixes) == 2
+    assert all("unparseable" in fix for fix in fixes)
+    records = store_mod.load_all(p)
+    assert records[1]["timestamp"] == "2026-11-29T11:30:01+00:00"
+    assert records[1]["recorded_at"] == "2026-11-29T11:30:01+00:00"
+
+
+def test_fix_store_unparseable_timestamp_midpoint_when_next_is_close(tmp_path):
+    p = tmp_path / "m.jsonl"
+    _write_records(
+        p,
+        [
+            _record("a1b2c3d4", "one", "2026-11-29T11:30:00+00:00"),
+            _record("e5f6a7b8", "two", "junk"),
+            _record("c9d8e7f6", "three", "2026-11-29T11:30:01+00:00"),
+        ],
+    )
+    store_mod.fix_store(p, now=FIX_NOW)
+    fixed = store_mod.load_all(p)[1]["timestamp"]
+    assert store_mod._parse_timestamp(fixed) == datetime(
+        2026, 11, 29, 11, 30, 0, 500000, tzinfo=timezone.utc
+    )
+
+
+def test_fix_store_unparseable_timestamp_next_minus_one_second(tmp_path):
+    p = tmp_path / "m.jsonl"
+    _write_records(
+        p,
+        [
+            _record("a1b2c3d4", "one", "junk"),
+            _record("e5f6a7b8", "two", "2026-11-29T11:30:10+00:00"),
+        ],
+    )
+    store_mod.fix_store(p, now=FIX_NOW)
+    assert store_mod.load_all(p)[0]["timestamp"] == "2026-11-29T11:30:09+00:00"
+
+
+def test_fix_store_unparseable_timestamp_no_neighbours_use_now(tmp_path):
+    p = tmp_path / "m.jsonl"
+    _write_records(p, [_record("a1b2c3d4", "one", "junk"), _record("e5f6a7b8", "two", "also junk")])
+    store_mod.fix_store(p, now=FIX_NOW)
+    records = store_mod.load_all(p)
+    assert records[0]["timestamp"] == "2026-12-01T00:00:01+00:00"
+    assert records[1]["timestamp"] == "2026-12-01T00:00:02+00:00"
+
+
+def test_fix_store_unparseable_recorded_at_only(tmp_path):
+    p = tmp_path / "m.jsonl"
+    record = _record("a1b2c3d4", "one", "2026-11-29T11:30:00+00:00")
+    record["recorded_at"] = "junk"
+    _write_records(p, [record, _record("e5f6a7b8", "two", "2026-11-29T11:30:10+00:00")])
+    fixes, _, _ = store_mod.fix_store(p, now=FIX_NOW)
+    assert len(fixes) == 1
+    assert "unparseable recorded_at" in fixes[0]
+    loaded = store_mod.load_all(p)[0]
+    assert loaded["timestamp"] == "2026-11-29T11:30:00+00:00"
+    assert loaded["recorded_at"] == "2026-11-29T11:30:01+00:00"
+
+
+def test_fix_store_missing_timestamp_key_left_alone(tmp_path):
+    p = tmp_path / "m.jsonl"
+    before = _write_records(p, [_record("a1b2c3d4", "one", timestamp=None)])
+    fixes, remaining, backup_path = store_mod.fix_store(p, now=FIX_NOW)
+    assert fixes == []
+    assert remaining == []
+    assert backup_path is None
+    assert p.read_text(encoding="utf-8") == before
+
+
+def test_fix_store_unfixable_lines_preserved_and_no_backup(tmp_path):
+    p = tmp_path / "m.jsonl"
+    before = '{"id": "a1b2c3d4", "text": "good note"}\n\n{bad json\n[1, 2, 3]\n{"id": "e5f6a7b8"}\n'
+    p.write_text(before, encoding="utf-8")
+    fixes, remaining, backup_path = store_mod.fix_store(p, now=FIX_NOW)
+    assert fixes == []
+    assert remaining == [
+        (3, "not valid JSON"),
+        (4, "not a JSON object"),
+        (5, "missing text"),
+    ]
+    assert backup_path is None
+    assert list(tmp_path.glob("backup-*.jsonl")) == []
+    assert p.read_text(encoding="utf-8") == before
+
+
+def test_fix_store_blank_lines_and_untouched_lines_preserved(tmp_path):
+    p = tmp_path / "m.jsonl"
+    spaced = '{"id":  "a1b2c3d4",   "text": "spaced out"}\n'
+    before = spaced + "\n" + '{"id": "a1b2c3d4", "text": "dup", "timestamp": "junk"}\n'
+    p.write_text(before, encoding="utf-8")
+    store_mod.fix_store(p, now=FIX_NOW)
+    lines = p.read_text(encoding="utf-8").splitlines(keepends=True)
+    assert lines[0] == spaced
+    assert lines[1] == "\n"
+    fixed = json.loads(lines[2])
+    assert fixed["text"] == "dup"
+    assert fixed["id"] != "a1b2c3d4"
+    assert fixed["timestamp"] == "2026-12-01T00:00:01+00:00"
+
+
+def test_fix_store_missing_store(tmp_path):
+    p = tmp_path / "missing.jsonl"
+    assert store_mod.fix_store(p, now=FIX_NOW) == ([], [], None)
+    assert not p.exists()
+
+
+def test_fix_store_clean_store_touches_nothing(tmp_path):
+    p = tmp_path / "m.jsonl"
+    before = _write_records(p, [_record("a1b2c3d4", "one"), _record("e5f6a7b8", "two")])
+    fixes, remaining, backup_path = store_mod.fix_store(p, now=FIX_NOW)
+    assert fixes == []
+    assert remaining == []
+    assert backup_path is None
+    assert list(tmp_path.glob("backup-*.jsonl")) == []
+    assert p.read_text(encoding="utf-8") == before
+
+
+def test_fix_store_encrypted_refuses(tmp_path, fast_kdf):
+    p = tmp_path / "memory.jsonl"
+    store_mod.initialize(p, passphrase=PASS)
+    store_mod.append(p, "secret note", passphrase=PASS)
+    before = p.read_bytes()
+    with pytest.raises(store_mod.EncryptedStoreError):
+        store_mod.fix_store(p, now=FIX_NOW)
+    assert p.read_bytes() == before
+    assert list(tmp_path.glob("backup-*.jsonl")) == []

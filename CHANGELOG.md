@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Inspect the effective store and session (with source) using `agent-memory config show`, and update `store` or `session` in the config file using `agent-memory config set <key> <value>` (#173).
 - Preview JSONL imports without modifying the store using `agent-memory import <file> --dry-run`, printing the count of valid notes and skipped line numbers (#171).
 - List timestamped store backups with `agent-memory backups` and prune old files with `--clean --older-than 30d --yes`. Omit `--yes` to preview the deletion (#179).
+- Repair safe store problems with `agent-memory doctor --fix`: a missing trailing newline, duplicate ids (the first keeps its id, the rest are reassigned), and unparseable timestamps (replaced with a fallback from file order), backing up the store first; problems it cannot fix safely are reported, not changed (#159).
 
 ## [0.5.0] - 2026-12-06
 

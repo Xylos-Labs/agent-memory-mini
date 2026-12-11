@@ -29,7 +29,7 @@ import re
 import secrets
 import shutil
 import stat
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import crypto as crypto_mod
@@ -467,3 +467,160 @@ def validate_store(store_path: Path) -> tuple[int, int, list[tuple[int, str]]]:
             continue
         valid += 1
     return checked, valid, errors
+
+
+def fix_store(
+    store_path: Path, now: datetime | None = None
+) -> tuple[list[str], list[tuple[int, str]], Path | None]:
+    """Fix the store problems `doctor --fix` can repair safely.
+
+    Returns ``(fixes, remaining, backup_path)``: ``fixes`` is one
+    human-readable message per repair, ``remaining`` is a list of
+    ``(line_number, reason)`` for lines that cannot be fixed safely, and
+    ``backup_path`` is the backup taken before rewriting (None when
+    nothing was changed, so no backup is created either).
+
+    Repaired: a missing trailing newline at end of file; duplicate note
+    ids (the first keeps its id, the rest are re-assigned fresh ids that
+    collide with no existing or newly assigned id); a ``timestamp`` or
+    ``recorded_at`` that is present but does not parse, replaced with a
+    fallback that preserves file order -- the previous valid timestamp
+    plus one second (the midpoint when that would reach the next valid
+    one), else the next valid timestamp minus one second, else ``now``
+    plus one second per successive bad note. A record without a
+    timestamp key at all is left alone.
+
+    Unfixable lines (invalid JSON, not an object, missing id or text)
+    are reported in ``remaining`` and preserved byte-for-byte, as are
+    blank lines. A missing store needs no fix; an encrypted store
+    raises EncryptedStoreError.
+    """
+    if not store_path.exists():
+        return [], [], None
+    if is_encrypted(store_path):
+        raise EncryptedStoreError("store is encrypted; a passphrase is required")
+    raw_lines = store_path.read_text(encoding="utf-8").splitlines(keepends=True)
+
+    records: list[dict | None] = []
+    remaining: list[tuple[int, str]] = []
+    for lineno, raw_line in enumerate(raw_lines, start=1):
+        if not raw_line.strip():
+            records.append(None)
+            continue
+        try:
+            obj = json.loads(raw_line)
+        except json.JSONDecodeError:
+            records.append(None)
+            remaining.append((lineno, "not valid JSON"))
+            continue
+        if not isinstance(obj, dict):
+            records.append(None)
+            remaining.append((lineno, "not a JSON object"))
+            continue
+        missing = []
+        if not isinstance(obj.get("id"), str) or not obj["id"].strip():
+            missing.append("missing id")
+        if not isinstance(obj.get("text"), str) or not obj["text"].strip():
+            missing.append("missing text")
+        if missing:
+            records.append(None)
+            remaining.append((lineno, ", ".join(missing)))
+            continue
+        records.append(obj)
+
+    base_now = now or datetime.now(timezone.utc)
+    fallback_count = 0
+    # Effective timestamp per line, for file-order fallbacks: the
+    # record's parseable timestamp (else recorded_at), updated as bad
+    # timestamps are fixed so later notes order after them.
+    effective: list[datetime | None] = []
+    for record in records:
+        if record is None:
+            effective.append(None)
+        else:
+            effective.append(
+                _parse_timestamp(record.get("timestamp"))
+                or _parse_timestamp(record.get("recorded_at"))
+            )
+
+    def fallback_value(prev: datetime | None, nxt: datetime | None) -> datetime:
+        nonlocal fallback_count
+        if prev is not None:
+            candidate = prev + timedelta(seconds=1)
+            if nxt is not None and candidate >= nxt:
+                candidate = prev + (nxt - prev) / 2
+                if candidate <= prev:
+                    candidate = nxt - timedelta(seconds=1)
+            return candidate
+        if nxt is not None:
+            return nxt - timedelta(seconds=1)
+        fallback_count += 1
+        return base_now + timedelta(seconds=fallback_count)
+
+    fixes: list[str] = []
+    changed: set[int] = set()
+    used_ids = {r["id"] for r in records if r is not None}
+    kept_ids: set[str] = set()
+    for index, record in enumerate(records):
+        if record is None:
+            continue
+        lineno = index + 1
+        if record["id"] in kept_ids:
+            new_id = _new_id()
+            while new_id in used_ids:
+                new_id = _new_id()
+            old_id = record["id"]
+            record["id"] = new_id
+            used_ids.add(new_id)
+            kept_ids.add(new_id)
+            fixes.append(
+                f"duplicate id {old_id} on line {lineno} "
+                f"(kept first occurrence, reassigned to {new_id})"
+            )
+            changed.add(index)
+        else:
+            kept_ids.add(record["id"])
+        bad_fields = [
+            field
+            for field in ("timestamp", "recorded_at")
+            if field in record and _parse_timestamp(record[field]) is None
+        ]
+        if bad_fields:
+            # One fallback per bad note, anchored on the nearest valid
+            # timestamps around it. A bad `recorded_at` orders after the
+            # note's own valid `timestamp`; a bad `timestamp` orders
+            # before the note's own valid `recorded_at`.
+            prev_record = next((t for t in reversed(effective[:index]) if t is not None), None)
+            next_record = next((t for t in effective[index + 1 :] if t is not None), None)
+            if bad_fields == ["recorded_at"]:
+                prev = _parse_timestamp(record.get("timestamp")) or prev_record
+                nxt = next_record
+            else:
+                prev = prev_record
+                nxt = _parse_timestamp(record.get("recorded_at")) or next_record
+            fallback = fallback_value(prev, nxt)
+            fallback_iso = fallback.isoformat()
+            for field in bad_fields:
+                record[field] = fallback_iso
+                fixes.append(f"unparseable {field} on line {lineno} (replaced with {fallback_iso})")
+            changed.add(index)
+            effective[index] = _parse_timestamp(record.get("timestamp")) or _parse_timestamp(
+                record.get("recorded_at")
+            )
+
+    newline_fix = False
+    if raw_lines and not raw_lines[-1].endswith("\n") and records[-1] is not None:
+        newline_fix = True
+        fixes.append("missing trailing newline")
+
+    if not fixes:
+        return [], remaining, None
+    with locking_mod.acquire(store_path):
+        backup_path = backup(store_path, now=now)
+        outputs = list(raw_lines)
+        for index in changed:
+            outputs[index] = json.dumps(records[index], ensure_ascii=False) + "\n"
+        if newline_fix and len(raw_lines) - 1 not in changed:
+            outputs[-1] = raw_lines[-1] + "\n"
+        store_path.write_text("".join(outputs), encoding="utf-8")
+    return fixes, remaining, backup_path
