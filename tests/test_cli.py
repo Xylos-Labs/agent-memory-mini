@@ -2664,3 +2664,109 @@ def test_cli_export_handoff_columns_rejected(tmp_path):
     result = _run(tmp_path, "export", "--format", "handoff", "--columns", "text")
     assert result.returncode == 2
     assert "--columns only works with --format csv" in result.stderr
+
+
+def _explain_resolve(tmp_path, notes, *flags):
+    path = tmp_path / "memory.jsonl"
+    path.write_text(
+        "".join(
+            json.dumps(
+                {
+                    "id": note_id,
+                    "session": "default",
+                    "text": text,
+                    "tags": [],
+                    "timestamp": "2026-12-01T00:00:00+00:00",
+                    "recorded_at": "2026-12-01",
+                    "policy_key": "login.rate_limit",
+                    **fields,
+                }
+            )
+            + "\n"
+            for note_id, text, fields in notes
+        ),
+        encoding="utf-8",
+    )
+    result = _run(
+        tmp_path,
+        "resolve",
+        "login.rate_limit",
+        "--scope",
+        "mobile",
+        "--at",
+        "2026-12-12",
+        "--as-of",
+        "2026-12-15",
+        *flags,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stderr == ""
+    return result.stdout
+
+
+def test_resolve_explain_traces_skips_without_changing_default_json(tmp_path):
+    notes = [
+        ("original", "superseded text", {}),
+        ("winner", "3", {"effective_from": "2026-12-12", "supersedes": "original"}),
+        ("web-only", "wrong scope text", {"scope": "web"}),
+        ("future", "not effective text", {"effective_from": "2026-12-13"}),
+        ("expired", "expired text", {"valid_until": "2026-12-12"}),
+        ("older", "older text", {"effective_from": "2026-12-10"}),
+        ("duplicate", "3", {"effective_from": "2026-12-12", "recorded_at": "2026-11-25"}),
+        ("tie", "3", {"effective_from": "2026-12-12"}),
+        ("unknown-yet", "future knowledge text", {"recorded_at": "2026-12-16"}),
+        ("other-policy", "other policy text", {"policy_key": "login.timeout"}),
+    ]
+    expected = {
+        "policy_key": "login.rate_limit",
+        "scope": "mobile",
+        "at": "2026-12-12T00:00:00+00:00",
+        "as_of": "2026-12-15T00:00:00+00:00",
+        "status": "resolved",
+        "value": "3",
+        "source_id": "winner",
+    }
+    assert _explain_resolve(tmp_path, notes) == json.dumps(expected, indent=2) + "\n"
+    lines = _explain_resolve(tmp_path, notes, "--explain").splitlines()
+    assert lines[0] == "Chose winner (effective 2026-12-12T00:00:00+00:00, scope all): '3'"
+    assert set(lines[1:]) == {
+        "Skipped original: superseded by winner",
+        "Skipped web-only: scope web does not match mobile",
+        "Skipped future: not yet effective (2026-12-13T00:00:00+00:00)",
+        "Skipped expired: expired (2026-12-12T00:00:00+00:00)",
+        "Skipped older: older effective date",
+        "Skipped duplicate: same value; another note was recorded later",
+        "Skipped tie: same value and recording time; first listed note wins",
+    }
+    assert len(lines) == 8
+
+
+def test_resolve_explain_ambiguous_lists_candidates_and_skips(tmp_path):
+    notes = [
+        ("first", "3", {"effective_from": "2026-12-12"}),
+        ("second", "5", {"effective_from": "2026-12-12"}),
+        ("old", "unselected", {}),
+    ]
+    assert _explain_resolve(tmp_path, notes, "--explain").splitlines() == [
+        "Ambiguous: latest applicable notes disagree.",
+        "Skipped old: older effective date",
+        "Considered first: tied at the latest effective date",
+        "Considered second: tied at the latest effective date",
+    ]
+
+
+@pytest.mark.parametrize(
+    "notes, skipped",
+    [
+        (
+            [("wrong", "unselected", {"scope": "web"})],
+            ["Skipped wrong: scope web does not match mobile"],
+        ),
+        ([], []),
+    ],
+)
+def test_resolve_explain_insufficient_evidence(tmp_path, notes, skipped):
+    assert _explain_resolve(tmp_path, notes, "--explain").splitlines() == [
+        "Insufficient evidence: no applicable notes.",
+        *skipped,
+    ]

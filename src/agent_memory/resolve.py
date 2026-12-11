@@ -59,47 +59,67 @@ def _record_moment(record, field, fallback_field=None):
         return None
 
 
-def resolve(records, policy_key, at=None, scope="all", as_of=None):
+def _label(value):
+    text = str(value)
+    return text if text.isprintable() else repr(text)
+
+
+def resolve(records, policy_key, at=None, scope="all", as_of=None, *, explanation=None):
     """Resolve one decision at a point in time.
 
     Returns a dict with status `resolved`, `ambiguous`, or
     `insufficient_evidence`. `at` and `as_of` default to now; a missing
-    scope means the universal (`all`) decisions only.
+    scope means the universal (`all`) decisions only. An optional
+    `explanation` list receives lines from this same decision path; notes
+    outside the policy or knowledge cutoff are not considered.
     """
     now = datetime.now(timezone.utc)
     at = _parse_moment(at) if at is not None else now
     as_of = _parse_moment(as_of) if as_of is not None else now
     scope = (scope or "all").strip().lower()
 
+    def skip(record, reason):
+        if explanation is not None:
+            explanation.append(f"Skipped {_label(record.get('id', ''))}: {reason}")
+
     applicable = []
     for record in records:
         if record.get("policy_key") != policy_key:
             continue
-        note_scope = str(record.get("scope") or "all").strip().lower()
-        if note_scope != scope and note_scope != "all":
-            continue
         recorded_at = _record_moment(record, "recorded_at", "timestamp")
         if recorded_at is None or recorded_at > as_of:
             continue
+        note_scope = str(record.get("scope") or "all").strip().lower()
+        if note_scope != scope and note_scope != "all":
+            if explanation is not None:
+                skip(record, f"scope {_label(note_scope)} does not match {_label(scope)}")
+            continue
         effective_from = _record_moment(record, "effective_from") or recorded_at
         if effective_from > at:
+            if explanation is not None:
+                skip(record, f"not yet effective ({effective_from.isoformat()})")
             continue
         valid_until = _record_moment(record, "valid_until")
         if valid_until is not None and at >= valid_until:
+            if explanation is not None:
+                skip(record, f"expired ({valid_until.isoformat()})")
             continue
         applicable.append((effective_from, recorded_at, record))
 
     # A note superseded by another applicable note no longer applies.
-    superseded_ids = {
-        str(r.get("supersedes", "")).strip().lower()
-        for _, _, r in applicable
-        if r.get("supersedes")
-    }
-    applicable = [
-        item
-        for item in applicable
-        if str(item[2].get("id", "")).strip().lower() not in superseded_ids
-    ]
+    superseded_by = {}
+    for _, _, record in applicable:
+        if record.get("supersedes"):
+            superseded_by.setdefault(str(record["supersedes"]).strip().lower(), record)
+    active = []
+    for item in applicable:
+        record = item[2]
+        successor = superseded_by.get(str(record.get("id", "")).strip().lower())
+        if successor is not None:
+            if explanation is not None:
+                skip(record, f"superseded by {_label(successor.get('id', ''))}")
+        else:
+            active.append(item)
 
     base = {
         "policy_key": policy_key,
@@ -107,19 +127,48 @@ def resolve(records, policy_key, at=None, scope="all", as_of=None):
         "at": at.isoformat(),
         "as_of": as_of.isoformat(),
     }
-    if not applicable:
+    if not active:
+        if explanation is not None:
+            explanation.insert(0, "Insufficient evidence: no applicable notes.")
         return {**base, "status": "insufficient_evidence"}
 
-    latest_effective = max(item[0] for item in applicable)
-    newest = [item for item in applicable if item[0] == latest_effective]
+    latest_effective = max(item[0] for item in active)
+    newest = []
+    for item in active:
+        if item[0] == latest_effective:
+            newest.append(item)
+        else:
+            skip(item[2], "older effective date")
     values = {item[2].get("text", "") for item in newest}
     if len(values) > 1:
+        if explanation is not None:
+            explanation.insert(0, "Ambiguous: latest applicable notes disagree.")
+            for _, _, record in newest:
+                explanation.append(
+                    f"Considered {_label(record.get('id', ''))}: tied at the latest effective date"
+                )
         return {
             **base,
             "status": "ambiguous",
             "candidates": [item[2] for item in newest],
         }
-    _, _, winner = max(newest, key=lambda item: item[1])
+    chosen = max(newest, key=lambda item: item[1])
+    _, _, winner = chosen
+    if explanation is not None:
+        for item in newest:
+            if item is not chosen:
+                reason = (
+                    "same value; another note was recorded later"
+                    if item[1] < chosen[1]
+                    else "same value and recording time; first listed note wins"
+                )
+                skip(item[2], reason)
+        winner_scope = str(winner.get("scope") or "all").strip().lower()
+        explanation.insert(
+            0,
+            f"Chose {_label(winner.get('id', ''))} (effective {latest_effective.isoformat()}, "
+            f"scope {_label(winner_scope)}): {winner.get('text', '')!r}",
+        )
     return {
         **base,
         "status": "resolved",
