@@ -14,7 +14,9 @@ from pathlib import Path
 
 import pytest
 
+from agent_memory import __main__ as main_mod
 from agent_memory import __version__
+from agent_memory import store as store_mod
 from agent_memory.__main__ import build_parser
 
 
@@ -433,6 +435,146 @@ def test_cli_doctor_reports_bad_line_and_exits_two(tmp_path):
         "Line 2: not valid JSON",
         "Line 3: missing text",
     ]
+
+
+def _write_cli_records(store, records, trailing_newline=True):
+    text = "".join(json.dumps(r) + "\n" for r in records)
+    if not trailing_newline:
+        text = text[:-1]
+    store.write_text(text, encoding="utf-8")
+    return text
+
+
+def test_cli_doctor_fix_missing_newline(tmp_path):
+    store = tmp_path / "memory.jsonl"
+    before = _write_cli_records(
+        store,
+        [
+            {"id": "aaaa0001", "text": "first note"},
+            {"id": "aaaa0002", "text": "second note"},
+        ],
+        trailing_newline=False,
+    )
+    result = _run(tmp_path, "doctor", "--fix")
+    assert result.returncode == 0, result.stderr
+    lines = result.stdout.splitlines()
+    assert lines[0].startswith("Backed up to ")
+    assert lines[0].endswith(".jsonl")
+    assert lines[1] == "Fixed missing trailing newline"
+    assert lines[2] == "Checked 2 lines: 2 valid, 0 bad."
+    assert store.read_text(encoding="utf-8") == before + "\n"
+    backups = list(tmp_path.glob("backup-*.jsonl"))
+    assert len(backups) == 1
+    assert backups[0].read_text(encoding="utf-8") == before
+
+
+def test_cli_doctor_fix_duplicate_ids(tmp_path):
+    store = tmp_path / "memory.jsonl"
+    _write_cli_records(
+        store,
+        [
+            {"id": "aaaa0001", "text": "first note"},
+            {"id": "aaaa0001", "text": "second note"},
+        ],
+    )
+    result = _run(tmp_path, "doctor", "--fix")
+    assert result.returncode == 0, result.stderr
+    assert "Fixed duplicate id aaaa0001 on line 2 " in result.stdout
+    assert "Backed up to " in result.stdout
+    records = [json.loads(line) for line in store.read_text(encoding="utf-8").splitlines()]
+    assert records[0]["id"] == "aaaa0001"
+    assert records[1]["id"] != "aaaa0001"
+    assert [r["text"] for r in records] == ["first note", "second note"]
+    assert _run(tmp_path, "doctor").returncode == 0
+
+
+def test_cli_doctor_fix_timestamp_fallback_ordering(tmp_path):
+    store = tmp_path / "memory.jsonl"
+    _write_cli_records(
+        store,
+        [
+            {
+                "id": "aaaa0001",
+                "text": "first note",
+                "timestamp": "2026-11-29T11:30:00+00:00",
+                "recorded_at": "2026-11-29T11:30:00+00:00",
+            },
+            {
+                "id": "aaaa0002",
+                "text": "second note",
+                "timestamp": "not a date",
+                "recorded_at": "2026-11-29T11:30:05+00:00",
+            },
+            {
+                "id": "aaaa0003",
+                "text": "third note",
+                "timestamp": "2026-11-29T11:30:10+00:00",
+                "recorded_at": "2026-11-29T11:30:10+00:00",
+            },
+        ],
+    )
+    result = _run(tmp_path, "doctor", "--fix")
+    assert result.returncode == 0, result.stderr
+    assert "Fixed unparseable timestamp on line 2 " in result.stdout
+    records = [json.loads(line) for line in store.read_text(encoding="utf-8").splitlines()]
+    assert records[1]["timestamp"] == "2026-11-29T11:30:01+00:00"
+    assert records[1]["recorded_at"] == "2026-11-29T11:30:05+00:00"
+
+
+def test_cli_doctor_fix_unfixable_reported_and_exits_two(tmp_path):
+    store = tmp_path / "memory.jsonl"
+    before = (
+        '{"id": "aaaa0001", "text": "valid note"}\n'
+        '{"id": "aaaa0002", "text": "second note"}\n'
+        "not json at all"
+    )
+    store.write_text(before, encoding="utf-8")
+    result = _run(tmp_path, "doctor", "--fix")
+    assert result.returncode == 2
+    assert result.stdout.splitlines() == [
+        "Line 3: not valid JSON (cannot fix safely)",
+        "Checked 3 lines: 2 valid, 1 bad.",
+    ]
+    assert "Backed up to " not in result.stdout
+    assert "Fixed " not in result.stdout
+    assert list(tmp_path.glob("backup-*.jsonl")) == []
+    assert store.read_text(encoding="utf-8") == before
+
+
+def test_cli_doctor_without_fix_changes_nothing(tmp_path):
+    store = tmp_path / "memory.jsonl"
+    before = (
+        '{"id": "aaaa0001", "text": "first note"}\n'
+        '{"id": "aaaa0001", "text": "second note"}\n'
+        "not json at all"
+    )
+    store.write_text(before, encoding="utf-8")
+    result = _run(tmp_path, "doctor")
+    assert result.returncode == 2
+    assert "Line 3: not valid JSON" in result.stdout
+    assert list(tmp_path.glob("backup-*.jsonl")) == []
+    assert store.read_text(encoding="utf-8") == before
+
+
+def test_cli_doctor_fix_clean_store(tmp_path):
+    _run(tmp_path, "remember", "first note")
+    _run(tmp_path, "remember", "second note")
+    result = _run(tmp_path, "doctor", "--fix")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "Checked 2 lines: 2 valid, 0 bad.\n"
+    assert list(tmp_path.glob("backup-*.jsonl")) == []
+
+
+def test_cli_doctor_fix_encrypted_store_errors(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr("agent_memory.crypto.PBKDF2_ITERATIONS", 1000)
+    store = tmp_path / "memory.jsonl"
+    store_mod.append(store, "secret note")
+    store_mod.encrypt_store(store, "correct horse battery staple")
+    before = store.read_bytes()
+    assert main_mod.main(["--store", str(store), "doctor", "--fix"]) == 2
+    assert "encrypted" in capsys.readouterr().err
+    assert store.read_bytes() == before
+    assert list(tmp_path.glob("backup-*.jsonl")) == []
 
 
 def test_cli_init_force_without_yes_previews_and_clears_nothing(tmp_path):
