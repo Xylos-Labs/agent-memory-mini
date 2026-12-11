@@ -231,7 +231,12 @@ def test_mcp_resolve(client):
     client.initialize()
     client.tool_text(
         "remember",
-        {"text": "5", "policy_key": "login.rate_limit", "scope": "all"},
+        {
+            "text": "5",
+            "policy_key": "login.rate_limit",
+            "scope": "all",
+            "effective_from": "2026-12-01",
+        },
     )
     client.tool_text(
         "remember",
