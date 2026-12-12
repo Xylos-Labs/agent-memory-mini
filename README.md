@@ -415,13 +415,12 @@ The file is plain JSONL, so the next agent (or you) can read it with `cat`, `gre
 ## Project layout
 
 ```
-src/agent_memory/   package: store (JSONL), crypto (encryption), search (keyword), summary (counts), resolve (decisions), mcp (server), CLI
-tests/              pytest: store, crypto, search, CLI subprocess, MCP client
-src/agent_memory/   package: store (JSONL), search (keyword), summary (counts),
-                resolve (decisions), gitsync (git sync), mcp (MCP server), CLI
-tests/              pytest: store, search, resolve, CLI subprocess, MCP client, git sync
-src/agent_memory/   package: store (JSONL), search (keyword), summary (counts), compact, handoff (brief),, tui (curses UI), CLI
-tests/              pytest: store, search, CLI subprocess
+src/agent_memory/   application package
+  __main__.py       command-line interface
+  store.py          JSONL storage
+  mcp.py            MCP server
+  tui.py            terminal interface
+tests/              pytest suite, including CLI subprocess and MCP tests
 ```
 
 ## Contributors
