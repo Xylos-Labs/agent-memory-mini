@@ -162,6 +162,8 @@ python -m agent_memory summary --json
 # Print the same counts as Markdown headings and bullet lists, for pasting
 # into a README, issue, or daily note
 python -m agent_memory summary --format markdown
+# Save Markdown with shell redirection; summary --out applies to JSON output.
+python -m agent_memory summary --format markdown > summary.md
 
 # Show only the top three tags
 python -m agent_memory summary --top 3
