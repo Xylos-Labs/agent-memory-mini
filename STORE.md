@@ -67,6 +67,8 @@ Decision fields are stored only when a note is recorded with `--policy-key`. The
 
 `compact --before DATE` copies the compacted originals to an archive file next to the store, named after the store file: `memory.jsonl` archives to `memory.archive.jsonl`. The archive is plain JSONL with the same record format, one full original record per line, and re-running `compact` never archives the same `id` twice. The originals stay in the live store unless `compact --delete-originals` is passed, so the archive is a second copy by default and the only copy of a deleted original.
 
+With `--group-by tag`, a note appears in each of its tag summaries, but its original is archived only once. Notes without tags form the `(untagged)` group.
+
 Older notes written before `recorded_at` existed may lack that field. `resolve` treats their `timestamp` as the recorded time in that case.
 
 ## Bad lines
