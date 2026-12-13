@@ -2,7 +2,12 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from agent_memory.summary import count_tags, render_markdown, summarise
+from agent_memory.summary import (
+    count_tags,
+    render_markdown,
+    session_prune_candidates,
+    summarise,
+)
 
 
 def test_render_markdown_matches_issue_example():
@@ -107,3 +112,54 @@ def test_summarise_top_limits_tag_and_session_counts():
     assert list(out["by_tag"].items()) == [("bug", 2), ("auth", 1)]
     assert list(out["by_session"].items()) == [("work", 2), ("home", 1)]
     assert list(summarise(notes, days=7)["by_tag"]) == ["bug", "auth", "copy", "docs"]
+
+
+def _prune_note(session, when):
+    return {"timestamp": when.isoformat(), "session": session, "text": "x", "tags": []}
+
+
+def test_session_prune_age_boundary_is_strict():
+    now = datetime(2026, 12, 13, tzinfo=timezone.utc)
+    notes = [
+        _prune_note("exactly", now - timedelta(days=30)),
+        _prune_note("just-over", now - timedelta(days=30, seconds=1)),
+        _prune_note("future", now + timedelta(days=1)),
+        _prune_note("mixed", now - timedelta(days=90)),
+        _prune_note("mixed", now - timedelta(days=1)),
+    ]
+    candidates, protected = session_prune_candidates(notes, older_than_days=30, now=now)
+    assert [c["session"] for c in candidates] == ["just-over"]
+    assert protected is None
+
+
+def test_session_prune_keeps_unparseable_timestamps():
+    now = datetime(2026, 12, 13, tzinfo=timezone.utc)
+    notes = [
+        _prune_note("stale", now - timedelta(days=45)),
+        {"timestamp": "not-a-date", "session": "stale", "text": "x", "tags": []},
+    ]
+    candidates, _ = session_prune_candidates(notes, older_than_days=30, now=now)
+    assert candidates == []
+
+
+def test_session_prune_empty_only_zero_note_sessions():
+    now = datetime(2026, 12, 13, tzinfo=timezone.utc)
+    notes = [_prune_note("auth", now - timedelta(days=90))]
+    candidates, protected = session_prune_candidates(
+        notes, empty=True, known_sessions=["spike", "auth"], now=now
+    )
+    assert candidates == [{"session": "spike", "count": 0, "newest": None}]
+    assert protected is None
+
+
+def test_session_prune_current_session_is_protected():
+    now = datetime(2026, 12, 13, tzinfo=timezone.utc)
+    notes = [
+        _prune_note("current", now - timedelta(days=45)),
+        _prune_note("other", now - timedelta(days=45)),
+    ]
+    candidates, protected = session_prune_candidates(
+        notes, older_than_days=30, current_session="current", now=now
+    )
+    assert [c["session"] for c in candidates] == ["other"]
+    assert protected == "current"

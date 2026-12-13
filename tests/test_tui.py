@@ -81,7 +81,9 @@ def test_visible_records_empty_query_is_newest_first(state):
 
 def test_visible_records_keyword_filters_by_text_and_tags(state):
     state.query = "login"
-    assert [r["id"] for r in visible_records(state)] == ["bbb22222", "aaa11111"]
+    # Both match once at the same age, so BM25 length normalisation
+    # ranks the shorter note first.
+    assert [r["id"] for r in visible_records(state)] == ["aaa11111", "bbb22222"]
     state.query = "db"
     assert [r["id"] for r in visible_records(state)] == ["ccc33333"]
 
@@ -248,7 +250,7 @@ def test_search_slash_then_typing_filters_and_resets_cursor(state):
         handle_key(state, char)
     assert state.query == "login"
     assert state.cursor == 0
-    assert [r["id"] for r in visible_records(state)] == ["bbb22222", "aaa11111"]
+    assert [r["id"] for r in visible_records(state)] == ["aaa11111", "bbb22222"]
 
 
 def test_search_shortcut_letters_are_search_text_not_actions(state):

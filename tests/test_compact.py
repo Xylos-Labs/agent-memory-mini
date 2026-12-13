@@ -127,7 +127,12 @@ def test_compact_dry_run_changes_nothing(tmp_path):
     assert report["dry_run"] is True
     assert report["summaries_created"] == 0
     assert report["archived"] == 0
+    assert report["would_archive_count"] == 2
+    assert report["would_archive_ids"] == ["aaaa0001", "aaaa0002"]
     assert report["deleted_originals"] is False
+    assert report["would_delete_originals"] is False
+    assert report["would_delete_originals_count"] == 0
+    assert report["would_delete_originals_ids"] == []
     assert report["groups"] == [
         {
             "group": "work",
@@ -136,6 +141,89 @@ def test_compact_dry_run_changes_nothing(tmp_path):
             "summary_id": None,
         }
     ]
+    assert store.read_bytes() == before
+    assert not (tmp_path / "memory.archive.jsonl").exists()
+
+
+def test_compact_dry_run_no_matches(tmp_path):
+    notes = [
+        _note("aaaa0001", "boundary note", "2026-01-01", session="work"),
+        _note("aaaa0002", "fresh note", "2026-02-01", session="work"),
+    ]
+    store = _seed(tmp_path, notes)
+    before = store.read_bytes()
+
+    result = _run(tmp_path, "compact", "--before", "2026-01-01", "--dry-run", "--delete-originals")
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    assert report["dry_run"] is True
+    assert report["groups"] == []
+    assert report["summaries_created"] == 0
+    assert report["archived"] == 0
+    assert report["would_archive_count"] == 0
+    assert report["would_archive_ids"] == []
+    assert report["deleted_originals"] is False
+    assert report["would_delete_originals"] is False
+    assert report["would_delete_originals_count"] == 0
+    assert report["would_delete_originals_ids"] == []
+    assert store.read_bytes() == before
+    assert not (tmp_path / "memory.archive.jsonl").exists()
+
+
+def test_compact_dry_run_delete_originals_previews_without_deleting(tmp_path):
+    notes = [
+        _note("aaaa0001", "fixed login bug", "2025-12-01", session="work", tags=["bug"]),
+        _note("aaaa0002", "auth review", "2025-12-02", session="home", tags=["auth"]),
+        _note("aaaa0003", "fresh note", "2026-02-01", session="work"),
+    ]
+    store = _seed(tmp_path, notes)
+    before = store.read_bytes()
+
+    result = _run(tmp_path, "compact", "--before", "2026-01-01", "--dry-run", "--delete-originals")
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    assert report["dry_run"] is True
+    assert report["summaries_created"] == 0
+    assert report["archived"] == 0
+    assert report["would_archive_count"] == 2
+    assert report["would_archive_ids"] == ["aaaa0001", "aaaa0002"]
+    assert report["deleted_originals"] is False
+    assert report["would_delete_originals"] is True
+    assert report["would_delete_originals_count"] == 2
+    assert report["would_delete_originals_ids"] == ["aaaa0001", "aaaa0002"]
+    assert store.read_bytes() == before
+    assert not (tmp_path / "memory.archive.jsonl").exists()
+
+
+def test_compact_dry_run_group_by_tag_flat_ids_count_each_note_once(tmp_path):
+    notes = [
+        _note("aaaa0001", "bug and auth", "2025-12-01", tags=["bug", "auth"]),
+        _note("aaaa0002", "bug only", "2025-12-02", tags=["bug"]),
+    ]
+    store = _seed(tmp_path, notes)
+    before = store.read_bytes()
+
+    result = _run(
+        tmp_path,
+        "compact",
+        "--before",
+        "2026-01-01",
+        "--group-by",
+        "tag",
+        "--dry-run",
+        "--delete-originals",
+    )
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    # aaaa0001 appears in both tag groups but once in the flat preview.
+    assert [g["source_ids"] for g in report["groups"]] == [
+        ["aaaa0001"],
+        ["aaaa0001", "aaaa0002"],
+    ]
+    assert report["would_archive_count"] == 2
+    assert report["would_archive_ids"] == ["aaaa0001", "aaaa0002"]
+    assert report["would_delete_originals_count"] == 2
+    assert report["would_delete_originals_ids"] == ["aaaa0001", "aaaa0002"]
     assert store.read_bytes() == before
     assert not (tmp_path / "memory.archive.jsonl").exists()
 

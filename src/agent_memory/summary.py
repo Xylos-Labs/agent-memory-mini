@@ -55,6 +55,81 @@ def count_sessions(records: list) -> dict[str, int]:
     return dict(Counter(r.get("session", "default") for r in records).most_common())
 
 
+def record_session(record: dict) -> str:
+    """Effective session name for *record* (missing or blank means default)."""
+    session = record.get("session")
+    return session if isinstance(session, str) and session else "default"
+
+
+def session_prune_candidates(
+    records: list,
+    *,
+    older_than_days: int | None = None,
+    empty: bool = False,
+    current_session: str | None = None,
+    known_sessions=(),
+    now: datetime | None = None,
+) -> tuple[list[dict], str | None]:
+    """Sessions that `sessions prune` would delete, plus a protected name.
+
+    Exactly one selector applies: *empty* keeps only sessions with zero
+    notes, *older_than_days* keeps only sessions whose newest note is
+    strictly older than that many days. Sessions are derived from notes,
+    so a zero-note session only exists when named in *known_sessions*
+    (for example the config file session). A session holding a note with
+    an unparseable timestamp is never age-pruned: its age cannot be
+    proven. The *current_session*, when it would otherwise match, is
+    left out of the candidates and returned as the second value so the
+    caller can say it was kept. Candidates are sorted by session name;
+    each is {"session": name, "count": notes, "newest": datetime | None}.
+    """
+    moment = now or datetime.now(timezone.utc)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    grouped: dict[str, dict] = {}
+    for name in known_sessions:
+        if isinstance(name, str) and name:
+            grouped.setdefault(name, {"session": name, "count": 0, "newest": None, "bad": False})
+    for record in records:
+        name = record_session(record)
+        entry = grouped.setdefault(
+            name, {"session": name, "count": 0, "newest": None, "bad": False}
+        )
+        entry["count"] += 1
+        try:
+            stamp = _record_timestamp(record)
+        except ValueError:
+            entry["bad"] = True
+            continue
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+        if entry["newest"] is None or stamp > entry["newest"]:
+            entry["newest"] = stamp
+    cutoff = moment - timedelta(days=older_than_days) if older_than_days is not None else None
+    candidates = []
+    protected = None
+    for name in sorted(grouped):
+        entry = grouped[name]
+        if empty:
+            matches = entry["count"] == 0
+        elif cutoff is not None:
+            matches = (
+                entry["count"] > 0
+                and not entry["bad"]
+                and entry["newest"] is not None
+                and entry["newest"] < cutoff
+            )
+        else:
+            matches = False
+        if not matches:
+            continue
+        if current_session is not None and name == current_session:
+            protected = name
+            continue
+        candidates.append({"session": name, "count": entry["count"], "newest": entry["newest"]})
+    return candidates, protected
+
+
 def count_tags(records: list) -> dict[str, int]:
     """Count notes per tag, merging case and spacing variants ("Bug", " bug ")."""
     return dict(

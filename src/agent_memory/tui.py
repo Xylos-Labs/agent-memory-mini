@@ -60,7 +60,7 @@ def visible_records(state: TuiState) -> list:
     """Notes matching the search query, newest first.
 
     An empty query lists every note newest first; a query reuses the
-    keyword recall scoring (text plus tags, best score first).
+    keyword recall BM25 ranking (text plus tags, best score first).
     """
     if not state.query.strip():
         return list(reversed(state.records))
