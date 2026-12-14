@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Remove a saved `store` or `session` setting with `config unset <key>`, using the same config-file selection as `config set`. Other keys and files are preserved; an absent key does not rewrite or create a file (#215).
+
 ## [0.6.0] - 2026-12-13
 
 ### Fixed

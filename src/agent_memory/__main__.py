@@ -1729,7 +1729,7 @@ def cmd_doctor(args) -> int:
 
 
 def _writable_config_path() -> Path:
-    """Config file path to update on `config set`."""
+    """Config file path to update on `config set` or `config unset`."""
     paths = config_file_paths()
     if len(paths) == 1:
         return paths[0]
@@ -1747,6 +1747,19 @@ def cmd_config_show(args) -> int:
     return 0
 
 
+def _config_file_contents(target: Path) -> dict:
+    """Read the writable config without dropping unknown keys."""
+    if not target.exists():
+        return {}
+    try:
+        loaded = json.loads(target.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise ValueError(f"config file {target} is not valid JSON: {exc}") from exc
+    if not isinstance(loaded, dict):
+        raise ValueError(f"config file {target} must contain a JSON object")
+    return loaded
+
+
 def cmd_config_set(args) -> int:
     """Write a `store` or `session` setting to the active config file."""
     key = args.key
@@ -1762,20 +1775,31 @@ def cmd_config_set(args) -> int:
         return 2
 
     target = _writable_config_path()
-    data: dict = {}
-    if target.exists():
-        try:
-            loaded = json.loads(target.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-            raise ValueError(f"config file {target} is not valid JSON: {exc}") from exc
-        if not isinstance(loaded, dict):
-            raise ValueError(f"config file {target} must contain a JSON object")
-        data = loaded
-
+    data = _config_file_contents(target)
     data[key] = value
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     print(f"Set {key} to {value} in {target}.")
+    return 0
+
+
+def cmd_config_unset(args) -> int:
+    """Remove one setting from the same config file that `config set` updates."""
+    key = args.key
+    if key not in ("store", "session"):
+        print(
+            f"error: unknown config key {key!r}; expected 'store' or 'session'",
+            file=sys.stderr,
+        )
+        return 2
+    target = _writable_config_path()
+    data = _config_file_contents(target)
+    if key not in data:
+        print(f"Config key {key!r} is not set in {target}.")
+        return 0
+    del data[key]
+    target.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    print(f"Unset {key} in {target}.")
     return 0
 
 
@@ -2349,6 +2373,10 @@ def build_parser() -> argparse.ArgumentParser:
     cp.add_argument("key", help="Config key to set ('store' or 'session').")
     cp.add_argument("value", help="Value to save.")
     cp.set_defaults(func=cmd_config_set)
+
+    cp = cfg.add_parser("unset", help="Remove store or session from the config file.")
+    cp.add_argument("key", help="Config key to remove ('store' or 'session').")
+    cp.set_defaults(func=cmd_config_unset)
     p = sub.add_parser(
         "tui",
         help="Browse notes in an interactive terminal UI.",

@@ -437,7 +437,11 @@ Inspect the effective settings and update the config file from the CLI:
 python -m agent_memory config show
 python -m agent_memory config set session work
 python -m agent_memory config set store ~/.local/share/agent-memory/memory.jsonl
+python -m agent_memory config unset session
+python -m agent_memory config unset store
 ```
+
+`config set` and `config unset` update the file named by `AGENT_MEMORY_CONFIG`, otherwise the project-local config if it exists, otherwise the global config. Unsetting removes only that key from that file; a global setting, workspace, environment variable or flag can still supply the effective value. Use `config show` to see the result and its source. An absent key is reported without rewriting or creating a file; an unknown key exits with code 2.
 
 ## Terminal UI
 

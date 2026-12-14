@@ -322,3 +322,101 @@ def test_cli_config_set_writes_global_or_local_and_rejects_unknown_key(tmp_path)
     bad_val = _run_cfg(tmp_path, "config", "set", "session", "   ")
     assert bad_val.returncode == 2
     assert "must not be empty" in bad_val.stderr
+
+
+@pytest.mark.parametrize("key", ["store", "session"])
+@pytest.mark.parametrize("location", ["global", "local"])
+def test_cli_config_unset_removes_only_selected_key(tmp_path, key, location):
+    data = {"store": "custom/memory.jsonl", "session": "work", "future": {"keep": True}}
+    if location == "local":
+        _write_local_config(tmp_path, data)
+        target = tmp_path / ".agent-memory" / "config.json"
+    else:
+        _write_global_config(tmp_path, data)
+        target = tmp_path / "home" / ".config" / "agent-memory" / "config.json"
+    result = _run_cfg(tmp_path, "config", "unset", key)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.startswith(f"Unset {key} in ")
+    assert json.loads(target.read_text(encoding="utf-8")) == {
+        k: v for k, v in data.items() if k != key
+    }
+    shown = _run_cfg(tmp_path, "config", "show")
+    assert shown.returncode == 0, shown.stderr
+    expected = (
+        f"store: {Path('.agent-memory') / 'memory.jsonl'} (default)"
+        if key == "store"
+        else "session: default (default)"
+    )
+    assert expected in shown.stdout.splitlines()
+
+
+def test_cli_config_unset_local_value_reveals_global_default(tmp_path):
+    _write_global_config(tmp_path, {"session": "global"})
+    _write_local_config(tmp_path, {"session": "local"})
+    global_path = tmp_path / "home" / ".config" / "agent-memory" / "config.json"
+    before = global_path.read_bytes()
+    result = _run_cfg(tmp_path, "config", "unset", "session")
+    assert result.returncode == 0, result.stderr
+    shown = _run_cfg(tmp_path, "config", "show")
+    assert "session: global (from config file)" in shown.stdout.splitlines()
+    assert global_path.read_bytes() == before
+
+
+def test_cli_config_unset_absent_key_preserves_exact_file(tmp_path):
+    _write_local_config(tmp_path, {"store": "custom/memory.jsonl"})
+    target = tmp_path / ".agent-memory" / "config.json"
+    before = target.read_bytes(), target.stat().st_mtime_ns
+    result = _run_cfg(tmp_path, "config", "unset", "session")
+    assert result.returncode == 0, result.stderr
+    assert "'session' is not set" in result.stdout
+    assert (target.read_bytes(), target.stat().st_mtime_ns) == before
+
+
+def test_cli_config_unset_missing_override_does_not_create_it(tmp_path):
+    target = tmp_path / "absent" / "config.json"
+    result = _run_cfg(
+        tmp_path, "config", "unset", "store", extra_env={"AGENT_MEMORY_CONFIG": str(target)}
+    )
+    assert result.returncode == 0, result.stderr
+    assert "'store' is not set" in result.stdout
+    assert not target.parent.exists()
+
+
+def test_cli_config_unset_override_does_not_change_local_or_global(tmp_path):
+    _write_local_config(tmp_path, {"session": "local"})
+    _write_global_config(tmp_path, {"session": "global"})
+    target = tmp_path / "override.json"
+    target.write_text('{"session":"custom","future":true}', encoding="utf-8")
+    result = _run_cfg(
+        tmp_path, "config", "unset", "session", extra_env={"AGENT_MEMORY_CONFIG": str(target)}
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(target.read_text(encoding="utf-8")) == {"future": True}
+    assert json.loads((tmp_path / ".agent-memory" / "config.json").read_text()) == {
+        "session": "local"
+    }
+    assert json.loads(
+        (tmp_path / "home" / ".config" / "agent-memory" / "config.json").read_text()
+    ) == {"session": "global"}
+
+
+def test_cli_config_unset_unknown_key_exits_two_without_changing_file(tmp_path):
+    _write_local_config(tmp_path, {"session": "work"})
+    target = tmp_path / ".agent-memory" / "config.json"
+    before = target.read_bytes()
+    result = _run_cfg(tmp_path, "config", "unset", "unknown")
+    assert result.returncode == 2
+    assert "unknown config key" in result.stderr
+    assert target.read_bytes() == before
+
+
+@pytest.mark.parametrize("content, message", [("{bad", "not valid JSON"), ("[]", "JSON object")])
+def test_cli_config_unset_rejects_invalid_config_without_rewriting(tmp_path, content, message):
+    target = tmp_path / "override.json"
+    target.write_text(content, encoding="utf-8")
+    result = _run_cfg(
+        tmp_path, "config", "unset", "session", extra_env={"AGENT_MEMORY_CONFIG": str(target)}
+    )
+    assert result.returncode == 2
+    assert message in result.stderr
+    assert target.read_text(encoding="utf-8") == content
