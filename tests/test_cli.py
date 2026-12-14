@@ -740,6 +740,108 @@ def test_cli_remember_stdin_with_text_fails(tmp_path):
     assert "--stdin cannot be used with a text argument" in r.stderr
 
 
+def test_cli_remember_from_file_saves_unicode_and_note_options(tmp_path):
+    source = tmp_path / "project notes.txt"
+    source.write_text("  café\nsecond line\n", encoding="utf-8")
+    before = source.read_bytes(), source.stat().st_mtime_ns
+    result = _run(
+        tmp_path,
+        "remember",
+        "--from-file",
+        str(source),
+        "--tags",
+        " Bug , auth,bug",
+        "--session",
+        "project-a",
+        "--policy-key",
+        "build.engine",
+        "--scope",
+        "all",
+        "--effective-from",
+        "2026-01-01",
+        "--valid-until",
+        "2030-01-01",
+        "--date",
+        "2025-12-01",
+    )
+    assert result.returncode == 0, result.stderr
+    record = json.loads(result.stdout)
+    assert record["text"] == "café\nsecond line"
+    assert record["tags"] == ["auth", "bug"]
+    assert record["session"] == "project-a"
+    assert record["policy_key"] == "build.engine"
+    assert record["scope"] == "all"
+    assert record["effective_from"].startswith("2026-01-01")
+    assert record["valid_until"].startswith("2030-01-01")
+    assert record["timestamp"].startswith("2025-12-01")
+    assert (source.read_bytes(), source.stat().st_mtime_ns) == before
+    assert json.loads((tmp_path / "memory.jsonl").read_text(encoding="utf-8")) == record
+
+
+@pytest.mark.parametrize("kind", ["missing", "directory", "invalid-utf8"])
+def test_cli_remember_from_file_unreadable_input_is_clean_error(tmp_path, kind):
+    source = tmp_path / "input.txt"
+    if kind == "directory":
+        source.mkdir()
+    elif kind == "invalid-utf8":
+        source.write_bytes(b"\xff\xfe")
+    result = _run(tmp_path, "remember", "--from-file", str(source))
+    assert result.returncode == 2
+    assert "UTF-8" in result.stderr and "--from-file" in result.stderr
+    assert "Traceback" not in result.stderr
+    assert not result.stdout
+    assert not (tmp_path / "memory.jsonl").exists()
+
+
+@pytest.mark.parametrize("content", ["", " \n\t"])
+def test_cli_remember_from_file_refuses_empty_content(tmp_path, content):
+    source = tmp_path / "empty.txt"
+    source.write_text(content, encoding="utf-8")
+    result = _run(tmp_path, "remember", "--from-file", str(source))
+    assert result.returncode == 2
+    assert "empty" in result.stderr
+    assert source.read_text(encoding="utf-8") == content
+    assert not (tmp_path / "memory.jsonl").exists()
+
+
+@pytest.mark.parametrize("other", [["argument"], ["--stdin"]])
+def test_cli_remember_from_file_rejects_other_text_sources_before_read(tmp_path, other):
+    result = _run(
+        tmp_path,
+        "remember",
+        "--from-file",
+        str(tmp_path / "absent.txt"),
+        *other,
+        input_text="piped text",
+    )
+    assert result.returncode == 2
+    assert "--from-file cannot be used with" in result.stderr
+    assert not (tmp_path / "memory.jsonl").exists()
+
+
+def test_cli_remember_from_file_keeps_duplicate_detection(tmp_path):
+    original = _run(tmp_path, "remember", "project note")
+    assert original.returncode == 0
+    source = tmp_path / "notes.txt"
+    source.write_text("project note", encoding="utf-8")
+    duplicate = _run(tmp_path, "remember", "--from-file", str(source))
+    assert duplicate.returncode == 0, duplicate.stderr
+    assert "duplicate of " + json.loads(original.stdout)["id"] in duplicate.stderr
+    allowed = _run(tmp_path, "remember", "--from-file", str(source), "--no-duplicate-check")
+    assert allowed.returncode == 0, allowed.stderr
+    assert "duplicate" not in allowed.stderr
+
+
+def test_cli_remember_from_file_error_preserves_existing_store(tmp_path):
+    assert _run(tmp_path, "remember", "keep this note").returncode == 0
+    store = tmp_path / "memory.jsonl"
+    before = store.read_bytes(), store.stat().st_mtime_ns
+    result = _run(tmp_path, "remember", "--from-file", str(tmp_path / "absent.txt"))
+    assert result.returncode == 2
+    assert "UTF-8" in result.stderr
+    assert (store.read_bytes(), store.stat().st_mtime_ns) == before
+
+
 def test_cli_forget_dry_run_leaves_record(tmp_path):
     r = _run(tmp_path, "remember", "fixed login bug", "--tags", "bug,auth")
     record = json.loads(r.stdout)

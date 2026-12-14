@@ -345,15 +345,28 @@ def _format_age(stamp: str) -> str:
 
 
 def cmd_remember(args) -> int:
-    store_path = _store_path(args)
-    passphrase = _passphrase_for(store_path)
+    if args.from_file is not None and (args.text is not None or args.stdin):
+        print("error: --from-file cannot be used with text or --stdin", file=sys.stderr)
+        return 2
     if args.stdin and args.text is not None:
         print("error: --stdin cannot be used with a text argument", file=sys.stderr)
         return 2
-    text = sys.stdin.read().strip() if args.stdin else args.text
+    if args.from_file is not None:
+        try:
+            text = args.from_file.expanduser().read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            print("error: --from-file must name a readable UTF-8 text file", file=sys.stderr)
+            return 2
+        if not text.strip():
+            print("error: --from-file note text must not be empty", file=sys.stderr)
+            return 2
+    else:
+        text = sys.stdin.read().strip() if args.stdin else args.text
     if text is None:
-        print("error: remember requires text or --stdin", file=sys.stderr)
+        print("error: remember requires text, --stdin or --from-file", file=sys.stderr)
         return 2
+    store_path = _store_path(args)
+    passphrase = _passphrase_for(store_path)
     timestamp = None
     if args.date:
         try:
@@ -1912,6 +1925,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument(
         "--stdin", action="store_true", help="Read the note text from stdin instead of an argument."
+    )
+    p.add_argument(
+        "--from-file", type=Path, metavar="PATH", help="Read the note text from a UTF-8 file."
     )
     p.add_argument(
         "--no-duplicate-check",

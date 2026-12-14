@@ -83,6 +83,10 @@ python -m agent_memory show a1b2c3d4 --format text
 
 # Read a note from standard input or assign a UTC date
 printf '%s\n' "login review notes" | python -m agent_memory remember --stdin --tags auth --session auth
+python -m agent_memory remember --from-file notes.txt --tags review --session project-a
+# --from-file reads UTF-8, keeps internal line breaks and trims outer whitespace like other notes.
+# It also accepts decision flags. Use only one text source: argument, --stdin or --from-file.
+# Missing/unreadable files, invalid UTF-8, and empty/whitespace-only content exit 2 without saving.
 python -m agent_memory remember "login rollout" --date 2026-11-25 --tags auth --session auth
 
 # Find it later by keyword (text + tags, best match first)
