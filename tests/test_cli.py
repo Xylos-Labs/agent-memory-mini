@@ -1373,6 +1373,66 @@ def test_cli_export_json(tmp_path):
     assert json.loads(out.read_text(encoding="utf-8")) == expected
 
 
+def test_cli_export_markdown_contains_note_metadata_and_text(tmp_path):
+    saved = _run(
+        tmp_path, "remember", "first line\nsecond line", "--session", "work", "--tags", "bug,auth"
+    )
+    assert saved.returncode == 0, saved.stderr
+    note = json.loads(saved.stdout)
+    result = _run(tmp_path, "export", "--format", "markdown")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == (
+        f"## Note {note['id']}\n\n"
+        f"- Timestamp: {note['timestamp']}\n"
+        "- Session: work\n"
+        "- Tags: auth, bug\n\n"
+        "first line\nsecond line\n\n"
+    )
+
+
+def test_cli_export_markdown_filters_and_out(tmp_path):
+    for text, session, tags, date in [
+        ("include me", "work", "bug,auth", "2026-12-10"),
+        ("wrong tag", "work", "docs", "2026-12-10"),
+        ("wrong session", "home", "bug,auth", "2026-12-10"),
+        ("too old", "work", "bug,auth", "2026-11-01"),
+    ]:
+        saved = _run(
+            tmp_path, "remember", text, "--session", session, "--tags", tags, "--date", date
+        )
+        assert saved.returncode == 0, saved.stderr
+    out = tmp_path / "notes.md"
+    result = _run(
+        tmp_path,
+        "export",
+        "--format",
+        "markdown",
+        "--session",
+        "work",
+        "--tag",
+        "bug",
+        "--tags",
+        "auth,bug",
+        "--after",
+        "2026-12-01",
+        "--before",
+        "2026-12-31",
+        "--out",
+        str(out),
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == ""
+    content = out.read_text(encoding="utf-8")
+    assert "include me" in content
+    assert all(other not in content for other in ("wrong tag", "wrong session", "too old"))
+
+
+def test_cli_export_markdown_empty_result(tmp_path):
+    result = _run(tmp_path, "export", "--format", "markdown")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "No notes to export.\n"
+
+
 @pytest.mark.parametrize("fmt", ["csv", "jsonl", "json"])
 @pytest.mark.parametrize(
     "filters, expected",

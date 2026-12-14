@@ -887,6 +887,18 @@ def _export_records(args, records, out, columns) -> int:
     if args.format == "handoff":
         out.write(handoff_mod.render_handoff(records, days=args.days if args.days else 7))
         return 0
+    if args.format == "markdown":
+        if not records:
+            out.write("No notes to export.\n")
+            return 0
+        for record in records:
+            tags = ", ".join(record.get("tags", [])) or "none"
+            out.write(f"## Note {record['id']}\n\n")
+            out.write(f"- Timestamp: {record.get('timestamp', '')}\n")
+            out.write(f"- Session: {record.get('session', '')}\n")
+            out.write(f"- Tags: {tags}\n\n")
+            out.write(f"{record['text']}\n\n")
+        return 0
     if args.format == "jsonl":
         for record in records:
             print(json.dumps(record, ensure_ascii=False), file=out)
@@ -2116,8 +2128,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.set_defaults(func=cmd_tags)
 
-    p = sub.add_parser("export", help="Export notes as CSV, JSONL, JSON or a handoff brief.")
-    p.add_argument("--format", choices=("csv", "jsonl", "json", "handoff"), default="csv")
+    p = sub.add_parser(
+        "export", help="Export notes as CSV, JSONL, JSON, Markdown or a handoff brief."
+    )
+    p.add_argument(
+        "--format", choices=("csv", "jsonl", "json", "markdown", "handoff"), default="csv"
+    )
     p.add_argument(
         "--columns",
         default=None,
