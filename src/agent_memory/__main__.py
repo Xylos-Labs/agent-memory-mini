@@ -1579,11 +1579,21 @@ def cmd_tui(args) -> int:
 
 def cmd_backup(args) -> int:
     store_path = _store_path(args)
-    try:
-        dest = store_mod.backup(store_path)
-    except FileNotFoundError:
-        print(f"error: store file not found: {store_path}", file=sys.stderr)
-        return 2
+    if args.out is None:
+        try:
+            dest = store_mod.backup(store_path)
+        except FileNotFoundError:
+            print(f"error: store file not found: {store_path}", file=sys.stderr)
+            return 2
+    else:
+        try:
+            dest = store_mod.backup_to(store_path, Path(args.out), force=args.force)
+        except FileExistsError:
+            print(f"error: backup destination exists: {args.out}; use --force", file=sys.stderr)
+            return 2
+        except (OSError, ValueError) as exc:
+            print(f"error: cannot back up to {args.out}: {exc}", file=sys.stderr)
+            return 2
     print(f"Backed up to {dest}")
     return 0
 
@@ -2356,7 +2366,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.set_defaults(func=cmd_tui)
 
-    p = sub.add_parser("backup", help="Copy the store file to a timestamped backup.")
+    p = sub.add_parser("backup", help="Copy the store file to a backup.")
+    p.add_argument("--out", metavar="FILE", help="Write to FILE instead of a timestamped path.")
+    p.add_argument("--force", action="store_true", help="Allow replacing an existing --out file.")
     p.set_defaults(func=cmd_backup)
 
     p = sub.add_parser("backups", help="List or prune store backups.")

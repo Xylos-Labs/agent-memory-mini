@@ -269,6 +269,40 @@ def test_cli_backup_copies_exact_store_contents(tmp_path):
     assert backup_path.read_bytes() == expected
 
 
+def test_cli_backup_custom_output_and_overwrite(tmp_path):
+    assert _run(tmp_path, "remember", "keep this note").returncode == 0
+    expected = (tmp_path / "memory.jsonl").read_bytes()
+    target = tmp_path / "nested" / "backups" / "chosen.jsonl"
+
+    result = _run(tmp_path, "backup", "--out", str(target))
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == f"Backed up to {target}"
+    assert target.read_bytes() == expected
+
+    target.write_bytes(b"existing backup")
+    result = _run(tmp_path, "backup", "--out", str(target))
+    assert result.returncode == 2
+    assert "--force" in result.stderr
+    assert target.read_bytes() == b"existing backup"
+
+    result = _run(tmp_path, "backup", "--out", str(target), "--force")
+    assert result.returncode == 0, result.stderr
+    assert target.read_bytes() == expected
+
+
+def test_cli_backup_rejects_live_store_as_output(tmp_path):
+    assert _run(tmp_path, "remember", "keep this note").returncode == 0
+    store = tmp_path / "memory.jsonl"
+    expected = store.read_bytes()
+
+    result = _run(tmp_path, "backup", "--out", str(store), "--force")
+
+    assert result.returncode == 2
+    assert "live store" in result.stderr
+    assert store.read_bytes() == expected
+
+
 def test_cli_backup_missing_store_fails(tmp_path):
     result = _run(tmp_path, "backup")
 

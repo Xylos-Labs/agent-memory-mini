@@ -30,6 +30,7 @@ import re
 import secrets
 import shutil
 import stat
+import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -434,6 +435,31 @@ def backup(store_path: Path, now: datetime | None = None) -> Path:
         suffix += 1
     shutil.copy2(store_path, dest)
     return dest
+
+
+def backup_to(store_path: Path, destination: Path, *, force: bool = False) -> Path:
+    """Copy the store to an explicit location without overwriting by default."""
+    if not store_path.is_file():
+        raise FileNotFoundError(f"store file not found: {store_path}")
+    if store_path.resolve() == destination.resolve():
+        raise ValueError("backup destination is the live store")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if force:
+        with tempfile.TemporaryDirectory(dir=destination.parent) as directory:
+            staged = Path(directory) / "backup"
+            shutil.copyfile(store_path, staged)
+            staged.chmod(0o600)
+            _replace_into_place(staged, destination)
+    else:
+        with store_path.open("rb") as source:
+            fd = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            try:
+                with os.fdopen(fd, "wb") as target:
+                    shutil.copyfileobj(source, target)
+            except OSError:
+                destination.unlink()
+                raise
+    return destination
 
 
 def list_backups(store_path: Path) -> list[Path]:

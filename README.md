@@ -40,6 +40,10 @@ python -m agent_memory init --force --yes
 # Back up the store file to a UTC-timestamped copy in the same directory
 python -m agent_memory backup
 
+# Choose a path (parent directories are created); replace it only with --force
+python -m agent_memory backup --out snapshots/memory.jsonl
+python -m agent_memory backup --out snapshots/memory.jsonl --force
+
 # List backups by modification time, newest first, with UTC dates and sizes
 python -m agent_memory backups
 
