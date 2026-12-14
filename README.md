@@ -61,6 +61,9 @@ python -m agent_memory --store other/memory.jsonl restore backup-2026-12-05T1200
 
 # Validate every line in the store file and report any corrupt records
 python -m agent_memory doctor
+# Also warns about future timestamps and empty/whitespace-only note text,
+# naming the note id and line. Warnings alone exit 0; corrupt records exit 2.
+# Doctor does not rewrite the store. Missing or non-string text is still an error.
 
 # Save a note
 python -m agent_memory remember "fixed login bug" --tags bug,auth

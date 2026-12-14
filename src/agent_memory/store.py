@@ -461,11 +461,17 @@ def parse_older_than(value: str) -> int | None:
     return int(match[1]) if match else None
 
 
-def _validate_text(text: str) -> tuple[int, int, list[tuple[int, str]]]:
-    """Validate JSONL *text* line by line; see validate_store."""
+def _validate_text(
+    text: str,
+    *,
+    warnings: list[tuple[int, str]] | None = None,
+    now: datetime | None = None,
+) -> tuple[int, int, list[tuple[int, str]]]:
+    """Validate JSONL text; doctor can collect nonfatal note-quality warnings."""
     checked = 0
     valid = 0
     errors: list[tuple[int, str]] = []
+    moment = now or datetime.now(timezone.utc)
     for lineno, raw_line in enumerate(text.splitlines(), start=1):
         line = raw_line.strip()
         if not line:
@@ -482,12 +488,20 @@ def _validate_text(text: str) -> tuple[int, int, list[tuple[int, str]]]:
         missing = []
         if not isinstance(obj.get("id"), str) or not obj["id"].strip():
             missing.append("missing id")
-        if not isinstance(obj.get("text"), str) or not obj["text"].strip():
+        if not isinstance(obj.get("text"), str) or (not obj["text"].strip() and warnings is None):
             missing.append("missing text")
         if missing:
             errors.append((lineno, ", ".join(missing)))
             continue
         valid += 1
+        if warnings is not None:
+            if not obj["text"].strip():
+                warnings.append((lineno, f"note {obj['id']!r}: empty or whitespace-only text"))
+            timestamp = _parse_timestamp(obj.get("timestamp"))
+            if timestamp is not None and timestamp > moment:
+                warnings.append(
+                    (lineno, f"note {obj['id']!r}: future timestamp {obj['timestamp']!r}")
+                )
     return checked, valid, errors
 
 
@@ -501,6 +515,20 @@ def validate_store(store_path: Path) -> tuple[int, int, list[tuple[int, str]]]:
     if not store_path.exists():
         return 0, 0, []
     return _validate_text(store_path.read_text(encoding="utf-8"))
+
+
+def doctor_report(
+    store_path: Path, now: datetime | None = None
+) -> tuple[int, int, list[tuple[int, str]], list[tuple[int, str]]]:
+    """Return structural errors and nonfatal note-quality warnings without writing.
+
+    Unlike strict validation used by backup restoration, doctor treats a
+    present but blank string as a warning. Missing/non-string text and bad
+    ids remain errors. Naive note timestamps are interpreted as UTC.
+    """
+    warnings: list[tuple[int, str]] = []
+    checked, valid, errors = _validate_text(_read_text(store_path), warnings=warnings, now=now)
+    return checked, valid, errors, warnings
 
 
 def _read_backup(backup_path: Path, passphrase: str | None) -> tuple[bytes, int, bool]:

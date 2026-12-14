@@ -441,6 +441,35 @@ def test_cli_doctor_reports_bad_line_and_exits_two(tmp_path):
     ]
 
 
+def test_cli_doctor_warnings_alone_exit_zero_without_changing_store(tmp_path):
+    store = tmp_path / "memory.jsonl"
+    before = (
+        '{"id":"future","text":"note","timestamp":"2099-01-01T00:00:00Z"}\n'
+        '{"id":"blank","text":" "}\n'
+    )
+    store.write_text(before, encoding="utf-8")
+    result = _run(tmp_path, "doctor")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == [
+        "Checked 2 lines: 2 valid, 0 bad.",
+        "Warning on line 1: note 'future': future timestamp '2099-01-01T00:00:00Z'",
+        "Warning on line 2: note 'blank': empty or whitespace-only text",
+    ]
+    assert store.read_text(encoding="utf-8") == before
+
+
+def test_cli_doctor_errors_still_exit_two_alongside_warnings(tmp_path):
+    store = tmp_path / "memory.jsonl"
+    store.write_text('{"id":"blank","text":""}\ninvalid\n', encoding="utf-8")
+    result = _run(tmp_path, "doctor")
+    assert result.returncode == 2
+    assert result.stdout.splitlines() == [
+        "Checked 2 lines: 1 valid, 1 bad.",
+        "Line 2: not valid JSON",
+        "Warning on line 1: note 'blank': empty or whitespace-only text",
+    ]
+
+
 def _make_backup(tmp_path):
     """Save one note, back it up through the CLI, return (store, backup)."""
     store = tmp_path / "memory.jsonl"

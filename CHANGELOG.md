@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `doctor` warns about future note timestamps and empty or whitespace-only note text, including the note id and line number. Warnings alone exit 0; structural errors still exit 2. Strict backup validation is unchanged (#218).
+
 ## [0.6.0] - 2026-12-13
 
 ### Fixed
