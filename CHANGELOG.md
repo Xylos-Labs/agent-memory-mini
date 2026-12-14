@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- Save UTF-8 note text with `remember --from-file PATH`, preserving tags, session and decision options; invalid or conflicting inputs fail cleanly before opening the store (#213).
+
 - Support `--session` and `--tag` filters (case-insensitive) on `agent-memory count` and combine them with `--days` (#180).
 
 ## [0.6.0] - 2026-12-13
