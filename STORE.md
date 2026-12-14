@@ -67,6 +67,8 @@ Decision fields are stored only when a note is recorded with `--policy-key`. The
 
 `compact --before DATE` copies the compacted originals to an archive file next to the store, named after the store file: `memory.jsonl` archives to `memory.archive.jsonl`. The archive is plain JSONL with the same record format, one full original record per line, and re-running `compact` never archives the same `id` twice. The originals stay in the live store unless `compact --delete-originals` is passed, so the archive is a second copy by default and the only copy of a deleted original.
 
+With `--group-by tag`, a note appears in each of its tag summaries, but its original is archived only once. Notes without tags form the `(untagged)` group.
+
 Older notes written before `recorded_at` existed may lack that field. `resolve` treats their `timestamp` as the recorded time in that case.
 
 ## Bad lines
@@ -101,6 +103,8 @@ Reads (`recall`, `list`, `summary`, `resolve`) never take the lock.
 `init --encrypt` or `encrypt` turns the store into one line: a JSON envelope holding base64 fields (`format`, `kdf`, `iterations`, `salt`, `nonce`, `ciphertext`, `tag`). The note text, tags, sessions and ids are inside the ciphertext, so the file is not readable as plain JSONL; only the size and the fact that it is encrypted are visible. `decrypt` turns it back into plain JSONL. See `src/agent_memory/crypto.py` for the construction (PBKDF2-HMAC-SHA256 key derivation, HMAC-SHA256 counter-mode encryption, encrypt-then-MAC authentication) and its limits: it is not AES, there is no passphrase recovery, and a wrong passphrase fails before anything is written, so the file is never corrupted by a bad unlock attempt.
 
 An encrypted store needs its passphrase for every command: `AGENT_MEMORY_PASSPHRASE` when set, else an interactive prompt. Without either, commands fail with exit code 2. A plain store never asks for a passphrase, and no command silently changes a store from encrypted to plain or back: writing an encrypted store without a passphrase is refused, and encrypting or decrypting is only done by `init --encrypt`, `encrypt` or `decrypt`.
+
+`encrypt --change-passphrase` rotates the passphrase: the current passphrase (`AGENT_MEMORY_PASSPHRASE` or a prompt) is verified first, then the new one (`AGENT_MEMORY_NEW_PASSPHRASE` or two matching prompts) re-encrypts the same records under a fresh salt and nonce, under the store lock. A wrong current passphrase fails with exit code 2 before anything is written, so the file is left untouched and the old passphrase still unlocks it.
 
 ## Hand-editing
 

@@ -167,3 +167,111 @@ def test_main_reports_locked_store_when_load_fails(tmp_path, monkeypatch, capsys
     monkeypatch.setattr(store_mod, "load_all", _locked)
     assert _main(tmp_path, "recall", "login") == 2
     assert "store is encrypted" in capsys.readouterr().err
+
+
+NEW_PASS = "a brand new passphrase"
+
+
+def _encrypted_store_with_note(tmp_path):
+    store = tmp_path / "memory.jsonl"
+    store_mod.initialize(store, passphrase=PASS)
+    store_mod.append(store, "fixed login bug", passphrase=PASS)
+    return store
+
+
+def test_prompt_change_passphrase_rotates(tmp_path, monkeypatch, tty_stdin, fast_kdf, capsys):
+    monkeypatch.delenv("AGENT_MEMORY_PASSPHRASE", raising=False)
+    monkeypatch.delenv("AGENT_MEMORY_NEW_PASSPHRASE", raising=False)
+    store = _encrypted_store_with_note(tmp_path)
+    prompts = []
+    answers = iter([PASS, NEW_PASS, NEW_PASS])
+
+    def _answer(prompt):
+        prompts.append(prompt)
+        return next(answers)
+
+    monkeypatch.setattr("getpass.getpass", _answer)
+    assert _main(tmp_path, "encrypt", "--change-passphrase") == 0
+    assert "Passphrase changed." in capsys.readouterr().out
+    assert prompts == [
+        "Current passphrase: ",
+        "New passphrase for the store: ",
+        "Repeat the passphrase: ",
+    ]
+    assert [r["text"] for r in store_mod.load_all(store, passphrase=NEW_PASS)] == [
+        "fixed login bug"
+    ]
+    with pytest.raises(store_mod.crypto_mod.DecryptionError):
+        store_mod.load_all(store, passphrase=PASS)
+
+
+def test_prompt_change_passphrase_wrong_current_asks_nothing_more(
+    tmp_path, monkeypatch, tty_stdin, fast_kdf, capsys
+):
+    monkeypatch.delenv("AGENT_MEMORY_PASSPHRASE", raising=False)
+    monkeypatch.delenv("AGENT_MEMORY_NEW_PASSPHRASE", raising=False)
+    store = _encrypted_store_with_note(tmp_path)
+    before = store.read_bytes()
+    # Only one answer: asking for the new passphrase would exhaust it.
+    _prompt(monkeypatch, "wrong passphrase")
+    assert _main(tmp_path, "encrypt", "--change-passphrase") == 2
+    assert "wrong passphrase" in capsys.readouterr().err
+    assert store.read_bytes() == before
+    assert [r["text"] for r in store_mod.load_all(store, passphrase=PASS)] == ["fixed login bug"]
+
+
+def test_prompt_change_passphrase_new_mismatch_untouched(
+    tmp_path, monkeypatch, tty_stdin, fast_kdf, capsys
+):
+    monkeypatch.delenv("AGENT_MEMORY_PASSPHRASE", raising=False)
+    monkeypatch.delenv("AGENT_MEMORY_NEW_PASSPHRASE", raising=False)
+    store = _encrypted_store_with_note(tmp_path)
+    before = store.read_bytes()
+    _prompt(monkeypatch, PASS, NEW_PASS, "different passphrase")
+    assert _main(tmp_path, "encrypt", "--change-passphrase") == 2
+    assert "do not match" in capsys.readouterr().err
+    assert store.read_bytes() == before
+
+
+def test_change_passphrase_env_vars_skip_prompts(tmp_path, monkeypatch, tty_stdin, fast_kdf):
+    store = _encrypted_store_with_note(tmp_path)
+    monkeypatch.setenv("AGENT_MEMORY_PASSPHRASE", PASS)
+    monkeypatch.setenv("AGENT_MEMORY_NEW_PASSPHRASE", NEW_PASS)
+
+    def _fail_on_prompt(prompt):
+        raise AssertionError("must not prompt")
+
+    monkeypatch.setattr("getpass.getpass", _fail_on_prompt)
+    assert _main(tmp_path, "encrypt", "--change-passphrase") == 0
+    assert [r["text"] for r in store_mod.load_all(store, passphrase=NEW_PASS)] == [
+        "fixed login bug"
+    ]
+
+
+def test_change_passphrase_env_current_prompts_for_new(tmp_path, monkeypatch, tty_stdin, fast_kdf):
+    store = _encrypted_store_with_note(tmp_path)
+    monkeypatch.setenv("AGENT_MEMORY_PASSPHRASE", PASS)
+    monkeypatch.delenv("AGENT_MEMORY_NEW_PASSPHRASE", raising=False)
+    _prompt(monkeypatch, NEW_PASS, NEW_PASS)
+    assert _main(tmp_path, "encrypt", "--change-passphrase") == 0
+    assert [r["text"] for r in store_mod.load_all(store, passphrase=NEW_PASS)] == [
+        "fixed login bug"
+    ]
+
+
+def test_change_passphrase_plain_store_errors_without_prompt(
+    tmp_path, monkeypatch, tty_stdin, capsys
+):
+    monkeypatch.delenv("AGENT_MEMORY_PASSPHRASE", raising=False)
+    monkeypatch.delenv("AGENT_MEMORY_NEW_PASSPHRASE", raising=False)
+    store = tmp_path / "memory.jsonl"
+    store_mod.append(store, "fixed login bug")
+    before = store.read_bytes()
+
+    def _fail_on_prompt(prompt):
+        raise AssertionError("must not prompt")
+
+    monkeypatch.setattr("getpass.getpass", _fail_on_prompt)
+    assert _main(tmp_path, "encrypt", "--change-passphrase") == 2
+    assert "not encrypted" in capsys.readouterr().err
+    assert store.read_bytes() == before

@@ -1,7 +1,7 @@
 """Exclusive lock for store writes, so two processes never interleave.
 
 Every store write (`append`, `delete`, `write_all`, `encrypt_store`,
-`decrypt_store`) holds this lock for the whole read-modify-write step.
+`decrypt_store`, `change_passphrase`) holds this lock for the whole read-modify-write step.
 Two agents writing at once are serialised: both notes land, none is
 lost, and no line is half-written.
 

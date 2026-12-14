@@ -1,22 +1,32 @@
-"""CLI: remember / recall / list / summary / sessions / forget / compact.
+"""CLI: remember / recall / list / summary / sessions / forget / compact / retention.
 
 Usage:
   python -m agent_memory remember "fixed login bug" --tags bug,auth
   python -m agent_memory recall "login bug"
+  python -m agent_memory search "login bug"
   python -m agent_memory list --limit 10
   python -m agent_memory summary --days 7
   python -m agent_memory count
   python -m agent_memory sessions
+  python -m agent_memory sessions prune --older-than 30d --dry-run
   python -m agent_memory import notes.jsonl
+  python -m agent_memory restore backup-2026-12-05T120000.jsonl --yes
   python -m agent_memory forget a1b2c3d4
   python -m agent_memory edit a1b2c3d4 --text "fixed login bug properly" --tags bug,auth
   python -m agent_memory resolve login.rate_limit --at 2026-12-12 --scope mobile
   python -m agent_memory conflicts login.rate_limit
   python -m agent_memory completion bash > ~/.bash_completion.d/agent-memory
   python -m agent_memory compact --before 2026-01-01
+  python -m agent_memory consolidate --session auth-rework
+  python -m agent_memory retention --older-than 180d --dry-run
+  python -m agent_memory retention --older-than 180d --archive
   python -m agent_memory mcp
+  python -m agent_memory hooks install
+  python -m agent_memory hooks session-start --session current
+  python -m agent_memory hooks session-end --session current
   python -m agent_memory init --encrypt
   python -m agent_memory encrypt
+  python -m agent_memory encrypt --change-passphrase
   python -m agent_memory decrypt
 
 Store: JSONL, default .agent-memory/memory.jsonl in the current directory.
@@ -48,11 +58,14 @@ from pathlib import Path
 
 from . import __version__
 from . import compact as compact_mod
+from . import consolidate as consolidate_mod
 from . import crypto as crypto_mod
 from . import gitsync as gitsync_mod
 from . import handoff as handoff_mod
+from . import hooks as hooks_mod
 from . import mcp as mcp_mod
 from . import resolve as resolve_mod
+from . import retention as retention_mod
 from . import search as search_mod
 from . import store as store_mod
 from . import summary as summary_mod
@@ -61,6 +74,7 @@ from . import workspaces as workspaces_mod
 
 DEFAULT_STORE = Path(".agent-memory") / "memory.jsonl"
 PASSPHRASE_ENV = "AGENT_MEMORY_PASSPHRASE"
+NEW_PASSPHRASE_ENV = "AGENT_MEMORY_NEW_PASSPHRASE"
 CONFIG_ENV_VAR = "AGENT_MEMORY_CONFIG"
 LOCAL_CONFIG_FILE = Path(".agent-memory") / "config.json"
 
@@ -122,9 +136,9 @@ class _NeedsExit(Exception):
         self.code = code
 
 
-def _env_passphrase() -> str | None:
-    """Passphrase from the environment, or None when it is not set."""
-    value = os.environ.get(PASSPHRASE_ENV, "")
+def _env_passphrase(env_name: str = PASSPHRASE_ENV) -> str | None:
+    """Passphrase from *env_name*, or None when it is not set (or empty)."""
+    value = os.environ.get(env_name, "")
     return value if value else None
 
 
@@ -142,19 +156,21 @@ def _prompt_passphrase(prompt: str) -> str | None:
         return None
 
 
-def _passphrase_for(store_path: Path) -> str | None:
+def _passphrase_for(
+    store_path: Path, prompt: str = "Passphrase for the encrypted store: "
+) -> str | None:
     """Passphrase to unlock *store_path*, or None for a plain store.
 
     An encrypted store uses AGENT_MEMORY_PASSPHRASE when set, else prompts
-    on a terminal. When neither is available, prints an error and raises
-    _NeedsExit.
+    on a terminal with *prompt*. When neither is available, prints an
+    error and raises _NeedsExit.
     """
     if not store_mod.is_encrypted(store_path):
         return None
     env = _env_passphrase()
     if env is not None:
         return env
-    value = _prompt_passphrase("Passphrase for the encrypted store: ")
+    value = _prompt_passphrase(prompt)
     if value is None:
         print(
             "error: store is encrypted; set AGENT_MEMORY_PASSPHRASE or run in a terminal",
@@ -167,20 +183,22 @@ def _passphrase_for(store_path: Path) -> str | None:
     return value
 
 
-def _new_passphrase() -> str:
-    """Passphrase for a store being encrypted now.
+def _new_passphrase(env_name: str = PASSPHRASE_ENV) -> str:
+    """Passphrase for a store being encrypted (or re-encrypted) now.
 
-    AGENT_MEMORY_PASSPHRASE when set, else prompt twice on a terminal and
-    require the two entries to match. Prints an error and raises _NeedsExit
-    when neither is available, the passphrase is empty, or the entries differ.
+    *env_name* when set, else prompt twice on a terminal and require the
+    two entries to match. Prints an error and raises _NeedsExit when
+    neither is available, the passphrase is empty, or the entries differ.
+    Rotation passes AGENT_MEMORY_NEW_PASSPHRASE, so the current passphrase
+    in AGENT_MEMORY_PASSPHRASE is never mistaken for the new one.
     """
-    env = _env_passphrase()
+    env = _env_passphrase(env_name)
     if env is not None:
         return env
     first = _prompt_passphrase("New passphrase for the store: ")
     if first is None:
         print(
-            "error: set AGENT_MEMORY_PASSPHRASE or run in a terminal to choose a passphrase",
+            f"error: set {env_name} or run in a terminal to choose a passphrase",
             file=sys.stderr,
         )
         raise _NeedsExit(2)
@@ -487,12 +505,41 @@ def cmd_init(args) -> int:
 
 def cmd_encrypt(args) -> int:
     store_path = _store_path(args)
+    if getattr(args, "change_passphrase", False):
+        return _cmd_change_passphrase(store_path)
     if store_mod.is_encrypted(store_path):
         print(f"error: store is already encrypted at {store_path}", file=sys.stderr)
         return 2
     passphrase = _new_passphrase()
     store_mod.encrypt_store(store_path, passphrase)
     print(f"Store encrypted at {store_path}")
+    return 0
+
+
+def _cmd_change_passphrase(store_path: Path) -> int:
+    """Rotate the passphrase of an encrypted store (`encrypt --change-passphrase`).
+
+    The current passphrase comes from AGENT_MEMORY_PASSPHRASE or a prompt
+    and is verified before the new one is asked for, so a wrong current
+    passphrase exits non-zero without prompting further and without
+    touching the store. The new passphrase comes from
+    AGENT_MEMORY_NEW_PASSPHRASE or two matching prompts. Verification
+    runs again under the store lock inside change_passphrase, so a
+    concurrent rotation cannot be overwritten with a stale unlock.
+    """
+    if not store_mod.is_encrypted(store_path):
+        print(f"error: store is not encrypted at {store_path}", file=sys.stderr)
+        return 2
+    current = _passphrase_for(store_path, prompt="Current passphrase: ")
+    # The store is encrypted, so a passphrase was resolved above.
+    assert current is not None
+    # Verify first: a wrong current passphrase raises DecryptionError
+    # here, which main() reports with exit code 2, before any prompt
+    # for the new passphrase and before anything is written.
+    store_mod.load_all(store_path, passphrase=current)
+    new = _new_passphrase(NEW_PASSPHRASE_ENV)
+    store_mod.change_passphrase(store_path, current, new)
+    print("Passphrase changed.")
     return 0
 
 
@@ -584,6 +631,28 @@ def cmd_recall(args) -> int:
     return _print_json_out(results, single_line=args.json, out=args.out)
 
 
+def cmd_search(args) -> int:
+    if not _validate_limit(args.limit):
+        print("error: --limit must be a positive integer", file=sys.stderr)
+        return 2
+    if not args.query.strip():
+        print("error: search query must not be empty", file=sys.stderr)
+        return 2
+    records = store_mod.load_all(_store_path(args), passphrase=_passphrase_for(_store_path(args)))
+    session = _default_session(args)
+    if session:
+        records = [r for r in records if r.get("session") == session]
+    if args.tag:
+        tag = args.tag.strip().lower()
+        records = [r for r in records if tag in {t.lower() for t in r.get("tags", [])}]
+    results = search_mod.search_text(records, args.query, limit=args.limit)
+    if not results and not args.json:
+        print(f"No notes found matching {args.query!r}.")
+        return 0
+    _print_json(results, single_line=args.json)
+    return 0
+
+
 def cmd_list(args) -> int:
     if not _validate_limit(args.limit):
         print("error: --limit must be a positive integer", file=sys.stderr)
@@ -661,6 +730,75 @@ def cmd_sessions(args) -> int:
     elif args.sort == "name":
         counts = dict(sorted(counts.items(), key=lambda item: item[0]))
     _print_json(counts)
+    return 0
+
+
+def cmd_sessions_prune(args) -> int:
+    """Delete empty or stale sessions, previewing unless --yes is given.
+
+    Like forget and backups --clean, nothing is deleted without --yes:
+    --dry-run (or omitting --yes) only lists what would go. The session
+    named in the config file, if any, is the current session and is
+    never pruned.
+    """
+    if getattr(args, "sort", None):
+        print("error: --sort cannot be used with sessions prune", file=sys.stderr)
+        return 2
+    days = None
+    if args.older_than is not None:
+        days = store_mod.parse_older_than(args.older_than)
+        if days is None:
+            print(
+                "error: --older-than must be a number of days followed by d (e.g. 30d)",
+                file=sys.stderr,
+            )
+            return 2
+        if days < 1:
+            print("error: --older-than must be at least 1d", file=sys.stderr)
+            return 2
+    elif not args.empty:
+        print(
+            "error: sessions prune requires --older-than Nd or --empty",
+            file=sys.stderr,
+        )
+        return 2
+    store_path = _store_path(args)
+    passphrase = _passphrase_for(store_path)
+    records = store_mod.load_all(store_path, passphrase=passphrase)
+    current = load_config_file().get("session")
+    now = datetime.now(timezone.utc)
+    candidates, protected = summary_mod.session_prune_candidates(
+        records,
+        older_than_days=days,
+        empty=args.empty,
+        current_session=current,
+        known_sessions=[current] if current else [],
+        now=now,
+    )
+    kept = f" Kept current session {protected!r}." if protected else ""
+    if not candidates:
+        print(f"No sessions to prune.{kept}")
+        return 0
+    noun = "session" if len(candidates) == 1 else "sessions"
+    if args.dry_run or not args.yes:
+        described = []
+        for candidate in candidates:
+            if candidate["count"] == 0:
+                described.append(f"{candidate['session']} (empty)")
+            else:
+                age = (now - candidate["newest"]).days
+                age_noun = "day" if age == 1 else "days"
+                described.append(f"{candidate['session']} (last note {age} {age_noun} ago)")
+        hint = "" if args.dry_run else " Re-run with --yes to delete."
+        print(f"Would delete {len(candidates)} {noun}: {', '.join(described)}.{hint}{kept}")
+        return 0
+    doomed = {candidate["session"] for candidate in candidates}
+    keep = [r for r in records if summary_mod.record_session(r) not in doomed]
+    if len(keep) != len(records):
+        store_mod.write_all(store_path, keep, passphrase=passphrase)
+        _maybe_commit_store(store_path, f"sessions prune: delete {', '.join(sorted(doomed))}")
+    names = ", ".join(candidate["session"] for candidate in candidates)
+    print(f"Deleted {len(candidates)} {noun}: {names}.{kept}")
     return 0
 
 
@@ -1185,6 +1323,12 @@ def cmd_compact(args) -> int:
         for plan in plans
     ]
     if args.dry_run:
+        # Flat, de-duplicated preview of the originals a real run would
+        # archive (and, with --delete-originals, remove from the store).
+        # Derived from the old records rather than the groups, so a note
+        # appearing in several tag groups is still counted only once.
+        preview_ids = list(dict.fromkeys(r["id"] for r in old if r.get("id")))
+        would_delete = bool(args.delete_originals and preview_ids)
         _print_json(
             {
                 "before": before.isoformat(),
@@ -1193,7 +1337,12 @@ def cmd_compact(args) -> int:
                 "groups": groups,
                 "summaries_created": 0,
                 "archived": 0,
+                "would_archive_count": len(preview_ids),
+                "would_archive_ids": preview_ids,
                 "deleted_originals": False,
+                "would_delete_originals": would_delete,
+                "would_delete_originals_count": len(preview_ids) if would_delete else 0,
+                "would_delete_originals_ids": preview_ids if would_delete else [],
                 "archive_path": str(archive),
             }
         )
@@ -1229,6 +1378,143 @@ def cmd_compact(args) -> int:
             "archive_path": str(archive),
         }
     )
+    return 0
+
+
+def cmd_consolidate(args) -> int:
+    session = args.session or ""
+    if not session.strip():
+        print("error: consolidate requires a non-empty --session name", file=sys.stderr)
+        return 2
+    store_path = _store_path(args)
+    passphrase = _passphrase_for(store_path)
+    records = store_mod.load_all(store_path, passphrase=passphrase)
+    plans = consolidate_mod.plan_consolidation(records, session)
+    if not plans:
+        if any(r.get("session") == session for r in records):
+            print(
+                f"error: session {session!r} has no notes left to consolidate "
+                "(only consolidated notes)",
+                file=sys.stderr,
+            )
+        else:
+            print(
+                f"error: no notes in session {session!r} to consolidate (missing or empty session)",
+                file=sys.stderr,
+            )
+        return 2
+    notes = []
+    for plan in plans:
+        existing = consolidate_mod.existing_consolidated(records, session, plan)
+        if existing is not None:
+            record, reused = existing, True
+        else:
+            record = store_mod.append(
+                store_path,
+                plan["text"],
+                tags=plan["tags"],
+                session=session,
+                policy_key=plan["policy_key"],
+                scope=plan["scope"],
+                effective_from=plan["effective_from"],
+                valid_until=plan["valid_until"],
+                supersedes=plan["supersedes"],
+                passphrase=passphrase,
+                extra={"consolidated_from": plan["source_ids"]},
+            )
+            reused = False
+        notes.append(
+            {
+                "id": record["id"],
+                "policy_key": record.get("policy_key"),
+                "scope": record.get("scope"),
+                "effective_from": record.get("effective_from"),
+                "source_ids": plan["source_ids"],
+                "reused": reused,
+            }
+        )
+    source_ids = [source_id for plan in plans for source_id in plan["source_ids"]]
+    deleted_count = 0
+    if args.delete_originals:
+        source_id_set = set(source_ids)
+        current = store_mod.load_all(store_path, passphrase=passphrase)
+        keep = [r for r in current if str(r.get("id", "")) not in source_id_set]
+        deleted_count = len(current) - len(keep)
+        if deleted_count:
+            store_mod.write_all(store_path, keep, passphrase=passphrase)
+    _maybe_commit_store(store_path, f"consolidate session {session!r}")
+    _print_json(
+        {
+            "session": session,
+            "consolidated_ids": [note["id"] for note in notes],
+            "source_ids": source_ids,
+            "deleted_originals": bool(args.delete_originals),
+            "deleted_count": deleted_count,
+            "notes": notes,
+        }
+    )
+    return 0
+
+
+def cmd_retention(args) -> int:
+    days = store_mod.parse_older_than(args.older_than)
+    if days is None or days < 1:
+        print(
+            "error: --older-than must be a positive number of days followed by d (e.g. 180d)",
+            file=sys.stderr,
+        )
+        return 2
+    if not (args.archive or args.delete or args.dry_run):
+        print("error: retention needs --archive, --delete or --dry-run", file=sys.stderr)
+        return 2
+    # A bare --dry-run previews archiving, the non-destructive action.
+    action = "delete" if args.delete else "archive"
+    store_path = _store_path(args)
+    passphrase = _passphrase_for(store_path)
+    records = store_mod.load_all(store_path, passphrase=passphrase)
+    expired = retention_mod.expired_records(records, days)
+    count = len(expired)
+    noun = "note" if count == 1 else "notes"
+    age = f"{days} {'day' if days == 1 else 'days'}"
+    if args.dry_run:
+        verb = "deleted" if action == "delete" else "archived"
+        print(f"{count} {noun} older than {age} would be {verb}.")
+        return 0
+    if action == "delete" and not args.yes:
+        print(f"Would delete {count} {noun} older than {age}. Re-run with --yes to delete.")
+        return 0
+    if count == 0:
+        print(f"No notes older than {age}.")
+        return 0
+    archive = compact_mod.archive_path(store_path)
+    if action == "archive":
+        if store_mod.is_encrypted(store_path):
+            # The archive file is plain JSONL (the compact format), so
+            # archiving an encrypted store would write its notes out in
+            # the clear. Refuse; --delete still works encrypted.
+            print(
+                "error: cannot archive an encrypted store: the archive file "
+                f"({archive}) is plain JSONL; use --delete, or decrypt the store first",
+                file=sys.stderr,
+            )
+            return 2
+        try:
+            compact_mod.archive_records(archive, expired)
+        except OSError as exc:
+            print(f"error: cannot write archive {archive}: {exc}", file=sys.stderr)
+            return 2
+    # Remove only the expired ids from a fresh read, so a note saved
+    # while retention ran is never lost with the rewrite.
+    expired_ids = {r.get("id") for r in expired}
+    current = store_mod.load_all(store_path, passphrase=passphrase)
+    keep = [r for r in current if r.get("id") not in expired_ids]
+    if len(keep) != len(current):
+        store_mod.write_all(store_path, keep, passphrase=passphrase)
+    _maybe_commit_store(store_path, f"retention {action} {count} {noun} older than {days}d")
+    if action == "archive":
+        print(f"Archived {count} {noun} older than {age} to {archive}.")
+    else:
+        print(f"Deleted {count} {noun} older than {age}.")
     return 0
 
 
@@ -1351,6 +1637,89 @@ def cmd_backups(args) -> int:
     return 0
 
 
+def cmd_restore(args) -> int:
+    """Restore the store from a backup file, safely.
+
+    The backup is validated first and a corrupt file is refused with
+    nothing changed. Without --yes, a terminal is asked to confirm and
+    a non-terminal run only previews what would happen. The current
+    store is backed up before it is replaced, so the restore can
+    itself be undone. --store (before the subcommand) selects a
+    different target store.
+    """
+    store_path = _store_path(args)
+    backup_path = Path(args.file)
+    # An encrypted backup needs its passphrase just to validate it; a
+    # plain or missing backup needs none. A wrong passphrase raises
+    # DecryptionError, which main() reports.
+    try:
+        passphrase = _passphrase_for(backup_path) if backup_path.is_file() else None
+        count = store_mod.validate_backup(store_path, backup_path, passphrase=passphrase)
+    except FileNotFoundError:
+        print(f"error: backup file not found: {backup_path}", file=sys.stderr)
+        return 2
+    except (store_mod.EncryptedStoreError, crypto_mod.DecryptionError):
+        raise
+    except UnicodeDecodeError:
+        print(
+            f"error: backup file is corrupt: {backup_path} is not valid UTF-8",
+            file=sys.stderr,
+        )
+        return 2
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except OSError as exc:
+        print(f"error: cannot read {backup_path}: {exc}", file=sys.stderr)
+        return 2
+
+    noun = "note" if count == 1 else "notes"
+    has_current = store_path.is_file()
+    if not args.yes:
+        try:
+            is_tty = sys.stdin.isatty()
+        except (AttributeError, ValueError):
+            is_tty = False
+        if not is_tty:
+            safety_note = " The current store would be backed up first." if has_current else ""
+            print(
+                f"Would restore {count} {noun} from {backup_path} to {store_path}."
+                f"{safety_note} Re-run with --yes to restore."
+            )
+            return 0
+        safety_note = " The current store will be backed up first." if has_current else ""
+        try:
+            answer = input(
+                f"Restore {count} {noun} from {backup_path} to {store_path}?{safety_note} [y/N] "
+            )
+        except (EOFError, KeyboardInterrupt):
+            print("Restore cancelled.")
+            return 0
+        if answer.strip().lower() not in ("y", "yes"):
+            print("Restore cancelled.")
+            return 0
+
+    try:
+        count, safety = store_mod.restore_backup(store_path, backup_path, passphrase=passphrase)
+    except FileNotFoundError:
+        print(f"error: backup file not found: {backup_path}", file=sys.stderr)
+        return 2
+    except (store_mod.EncryptedStoreError, crypto_mod.DecryptionError):
+        raise
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except OSError as exc:
+        print(f"error: cannot restore {backup_path} to {store_path}: {exc}", file=sys.stderr)
+        return 2
+    if safety is not None:
+        print(f"Current store backed up to {safety}")
+    noun = "note" if count == 1 else "notes"
+    print(f"Restored {count} {noun} from {backup_path}.")
+    _maybe_commit_store(store_path, f"restore {count} {noun} from {backup_path.name}")
+    return 0
+
+
 def cmd_doctor(args) -> int:
     checked, valid, errors = store_mod.validate_store(_store_path(args))
     print(f"Checked {checked} lines: {valid} valid, {len(errors)} bad.")
@@ -1410,6 +1779,66 @@ def cmd_config_set(args) -> int:
     return 0
 
 
+def cmd_hooks_session_start(args) -> int:
+    """Print the notes a starting session should load, best match first.
+
+    Ranking is the same as `recall`: an optional query ranks by keyword
+    hits plus recency, and without one the newest notes come first.
+    Exit code is 0 even when the store is empty, so a SessionStart hook
+    never blocks a session from starting.
+    """
+    if not _validate_limit(args.limit):
+        print("error: --limit must be a positive integer", file=sys.stderr)
+        return 2
+    records = store_mod.load_all(_store_path(args), passphrase=_passphrase_for(_store_path(args)))
+    session = _default_session(args)
+    notes = hooks_mod.select_session_notes(
+        records, session=session, query=args.query or "", limit=args.limit
+    )
+    if args.json:
+        _print_json(notes)
+        return 0
+    print(hooks_mod.render_session_start(notes, session=session, query=args.query or ""), end="")
+    return 0
+
+
+def cmd_hooks_session_end(args) -> int:
+    """Print a handoff brief for the ending session.
+
+    Same format and default window as `export --format handoff`; an
+    empty store gives the clear empty brief, still with exit code 0.
+    """
+    if args.days is not None and args.days < 1:
+        print("error: --days must be a positive integer", file=sys.stderr)
+        return 2
+    records = store_mod.load_all(_store_path(args), passphrase=_passphrase_for(_store_path(args)))
+    session = _default_session(args)
+    days = args.days if args.days is not None else hooks_mod.DEFAULT_DAYS
+    print(hooks_mod.session_end_handoff(records, session=session, days=days), end="")
+    return 0
+
+
+def cmd_hooks_install(args) -> int:
+    """Print the Claude Code hooks JSON snippet to paste into settings.
+
+    Nothing is written: setup stays copy-paste, so an existing
+    `.claude/settings.json` is never overwritten. A `--store` given
+    before or after `hooks install` is embedded in both commands.
+    """
+    session = (args.session or "").strip()
+    if not session:
+        print("error: --session must not be empty", file=sys.stderr)
+        return 2
+    store = getattr(args, "store", None)
+    if store is not None:
+        store = store.strip()
+        if not store:
+            print("error: --store must not be empty", file=sys.stderr)
+            return 2
+    _print_json(hooks_mod.install_snippet(session=session, store=store))
+    return 0
+
+
 def cmd_completion(args) -> int:
     try:
         script = generate_completion(build_parser(), args.shell)
@@ -1458,6 +1887,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_init)
 
     p = sub.add_parser("encrypt", help="Encrypt a plain store with a passphrase.")
+    p.add_argument(
+        "--change-passphrase",
+        action="store_true",
+        help="Rotate the passphrase of an already encrypted store: prompt for "
+        "the current passphrase, then the new one twice (or set "
+        "AGENT_MEMORY_PASSPHRASE and AGENT_MEMORY_NEW_PASSPHRASE).",
+    )
     p.set_defaults(func=cmd_encrypt)
 
     p = sub.add_parser("decrypt", help="Decrypt an encrypted store back to plain JSONL.")
@@ -1561,9 +1997,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--before", default=None, help="Only search notes on or before YYYY-MM-DD.")
     p.add_argument(
         "--sort",
-        choices=("score", "recency"),
+        choices=("score", "relevance", "recency"),
         default="score",
-        help="Order results by score (default) or recency.",
+        help="Order by BM25 relevance score (default; 'relevance' is an alias) or recency.",
     )
     p.add_argument("--json", action="store_true", help="Print the JSON result on one line.")
     p.add_argument(
@@ -1572,6 +2008,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="Also write the printed JSON to this file (parent directories are created).",
     )
     p.set_defaults(func=cmd_recall)
+
+    p = sub.add_parser("search", help="Search note text, best match first.")
+    p.add_argument("query", help="Words to search for in note text, ignoring case.")
+    p.add_argument("--limit", type=int, default=10, help="Maximum notes to return (default: 10).")
+    p.add_argument(
+        "--session",
+        default=None,
+        help="Only search notes in this session (default: the config file session).",
+    )
+    p.add_argument("--tag", default=None, help="Only search notes having this tag.")
+    p.add_argument("--json", action="store_true", help="Print the JSON result on one line.")
+    p.set_defaults(func=cmd_search)
 
     p = sub.add_parser("list", help="List newest notes.")
     p.add_argument("--limit", type=int, default=10)
@@ -1632,6 +2080,27 @@ def build_parser() -> argparse.ArgumentParser:
         help="Order sessions by count (highest first) or name.",
     )
     p.set_defaults(func=cmd_sessions)
+    sess = p.add_subparsers(dest="sessions_command")
+    sp = sess.add_parser("prune", help="Delete empty or stale sessions.")
+    selector = sp.add_mutually_exclusive_group()
+    selector.add_argument(
+        "--older-than",
+        metavar="Nd",
+        default=None,
+        help="Delete sessions whose newest note is older than N days (e.g. 30d).",
+    )
+    selector.add_argument(
+        "--empty",
+        action="store_true",
+        help="Delete only sessions with zero notes.",
+    )
+    sp.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="List the sessions that would be deleted, without changing anything.",
+    )
+    sp.add_argument("--yes", action="store_true", help="Confirm deletion without prompting.")
+    sp.set_defaults(func=cmd_sessions_prune)
 
     p = sub.add_parser("tags", help="List tags and their note counts.")
     p.add_argument(
@@ -1741,8 +2210,111 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.set_defaults(func=cmd_compact)
 
+    p = sub.add_parser(
+        "consolidate",
+        help="Consolidate one session's notes into decision note(s).",
+    )
+    p.add_argument(
+        "--session",
+        required=True,
+        help="Session whose notes are consolidated into decision note(s).",
+    )
+    p.add_argument(
+        "--delete-originals",
+        action="store_true",
+        help="Remove the original notes after consolidating (default: keep them).",
+    )
+    p.set_defaults(func=cmd_consolidate)
+
+    p = sub.add_parser(
+        "retention", help="Archive or delete notes older than a cutoff age (a repeatable policy)."
+    )
+    p.add_argument(
+        "--older-than",
+        required=True,
+        metavar="Nd",
+        help="Expire notes older than this many days, e.g. 180d.",
+    )
+    action = p.add_mutually_exclusive_group()
+    action.add_argument(
+        "--archive",
+        action="store_true",
+        help="Move expired notes to the archive file next to the store and remove them.",
+    )
+    action.add_argument(
+        "--delete",
+        action="store_true",
+        help="Delete expired notes (preview only, unless --yes is given).",
+    )
+    p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print how many notes would expire, without changing anything "
+        "(previews --archive unless --delete is given).",
+    )
+    p.add_argument("--yes", action="store_true", help="Confirm deletion with --delete.")
+    p.set_defaults(func=cmd_retention)
+
     p = sub.add_parser("mcp", help="Serve the store as an MCP server on stdio.")
     p.set_defaults(func=cmd_mcp)
+
+    p = sub.add_parser(
+        "hooks",
+        help="Claude Code session hooks: auto recall on start, handoff on end.",
+    )
+    hk = p.add_subparsers(dest="hooks_command", required=True)
+
+    hp = hk.add_parser(
+        "session-start",
+        help="Print the most relevant notes for the session (SessionStart hook).",
+    )
+    hp.add_argument(
+        "query",
+        nargs="?",
+        default="",
+        help="Optional keywords to rank by, like recall (default: newest first).",
+    )
+    hp.add_argument(
+        "--session",
+        default=None,
+        help="Only use notes in this session (default: the config file session).",
+    )
+    hp.add_argument("--limit", type=int, default=hooks_mod.DEFAULT_LIMIT)
+    hp.add_argument("--json", action="store_true", help="Print the selected notes as JSON.")
+    hp.set_defaults(func=cmd_hooks_session_start)
+
+    hp = hk.add_parser(
+        "session-end",
+        help="Print a handoff brief for the session (SessionEnd hook).",
+    )
+    hp.add_argument(
+        "--session",
+        default=None,
+        help="Only use notes in this session (default: the config file session).",
+    )
+    hp.add_argument(
+        "--days",
+        type=int,
+        default=None,
+        help="Only include notes from the last N days (default: 7, like export handoff).",
+    )
+    hp.set_defaults(func=cmd_hooks_session_end)
+
+    hp = hk.add_parser(
+        "install",
+        help="Print the Claude Code hooks JSON snippet for .claude/settings.json.",
+    )
+    hp.add_argument(
+        "--session",
+        default=hooks_mod.DEFAULT_SESSION,
+        help="Session name to embed in both hook commands (default: current).",
+    )
+    hp.add_argument(
+        "--store",
+        default=argparse.SUPPRESS,
+        help="Store path to embed in both hook commands.",
+    )
+    hp.set_defaults(func=cmd_hooks_install)
 
     p = sub.add_parser("workspace", help="Manage named workspaces (one store per project).")
     ws = p.add_subparsers(dest="workspace_command", required=True)
@@ -1792,6 +2364,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--older-than", metavar="Nd", help="Minimum backup age for --clean (e.g. 30d).")
     p.add_argument("--yes", action="store_true", help="Confirm bulk deletion without prompting.")
     p.set_defaults(func=cmd_backups)
+
+    p = sub.add_parser("restore", help="Restore the store from a backup file.")
+    p.add_argument("file", help="Path to the backup file to restore.")
+    p.add_argument(
+        "--yes",
+        action="store_true",
+        help="Restore without asking for confirmation (the current store is backed up first).",
+    )
+    p.set_defaults(func=cmd_restore)
 
     p = sub.add_parser("doctor", help="Validate the JSONL store line by line.")
     p.set_defaults(func=cmd_doctor)
