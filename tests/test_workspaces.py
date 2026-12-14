@@ -166,6 +166,70 @@ def test_cli_workspace_list_empty_shows_default_marked(tmp_path):
     assert result.stdout == f"* default ({default_store})\n"
 
 
+@pytest.mark.parametrize("as_json", [False, True])
+@pytest.mark.parametrize("name", ["project-a", "default"])
+def test_cli_workspace_current_reports_configured_workspace_without_writing(
+    tmp_path, name, as_json
+):
+    store = tmp_path / "unused" / "memory.jsonl"
+    config = _config(tmp_path)
+    config.write_text(
+        json.dumps({"current": name, "workspaces": {name: {"store": str(store)}}}),
+        encoding="utf-8",
+    )
+    before = config.read_bytes(), config.stat().st_mtime_ns
+    result = _run_ws(tmp_path, "workspace", "current", *(["--json"] if as_json else []))
+    assert result.returncode == 0, result.stderr
+    if as_json:
+        assert len(result.stdout.splitlines()) == 1
+        assert json.loads(result.stdout) == {"name": name, "store": str(store)}
+    else:
+        assert result.stdout == f"Current workspace: {name} (store: {store})\n"
+    assert not store.parent.exists()
+    assert (config.read_bytes(), config.stat().st_mtime_ns) == before
+
+
+@pytest.mark.parametrize("as_json", [False, True])
+def test_cli_workspace_current_without_config_is_read_only(tmp_path, as_json):
+    result = _run_ws(tmp_path, "workspace", "current", *(["--json"] if as_json else []))
+    assert result.returncode == 0, result.stderr
+    if as_json:
+        assert result.stdout == '{"name": null, "store": null}\n'
+    else:
+        assert result.stdout == "No workspace configured (using the implicit default).\n"
+    assert not _config(tmp_path).exists()
+    assert not (tmp_path / ".agent-memory").exists()
+
+
+def test_cli_workspace_current_implicit_default_with_other_entries(tmp_path):
+    workspaces_mod.add_workspace(_config(tmp_path), "project-a", str(tmp_path / "a.jsonl"))
+    result = _run_ws(tmp_path, "workspace", "current", "--json")
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {"name": None, "store": None}
+
+
+@pytest.mark.parametrize("content", ["not json", "[]", '{"current":"missing","workspaces":{}}'])
+def test_cli_workspace_current_invalid_config_exits_two(tmp_path, content):
+    _config(tmp_path).write_text(content, encoding="utf-8")
+    result = _run_ws(tmp_path, "workspace", "current", "--json")
+    assert result.returncode == 2
+    assert not result.stdout
+    assert result.stderr.startswith("error: ")
+    assert "Traceback" not in result.stderr
+    assert _config(tmp_path).read_text(encoding="utf-8") == content
+
+
+def test_cli_workspace_current_reports_workspace_store_despite_command_override(tmp_path):
+    store = tmp_path / "project" / "memory.jsonl"
+    workspaces_mod.add_workspace(_config(tmp_path), "project-a", str(store))
+    workspaces_mod.use_workspace(_config(tmp_path), "project-a")
+    result = _run_ws(
+        tmp_path, "--store", str(tmp_path / "override.jsonl"), "workspace", "current", "--json"
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {"name": "project-a", "store": str(store)}
+
+
 def test_cli_workspace_requires_subcommand(tmp_path):
     result = _run_ws(tmp_path, "workspace")
     assert result.returncode == 2

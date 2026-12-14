@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Query the selected workspace name and configured store with `workspace current`, optionally as single-line JSON; the implicit default is reported without creating a config or opening a store (#216).
+
 - Support `--session` and `--tag` filters (case-insensitive) on `agent-memory count` and combine them with `--days` (#180).
 
 ## [0.6.0] - 2026-12-13
