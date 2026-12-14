@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 - Support `--session` and `--tag` filters (case-insensitive) on `agent-memory count` and combine them with `--days` (#180).
+- Import `.csv` notes by column name, with `--dry-run` counts and line numbers for skipped rows (#225).
 
 ## [0.6.0] - 2026-12-13
 

@@ -48,6 +48,7 @@ Override with --store PATH, AGENT_MEMORY_STORE, or a workspace (see below).
 import argparse
 import csv
 import getpass
+import io
 import json
 import os
 import re
@@ -901,40 +902,70 @@ def _export_records(args, records, out, columns) -> int:
     return 0
 
 
-def cmd_import(args) -> int:
-    """Import notes from a JSONL file into the store.
+def _jsonl_import_rows(contents: str):
+    for number, line in enumerate(contents.splitlines(), start=1):
+        if not line.strip():
+            continue
+        try:
+            value = json.loads(line)
+        except json.JSONDecodeError as exc:
+            yield number, None, f"invalid JSON: {exc}"
+        else:
+            yield number, value, _import_line_error(value)
 
-    Each line must be one JSON object with a non-empty string `text`;
-    `tags` must be a list of strings and `session` a string when present.
-    Valid lines are appended with a fresh id; invalid lines are reported
-    by line number on stderr and skipped, never aborting the run.
-    With `--dry-run`, validates the file and previews counts without
-    modifying or unlocking the store.
-    """
+
+def _csv_import_rows(contents: str):
+    reader = csv.reader(io.StringIO(contents, newline=""), strict=True)
+    columns = next(reader, [])
+    if "text" not in columns:
+        raise ValueError("CSV header is missing the required 'text' column")
+    if len(set(columns)) != len(columns):
+        raise ValueError("duplicate CSV column name")
+    return _csv_records(reader, columns)
+
+
+def _csv_records(reader, columns):
+    while True:
+        # A quoted note can span physical lines. Report the start of the record.
+        number = reader.line_num + 1
+        try:
+            row = next(reader)
+        except StopIteration:
+            return
+        except csv.Error as exc:
+            yield number, None, f"invalid CSV: {exc}"
+            continue
+        if not row:
+            continue
+        if len(row) != len(columns):
+            yield number, None, f"expected {len(columns)} columns, got {len(row)}"
+            continue
+        value = dict(zip(columns, row))
+        value["tags"] = [tag.strip() for tag in value.get("tags", "").split(";") if tag.strip()]
+        yield number, value, _import_line_error(value)
+
+
+def cmd_import(args) -> int:
+    """Import CSV or JSONL notes, or preview counts without unlocking the store."""
     dry_run = bool(getattr(args, "dry_run", False))
     store_path = _store_path(args)
-    passphrase = None if dry_run else _passphrase_for(store_path)
     input_path = Path(args.file)
     if not input_path.exists():
         print(f"error: no such file: {input_path}", file=sys.stderr)
         return 2
     try:
-        lines = input_path.read_text(encoding="utf-8").splitlines()
-    except OSError as exc:
+        # Snapshot the input before appending, even if importing the store itself.
+        if input_path.suffix.lower() == ".csv":
+            rows = _csv_import_rows(input_path.read_bytes().decode("utf-8-sig"))
+        else:
+            rows = _jsonl_import_rows(input_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, csv.Error) as exc:
         print(f"error: cannot read {input_path}: {exc}", file=sys.stderr)
         return 2
+    passphrase = None if dry_run else _passphrase_for(store_path)
     imported = 0
     skipped_lines: list[int] = []
-    for number, raw_line in enumerate(lines, start=1):
-        if not raw_line.strip():
-            continue
-        try:
-            value = json.loads(raw_line)
-        except json.JSONDecodeError as exc:
-            print(f"skipped line {number}: invalid JSON: {exc}", file=sys.stderr)
-            skipped_lines.append(number)
-            continue
-        reason = _import_line_error(value)
+    for number, value, reason in rows:
         if reason is not None:
             print(f"skipped line {number}: {reason}", file=sys.stderr)
             skipped_lines.append(number)
@@ -2137,8 +2168,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--before", default=None, help="Only export notes on or before YYYY-MM-DD.")
     p.set_defaults(func=cmd_export)
 
-    p = sub.add_parser("import", help="Import notes from a JSONL file.")
-    p.add_argument("file", help="Path to the JSONL file to import.")
+    p = sub.add_parser("import", help="Import notes from JSONL or CSV.")
+    p.add_argument("file", help="Path to a .csv file with a text column, or a JSONL file.")
     p.add_argument(
         "--dry-run",
         action="store_true",

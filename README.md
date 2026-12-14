@@ -167,8 +167,12 @@ python -m agent_memory export --after 2026-11-01 --before 2026-11-30 --out novem
 # Preserve record fields, including the tags array, as JSON Lines
 python -m agent_memory export --format jsonl --out notes.jsonl
 
-# Import text, tags, and session from JSONL. IDs and timestamps are regenerated;
+# Import text, tags, and session from CSV or JSONL. IDs and timestamps are regenerated;
 # decision metadata is not restored, and invalid lines are skipped.
+# CSV needs a text header. Optional tags use semicolons; session defaults to default.
+python -m agent_memory import notes.csv --dry-run
+python -m agent_memory import notes.csv
+# Other file extensions are read as JSONL.
 python -m agent_memory import notes.jsonl
 # Preview how many notes would import and which lines would be skipped, without writing
 python -m agent_memory import notes.jsonl --dry-run
