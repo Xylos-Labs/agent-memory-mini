@@ -1721,10 +1721,12 @@ def cmd_restore(args) -> int:
 
 
 def cmd_doctor(args) -> int:
-    checked, valid, errors = store_mod.validate_store(_store_path(args))
+    checked, valid, errors, warnings = store_mod.doctor_report(_store_path(args))
     print(f"Checked {checked} lines: {valid} valid, {len(errors)} bad.")
     for lineno, reason in errors:
         print(f"Line {lineno}: {reason}")
+    for lineno, reason in warnings:
+        print(f"Warning on line {lineno}: {reason}")
     return 2 if errors else 0
 
 

@@ -360,6 +360,85 @@ def test_validate_store_reports_valid_and_bad_lines(tmp_path):
     ]
 
 
+def test_doctor_report_warns_without_weakening_store_validation(tmp_path):
+    p = tmp_path / "memory.jsonl"
+    records = [
+        {"id": "future", "text": "clock skew", "timestamp": "2026-12-15T10:00:00+00:00"},
+        {"id": "empty", "text": ""},
+        {"id": "spaces", "text": " \t "},
+    ]
+    before = "".join(json.dumps(record) + "\n" for record in records)
+    p.write_text(before, encoding="utf-8")
+    now = datetime(2026, 12, 14, 10, tzinfo=timezone.utc)
+
+    checked, valid, errors, warnings = store_mod.doctor_report(p, now=now)
+
+    assert (checked, valid, errors) == (3, 3, [])
+    assert warnings == [
+        (1, "note 'future': future timestamp '2026-12-15T10:00:00+00:00'"),
+        (2, "note 'empty': empty or whitespace-only text"),
+        (3, "note 'spaces': empty or whitespace-only text"),
+    ]
+    assert store_mod.validate_store(p) == (3, 1, [(2, "missing text"), (3, "missing text")])
+    assert p.read_text(encoding="utf-8") == before
+
+
+def test_doctor_report_compares_aware_naive_and_offset_dates_at_the_boundary(tmp_path):
+    p = tmp_path / "memory.jsonl"
+    timestamps = [
+        "2026-12-14T10:00:00+00:00",  # Equal to now: no warning.
+        "2026-12-14T15:30:00+05:30",  # Same instant in another zone.
+        "2026-12-14T09:59:59",  # Legacy naive dates are UTC.
+        "2026-12-14T10:00:01",  # Future naive date.
+        "2026-12-14T15:30:01+05:30",  # Future offset date.
+        "not a timestamp",  # Not a new structural error.
+    ]
+    p.write_text(
+        "".join(
+            json.dumps({"id": str(i), "text": "note", "timestamp": ts}) + "\n"
+            for i, ts in enumerate(timestamps)
+        ),
+        encoding="utf-8",
+    )
+    report = store_mod.doctor_report(p, now=datetime(2026, 12, 14, 10, tzinfo=timezone.utc))
+    assert report[:3] == (6, 6, [])
+    assert report[3] == [
+        (4, "note '3': future timestamp '2026-12-14T10:00:01'"),
+        (5, "note '4': future timestamp '2026-12-14T15:30:01+05:30'"),
+    ]
+
+
+def test_doctor_report_retains_structural_errors_and_line_numbers(tmp_path):
+    p = tmp_path / "memory.jsonl"
+    p.write_text(
+        '\nnot json\n[]\n{"id":"missing"}\n'
+        '{"id":"wrong-type","text":null}\n{"text":" "}\n'
+        '{"id":"both","text":" ","timestamp":"2099-01-01T00:00:00Z"}\n',
+        encoding="utf-8",
+    )
+    checked, valid, errors, warnings = store_mod.doctor_report(p)
+    assert (checked, valid) == (6, 1)
+    assert errors == [
+        (2, "not valid JSON"),
+        (3, "not a JSON object"),
+        (4, "missing text"),
+        (5, "missing text"),
+        (6, "missing id"),
+    ]
+    assert warnings == [
+        (7, "note 'both': empty or whitespace-only text"),
+        (7, "note 'both': future timestamp '2099-01-01T00:00:00Z'"),
+    ]
+
+
+def test_doctor_report_missing_and_clean_store_have_no_warnings(tmp_path):
+    p = tmp_path / "memory.jsonl"
+    assert store_mod.doctor_report(p) == (0, 0, [], [])
+    assert not p.exists()
+    p.write_text('{"id":"old","text":"valid","timestamp":"2000-01-01"}\n', encoding="utf-8")
+    assert store_mod.doctor_report(p) == (1, 1, [], [])
+
+
 def test_backup_never_overwrites_an_existing_backup(tmp_path):
     p = tmp_path / "memory.jsonl"
     store_mod.append(p, "keep this note")
