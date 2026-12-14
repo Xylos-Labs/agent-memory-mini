@@ -1562,6 +1562,26 @@ def cmd_workspace_list(args) -> int:
     return 0
 
 
+def cmd_workspace_current(args) -> int:
+    """Report the selected workspace without opening or creating its store."""
+    config = workspaces_mod.load_config(workspaces_mod.config_path())
+    name = config["current"]
+    entry = config["workspaces"].get(name)
+    if entry is None and name != workspaces_mod.DEFAULT_WORKSPACE:
+        raise ValueError(f"unknown current workspace {name!r}")
+    result = {
+        "name": name if entry is not None else None,
+        "store": entry["store"] if entry else None,
+    }
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False))
+    elif entry is None:
+        print("No workspace configured (using the implicit default).")
+    else:
+        print(f"Current workspace: {name} (store: {entry['store']})")
+    return 0
+
+
 def cmd_workspace_remove(args) -> int:
     name = args.name.strip()
     try:
@@ -2330,6 +2350,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     wp = ws.add_parser("list", help="List workspaces, marking the current one with *.")
     wp.set_defaults(func=cmd_workspace_list)
+
+    wp = ws.add_parser("current", help="Show the selected workspace and its configured store.")
+    wp.add_argument(
+        "--json", action="store_true", help="Print one JSON object with name and store."
+    )
+    wp.set_defaults(func=cmd_workspace_current)
 
     wp = ws.add_parser("remove", help="Remove a named workspace from the config.")
     wp.add_argument("name", help="Workspace name to remove.")

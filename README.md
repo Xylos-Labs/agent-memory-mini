@@ -402,6 +402,8 @@ One store per project, without passing `--store` every time:
 agent-memory workspace add myproject --store ~/projects/myproject/.agent-memory/memory.jsonl
 agent-memory workspace use myproject
 agent-memory workspace list
+agent-memory workspace current
+agent-memory workspace current --json
 #   default (.agent-memory/memory.jsonl)
 # * myproject (/home/user/projects/myproject/.agent-memory/memory.jsonl)
 agent-memory workspace use default
@@ -410,6 +412,8 @@ agent-memory workspace remove myproject
 ```
 
 `workspace remove` only unregisters a workspace; it does not delete the store file. Switch to another workspace before removing the active one.
+
+`workspace current` reports the selected workspace name and its configured store without opening the store or changing configuration. `--json` emits a single-line object with `name` and `store`. If no workspace is selected beyond the implicit default, it reports that clearly (JSON: `{"name": null, "store": null}`) and exits 0. An explicitly configured `default` is reported like any named workspace. These are workspace settings; use `config show` to inspect the effective store when environment variables or `--store` override them.
 
 The current workspace is marked with `*`. Commands that use a store, such as `remember`, `recall`, `list`, and `mcp`, use the selected workspace's store unless you pass `--store PATH` or set `AGENT_MEMORY_STORE`. Switch back with `agent-memory workspace use default`. Re-adding a name updates its store. If `default` has no explicit store, commands fall back to the [config file](#config-file) and then the built-in path.
 
