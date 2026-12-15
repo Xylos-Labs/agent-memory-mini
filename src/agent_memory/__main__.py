@@ -48,6 +48,7 @@ Override with --store PATH, AGENT_MEMORY_STORE, or a workspace (see below).
 import argparse
 import csv
 import getpass
+import io
 import json
 import os
 import re
@@ -638,6 +639,18 @@ def cmd_search(args) -> int:
     if not args.query.strip():
         print("error: search query must not be empty", file=sys.stderr)
         return 2
+    if args.days is not None and args.days < 1:
+        print("error: --days must be a positive integer", file=sys.stderr)
+        return 2
+    after = before = None
+    if args.after is not None:
+        after = _parse_date(args.after, "--after")
+        if after is None:
+            return 2
+    if args.before is not None:
+        before = _parse_date(args.before, "--before")
+        if before is None:
+            return 2
     records = store_mod.load_all(_store_path(args), passphrase=_passphrase_for(_store_path(args)))
     session = _default_session(args)
     if session:
@@ -645,6 +658,9 @@ def cmd_search(args) -> int:
     if args.tag:
         tag = args.tag.strip().lower()
         records = [r for r in records if tag in {t.lower() for t in r.get("tags", [])}]
+    if args.days is not None:
+        records = summary_mod.recent_records(records, args.days)
+    records = summary_mod.filter_by_date(records, after, before)
     results = search_mod.search_text(records, args.query, limit=args.limit)
     if not results and not args.json:
         print(f"No notes found matching {args.query!r}.")
@@ -887,6 +903,18 @@ def _export_records(args, records, out, columns) -> int:
     if args.format == "handoff":
         out.write(handoff_mod.render_handoff(records, days=args.days if args.days else 7))
         return 0
+    if args.format == "markdown":
+        if not records:
+            out.write("No notes to export.\n")
+            return 0
+        for record in records:
+            tags = ", ".join(record.get("tags", [])) or "none"
+            out.write(f"## Note {record['id']}\n\n")
+            out.write(f"- Timestamp: {record.get('timestamp', '')}\n")
+            out.write(f"- Session: {record.get('session', '')}\n")
+            out.write(f"- Tags: {tags}\n\n")
+            out.write(f"{record['text']}\n\n")
+        return 0
     if args.format == "jsonl":
         for record in records:
             print(json.dumps(record, ensure_ascii=False), file=out)
@@ -901,40 +929,70 @@ def _export_records(args, records, out, columns) -> int:
     return 0
 
 
-def cmd_import(args) -> int:
-    """Import notes from a JSONL file into the store.
+def _jsonl_import_rows(contents: str):
+    for number, line in enumerate(contents.splitlines(), start=1):
+        if not line.strip():
+            continue
+        try:
+            value = json.loads(line)
+        except json.JSONDecodeError as exc:
+            yield number, None, f"invalid JSON: {exc}"
+        else:
+            yield number, value, _import_line_error(value)
 
-    Each line must be one JSON object with a non-empty string `text`;
-    `tags` must be a list of strings and `session` a string when present.
-    Valid lines are appended with a fresh id; invalid lines are reported
-    by line number on stderr and skipped, never aborting the run.
-    With `--dry-run`, validates the file and previews counts without
-    modifying or unlocking the store.
-    """
+
+def _csv_import_rows(contents: str):
+    reader = csv.reader(io.StringIO(contents, newline=""), strict=True)
+    columns = next(reader, [])
+    if "text" not in columns:
+        raise ValueError("CSV header is missing the required 'text' column")
+    if len(set(columns)) != len(columns):
+        raise ValueError("duplicate CSV column name")
+    return _csv_records(reader, columns)
+
+
+def _csv_records(reader, columns):
+    while True:
+        # A quoted note can span physical lines. Report the start of the record.
+        number = reader.line_num + 1
+        try:
+            row = next(reader)
+        except StopIteration:
+            return
+        except csv.Error as exc:
+            yield number, None, f"invalid CSV: {exc}"
+            continue
+        if not row:
+            continue
+        if len(row) != len(columns):
+            yield number, None, f"expected {len(columns)} columns, got {len(row)}"
+            continue
+        value = dict(zip(columns, row))
+        value["tags"] = [tag.strip() for tag in value.get("tags", "").split(";") if tag.strip()]
+        yield number, value, _import_line_error(value)
+
+
+def cmd_import(args) -> int:
+    """Import CSV or JSONL notes, or preview counts without unlocking the store."""
     dry_run = bool(getattr(args, "dry_run", False))
     store_path = _store_path(args)
-    passphrase = None if dry_run else _passphrase_for(store_path)
     input_path = Path(args.file)
     if not input_path.exists():
         print(f"error: no such file: {input_path}", file=sys.stderr)
         return 2
     try:
-        lines = input_path.read_text(encoding="utf-8").splitlines()
-    except OSError as exc:
+        # Snapshot the input before appending, even if importing the store itself.
+        if input_path.suffix.lower() == ".csv":
+            rows = _csv_import_rows(input_path.read_bytes().decode("utf-8-sig"))
+        else:
+            rows = _jsonl_import_rows(input_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, csv.Error) as exc:
         print(f"error: cannot read {input_path}: {exc}", file=sys.stderr)
         return 2
+    passphrase = None if dry_run else _passphrase_for(store_path)
     imported = 0
     skipped_lines: list[int] = []
-    for number, raw_line in enumerate(lines, start=1):
-        if not raw_line.strip():
-            continue
-        try:
-            value = json.loads(raw_line)
-        except json.JSONDecodeError as exc:
-            print(f"skipped line {number}: invalid JSON: {exc}", file=sys.stderr)
-            skipped_lines.append(number)
-            continue
-        reason = _import_line_error(value)
+    for number, value, reason in rows:
         if reason is not None:
             print(f"skipped line {number}: {reason}", file=sys.stderr)
             skipped_lines.append(number)
@@ -1106,7 +1164,9 @@ def cmd_forget(args) -> int:
     return 2
 
 
-SUPPORTED_SHELLS = ("bash", "zsh")
+# Keep the shell candidates in the existing bash and zsh scripts unchanged.
+BASH_ZSH_SHELLS = ("bash", "zsh")
+SUPPORTED_SHELLS = (*BASH_ZSH_SHELLS, "fish")
 
 
 def _iter_subcommands(parser):
@@ -1198,7 +1258,7 @@ def _bash_completion(parser) -> str:
     lines.append("        completion)")
     lines.append("            if [[ ${COMP_CWORD} -eq 2 ]]; then")
     lines.append(
-        f'                COMPREPLY=( $(compgen -W "{" ".join(SUPPORTED_SHELLS)}" -- "${{cur}}") )'
+        f'                COMPREPLY=( $(compgen -W "{" ".join(BASH_ZSH_SHELLS)}" -- "${{cur}}") )'
     )
     lines.append("                return 0")
     lines.append("            fi")
@@ -1280,7 +1340,7 @@ def _zsh_completion(parser) -> str:
     for name, specs in cases:
         spec_lines = [f"                        '{_zsh_spec(spec)}'" for spec in specs]
         if name == "completion":
-            spec_lines.append(f"                        '1:shell:({' '.join(SUPPORTED_SHELLS)})'")
+            spec_lines.append(f"                        '1:shell:({' '.join(BASH_ZSH_SHELLS)})'")
         lines.append(f"                {name})")
         lines.append("                    _arguments \\")
         for i, spec_line in enumerate(spec_lines):
@@ -1295,12 +1355,83 @@ def _zsh_completion(parser) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _fish_quote(text: str) -> str:
+    """Escape backslashes and apostrophes inside a Fish single-quoted string."""
+    return "'" + text.replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
+def _fish_options(parser, prefix: str):
+    for spec in _option_specs(parser):
+        parts = [prefix]
+        for flag in spec["options"]:
+            parts.append(f"-l {flag[2:]}" if flag.startswith("--") else f"-s {flag[1:]}")
+        if spec["takes_value"]:
+            parts.append("-r -F" if spec["dest"] in ("store", "out") else "-x")
+        if spec["choices"]:
+            parts.append(f"-a {_fish_quote(' '.join(spec['choices']))}")
+        parts.append(f"-d {_fish_quote(spec['help'])}")
+        yield " ".join(parts)
+
+
+def _fish_completion(parser) -> str:
+    commands = list(_iter_subcommands(parser))
+    groups = [name for name, sub, _ in commands if any(_iter_subcommands(sub))]
+    # Only a command group consumes a second word, so "remember list" stays on remember.
+    lines = [
+        "# Fish completion for agent-memory.",
+        "# Generated by `agent-memory completion fish`.",
+        "function __agent_memory_using",
+        '    set -l expected "$argv"',
+        "    set -l words (commandline -opc)",
+        "    argparse -s store= -- $words[2..-1] 2>/dev/null; or set argv",
+        "    set -l path $argv[1]",
+        f'    if contains -- "$path" {" ".join(groups)} completion',
+        "        argparse -s sort= -- $argv[2..-1] 2>/dev/null; and set -a path $argv[1]",
+        "    end",
+        '    test "$path" = "$expected"',
+        "end",
+        "function __agent_memory_needs_path",
+        "    set -l words (commandline -opc)",
+        "    argparse -s store= -- $words[2..-1] 2>/dev/null; or return 1",
+        '    switch "$argv[1]"',
+        "        case import",
+        "            argparse --max-args 0 dry-run -- $argv[2..-1] 2>/dev/null",
+        "        case restore",
+        "            argparse --max-args 0 yes -- $argv[2..-1] 2>/dev/null",
+        "        case config",
+        '            test "$argv[2]" = set; or return 1',
+        "            argparse --max-args 1 -- $argv[3..-1] 2>/dev/null; or return 1",
+        '            test "$argv[1]" = store',
+        "        case '*'",
+        "            return 1",
+        "    end",
+        "end",
+        "complete -c agent-memory -f",
+        "complete -c agent-memory -n __agent_memory_needs_path -F",
+    ]
+    root = "complete -c agent-memory -n '__agent_memory_using'"
+    lines.extend(_fish_options(parser, root))
+    for name, sub, help_text in commands:
+        lines.append(f"{root} -a {name} -d {_fish_quote(help_text or name)}")
+        prefix = f"complete -c agent-memory -n '__agent_memory_using {name}'"
+        lines.extend(_fish_options(sub, prefix))
+        if name == "completion":
+            lines.append(f"{prefix} -a '{' '.join(SUPPORTED_SHELLS)}'")
+        for child, nested, desc in _iter_subcommands(sub):
+            lines.append(f"{prefix} -a {child} -d {_fish_quote(desc or child)}")
+            nested_prefix = f"complete -c agent-memory -n '__agent_memory_using {name} {child}'"
+            lines.extend(_fish_options(nested, nested_prefix))
+    return "\n".join(lines) + "\n"
+
+
 def generate_completion(parser, shell: str) -> str:
     """Generate a shell completion script from the argparse parser."""
     if shell == "bash":
         return _bash_completion(parser)
     if shell == "zsh":
         return _zsh_completion(parser)
+    if shell == "fish":
+        return _fish_completion(parser)
     raise ValueError(f"unsupported shell {shell!r} (supported: {', '.join(SUPPORTED_SHELLS)})")
 
 
@@ -2028,6 +2159,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="Only search notes in this session (default: the config file session).",
     )
     p.add_argument("--tag", default=None, help="Only search notes having this tag.")
+    p.add_argument(
+        "--days",
+        type=int,
+        help="Keep notes timestamped N days ago or later, including future dates.",
+    )
+    p.add_argument("--after", default=None, help="Only search notes on or after YYYY-MM-DD.")
+    p.add_argument("--before", default=None, help="Only search notes on or before YYYY-MM-DD.")
     p.add_argument("--json", action="store_true", help="Print the JSON result on one line.")
     p.set_defaults(func=cmd_search)
 
@@ -2126,8 +2264,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.set_defaults(func=cmd_tags)
 
-    p = sub.add_parser("export", help="Export notes as CSV, JSONL, JSON or a handoff brief.")
-    p.add_argument("--format", choices=("csv", "jsonl", "json", "handoff"), default="csv")
+    p = sub.add_parser(
+        "export", help="Export notes as CSV, JSONL, JSON, Markdown or a handoff brief."
+    )
+    p.add_argument(
+        "--format", choices=("csv", "jsonl", "json", "markdown", "handoff"), default="csv"
+    )
     p.add_argument(
         "--columns",
         default=None,
@@ -2147,8 +2289,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--before", default=None, help="Only export notes on or before YYYY-MM-DD.")
     p.set_defaults(func=cmd_export)
 
-    p = sub.add_parser("import", help="Import notes from a JSONL file.")
-    p.add_argument("file", help="Path to the JSONL file to import.")
+    p = sub.add_parser("import", help="Import notes from JSONL or CSV.")
+    p.add_argument("file", help="Path to a .csv file with a text column, or a JSONL file.")
     p.add_argument(
         "--dry-run",
         action="store_true",
@@ -2390,7 +2532,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_doctor)
 
     p = sub.add_parser("completion", help="Print a shell completion script.")
-    p.add_argument("shell", help="Shell to generate completion for (bash or zsh).")
+    p.add_argument("shell", help=f"Target shell ({', '.join(SUPPORTED_SHELLS)}).")
     p.set_defaults(func=cmd_completion)
 
     return parser

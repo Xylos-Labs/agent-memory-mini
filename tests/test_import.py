@@ -166,3 +166,62 @@ def test_import_dry_run_missing_file_is_an_error(tmp_path):
     assert result.returncode == 2
     assert "error: no such file" in result.stderr
     assert not (tmp_path / "memory.jsonl").exists()
+
+
+def test_import_csv_round_trip(tmp_path):
+    source = tmp_path / "notes.csv"
+    text = 'café, "quoted"\nnext line'
+    saved = _run(tmp_path, "remember", text, "--tags", "bug,auth", "--session", "work")
+    assert saved.returncode == 0, saved.stderr
+    exported = _run(tmp_path, "export", "--format", "csv", "--out", str(source))
+    assert exported.returncode == 0, exported.stderr
+    original = _store_records(tmp_path)[0]
+    old_time = "2000-01-01T00:00:00+00:00"
+    source.write_bytes(
+        source.read_bytes().replace(original["timestamp"].encode(), old_time.encode())
+    )
+    result = _run(tmp_path, "import", str(source))
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "Imported 1 notes, skipped 0 lines."
+    before, imported = _store_records(tmp_path)
+    assert before == original
+    assert imported["id"] != original["id"]
+    assert imported["timestamp"] != old_time
+    assert imported["text"] == text
+    assert imported["tags"] == ["auth", "bug"]
+    assert imported["session"] == "work"
+
+
+def test_import_csv_preview_and_skip_by_physical_line(tmp_path):
+    source = tmp_path / "sheet.CSV"
+    source.write_bytes(
+        (
+            '\ufefftags,text\r\nalpha,"first\r\nsecond"\r\n\r\n,  \r\nshort\r\n'
+            'a,b,c\r\n,"bad"quote\r\n,last\r\n'
+        ).encode()
+    )
+    preview = _run(tmp_path, "import", str(source), "--dry-run")
+    assert preview.returncode == 0, preview.stderr
+    assert preview.stdout.strip() == "Would import 2 notes, skip 4 lines (5, 6, 7, 8)."
+    assert not (tmp_path / "memory.jsonl").exists()
+    result = _run(tmp_path, "import", str(source))
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "Imported 2 notes, skipped 4 lines."
+    assert result.stderr == preview.stderr
+    for number in (5, 6, 7, 8):
+        assert f"skipped line {number}:" in result.stderr
+    first, last = _store_records(tmp_path)
+    assert first["text"] == "first\r\nsecond"
+    assert last["text"] == "last"
+    assert last["session"] == "default"
+    assert last["tags"] == []
+
+
+def test_import_csv_requires_text_column(tmp_path):
+    source = tmp_path / "notes.csv"
+    source.write_text("id,tags\n123,work\n", encoding="utf-8")
+    for flags in [(), ("--dry-run",)]:
+        result = _run(tmp_path, "import", str(source), *flags)
+        assert result.returncode == 2
+        assert "'text' column" in result.stderr
+        assert not (tmp_path / "memory.jsonl").exists()

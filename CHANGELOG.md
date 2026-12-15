@@ -9,6 +9,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - Write a store backup to a chosen path with `agent-memory backup --out FILE`, creating parent directories and refusing to overwrite an existing file unless `--force` is passed (#217).
+- Export a plain list of notes with timestamps, sessions, tags and text using `export --format markdown` (#212).
+- Filter notes by date before ranking with `agent-memory search --days`, `--after` and `--before`. As in `list` and `recall`, `--days` sets an inclusive lower bound and keeps future-dated notes (#214).
+- Add `agent-memory completion fish` to complete subcommands, flags and file paths in Fish (#211).
+- Support `--session` and `--tag` filters (case-insensitive) on `agent-memory count` and combine them with `--days` (#180).
+- Import `.csv` notes by column name, with `--dry-run` counts and line numbers for skipped rows (#225).
 
 ## [0.6.0] - 2026-12-13
 
