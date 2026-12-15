@@ -146,6 +146,8 @@ python -m agent_memory recall "login" --out results.json
 # then an exact phrase, then more occurrences, then newest first)
 python -m agent_memory search "login bug"
 python -m agent_memory search "login" --session auth --tag bug --limit 5
+python -m agent_memory search "login" --days 7
+python -m agent_memory search "login" --after 2026-11-01 --before 2026-11-30
 python -m agent_memory search "login" --json   # one line, for scripts
 # No match prints: No notes found matching 'zzz'. (exit code 0;
 # with --json it prints [] instead, so scripts always get JSON)
@@ -271,14 +273,23 @@ python -m agent_memory conflicts login.rate_limit
 
 ## Shell completion
 
-Tab-complete subcommands and flags in bash and zsh:
+Tab-complete subcommands and flags in bash, zsh and Fish. Run the command for your shell.
 
 ```bash
 agent-memory completion bash > ~/.bash_completion.d/agent-memory
 agent-memory completion zsh > ~/.zsh/completions/_agent-memory
 ```
 
-For zsh, make sure `~/.zsh/completions` is on your `fpath` before `compinit` runs, for example by adding `fpath=(~/.zsh/completions $fpath)` to `~/.zshrc`, then restart the shell. Only bash and zsh are supported; any other shell name prints an error and exits with code 2.
+For zsh, make sure `~/.zsh/completions` is on your `fpath` before `compinit` runs, for example by adding `fpath=(~/.zsh/completions $fpath)` to `~/.zshrc`, then restart the shell.
+
+For Fish, run `agent-memory completion fish | source` for the current session. To load completions automatically in future sessions, save the script in Fish's completions directory.
+
+```fish
+mkdir -p ~/.config/fish/completions
+agent-memory completion fish > ~/.config/fish/completions/agent-memory.fish
+```
+
+An unsupported shell name prints an error and exits with code 2.
 
 ## MCP server
 
@@ -470,7 +481,13 @@ It uses the same store as the CLI: pass `--store PATH` before `tui`, or set `AGE
 
 **Recall.** By default (`--sort score`, alias `--sort relevance`), notes rank by BM25 over the notes being searched (after any session, tag or date filters): repeated query words saturate instead of counting without limit, rare query words weigh more than common ones, and long notes are normalised down, so a note matching every query word beats one repeating a single word and a short matching note beats a long one with the same matches. A recency bonus stays on top of the BM25 score (2 points for a note from today, halving every 30 days), so a recent note can still outrank an older one; ties break newest first, and `--sort recency` ignores the score and sorts by time only. A query word of 3 or more letters also matches a word it starts, so `log` finds `login`, `logout` and `logs`, while a shorter word such as `lo` must match exactly; at an equal score an exact match ranks above a prefix match. With `--exact`, the whole query must appear in the note text, ignoring case but preserving punctuation and whitespace. Tags do not count as phrase matches. Exact matches have equal scores and appear newest first with every `--sort` mode; an empty query lists newest notes. With `--fuzzy`, each query word scores 1 when it matches a word in the text or tags exactly or with a small typo (one edit, or two edits for words of 6 or more letters, where an insert, delete, substitute or swapped pair of letters each count as one edit; words shorter than 3 letters must match exactly). With `--regex`, the query is a regular expression searched over note text only, ignoring case; tags do not count, matches have equal scores and appear newest first, and an invalid pattern fails with a clear error and exit code 2. `--exact`, `--fuzzy` and `--regex` cannot be combined. All existing filters and `--limit` still apply. No embeddings, no LLM, so results are explainable and offline.
 
-**Search.** `search <query>` is a plain text search over note text only, ignoring case; tags never make a note match, so use `--tag` to narrow by tag. The query is split into words and matched as substrings, so `log` finds `login`, and a note needs only one query word to appear. Results rank best first: more distinct query words found, then the whole query as a phrase, then more total occurrences, then newest stored first. `--session`, `--tag` and `--limit` (default 10) filter before ranking. The default output is indented JSON like `recall`, and `--json` prints the same result on one line. When nothing matches, search prints a clear `No notes found matching ...` message and exits with code 0; with `--json` it prints `[]` instead, so scripts always get JSON. A blank query or a non-positive `--limit` fails with a clear error and exit code 2.
+**Search.** `search <query>` searches note text only, ignoring case. Tags never make a note match, so use `--tag` to narrow by tag. The query is split into words and matched as substrings, so `log` finds `login`, and a note needs only one query word to appear. Results rank by the number of distinct query words found, then the whole query as a phrase, then total occurrences, then newest stored first.
+
+Like `recall` and `list`, `--days N` keeps notes timestamped at or after the current UTC time minus N days. A note exactly N days old qualifies. Future-dated notes also qualify and can take a place in the top `--limit` matches (default 10).
+
+Use `--after` and `--before` to set inclusive UTC dates (`YYYY-MM-DD`). For example, `--before` with today's UTC date excludes later days but still includes times later today. Search applies all date, `--session` and `--tag` filters before ranking and limiting the results.
+
+The default output is indented JSON like `recall`, and `--json` prints the same result on one line. When nothing matches, search prints a clear `No notes found matching ...` message and exits with code 0. With `--json` it prints `[]` instead, so scripts always get JSON. A blank query, an invalid date or a non-positive value for `--days` or `--limit` fails with a clear error and exit code 2.
 
 **Summary.** Counts by tag, by session and by UTC day for the last N days (default 7), plus the 5 newest notes. It never invents content. With `--format markdown` the same counts print as Markdown headings and bullet lists instead of JSON.
 

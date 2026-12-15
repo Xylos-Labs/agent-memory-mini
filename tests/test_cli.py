@@ -1134,14 +1134,16 @@ def test_cli_search_ranks_best_text_match_first(tmp_path):
 
 
 def test_cli_search_json_prints_single_line(tmp_path):
-    _run(tmp_path, "remember", "fixed login bug", "--tags", "bug,auth")
-    pretty = _run(tmp_path, "search", "login")
-    compact = _run(tmp_path, "search", "login", "--json")
+    best = _run(tmp_path, "remember", "fixed login bug", "--tags", "bug,auth")
+    latest = _run(tmp_path, "remember", "login page")
+    pretty = _run(tmp_path, "search", "login bug")
+    compact = _run(tmp_path, "search", "login bug", "--json")
     assert pretty.returncode == 0, pretty.stderr
     assert compact.returncode == 0, compact.stderr
     assert len(pretty.stdout.splitlines()) > 1
     assert len(compact.stdout.splitlines()) == 1
     assert json.loads(compact.stdout) == json.loads(pretty.stdout)
+    assert json.loads(compact.stdout) == [json.loads(best.stdout), json.loads(latest.stdout)]
 
 
 def test_cli_search_session_tag_and_limit_filters(tmp_path):
@@ -1169,6 +1171,105 @@ def test_cli_search_session_tag_and_limit_filters(tmp_path):
     limited = _run(tmp_path, "search", "login", "--limit", "2")
     assert limited.returncode == 0, limited.stderr
     assert len(json.loads(limited.stdout)) == 2
+
+
+@pytest.fixture
+def fixed_utc_now(monkeypatch, tmp_path):
+    instant = datetime(2026, 11, 8, 12, tzinfo=timezone.utc)
+
+    class FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz):
+            assert tz == timezone.utc
+            return instant
+
+    monkeypatch.setenv("AGENT_MEMORY_CONFIG", str(tmp_path / "config.json"))
+    monkeypatch.setattr(main_mod.summary_mod, "datetime", FixedDatetime)
+    monkeypatch.setattr(main_mod.search_mod, "datetime", FixedDatetime)
+    return instant
+
+
+def test_cli_search_days_keeps_cutoff_and_future_matches(tmp_path, fixed_utc_now, capsys):
+    cutoff = fixed_utc_now - timedelta(days=7)
+    rows = [
+        ("early", cutoff - timedelta(microseconds=1), "login bug login bug login bug"),
+        ("future", fixed_utc_now + timedelta(days=1), "login bug login bug"),
+        ("later-today", fixed_utc_now + timedelta(microseconds=1), "login"),
+        ("cutoff", cutoff, "login"),
+        ("now", fixed_utc_now, "login bug"),
+    ]
+    store = tmp_path / "memory.jsonl"
+    notes = [
+        {"id": name, "timestamp": stamp.isoformat(), "text": text} for name, stamp, text in rows
+    ]
+    store.write_text("".join(json.dumps(note) + "\n" for note in notes), encoding="utf-8")
+
+    def ids(*args):
+        assert main_mod.main(["--store", str(store), *args, "--days", "7", "--json"]) == 0
+        return [note["id"] for note in json.loads(capsys.readouterr().out)]
+
+    expected = {"cutoff", "now", "later-today", "future"}
+    assert set(ids("list")) == expected
+    assert set(ids("recall", "login")) == expected
+    assert ids("search", "login bug") == ["future", "now", "cutoff", "later-today"]
+    assert ids("search", "login bug", "--limit", "1") == ["future"]
+    assert ids("search", "login bug", "--before", "2026-11-08") == ["now", "cutoff", "later-today"]
+    assert ids("search", "login bug", "--before", "2026-11-08", "--limit", "1") == ["now"]
+
+
+def test_cli_search_date_filters_before_ranking_and_limit(tmp_path, fixed_utc_now, capsys):
+    now = fixed_utc_now
+    rows = [
+        ("login bug login bug", 8, "work", "auth"),
+        ("login bug fixed", 6, "work", "auth"),
+        ("bug at login", 5, "work", "auth"),
+        ("login bug elsewhere", 4, "home", "auth"),
+        ("login bug docs", 4, "work", "docs"),
+        ("login page", 3, "work", "auth"),
+        ("login bug again", 1, "work", "auth"),
+    ]
+    notes = [
+        {
+            "text": text,
+            "timestamp": (now - timedelta(days=age)).isoformat(),
+            "session": session,
+            "tags": [tag],
+        }
+        for text, age, session, tag in rows
+    ]
+    (tmp_path / "memory.jsonl").write_text(
+        "".join(json.dumps(note) + "\n" for note in notes), encoding="utf-8"
+    )
+
+    search = ["--store", str(tmp_path / "memory.jsonl"), "search"]
+    assert main_mod.main([*search, "login", "--days", "7"]) == 0
+    assert json.loads(capsys.readouterr().out) == list(reversed(notes[1:]))
+
+    args = [
+        *search,
+        "login bug",
+        "--days",
+        "7",
+        "--before",
+        (now - timedelta(days=2)).date().isoformat(),
+        "--session",
+        "work",
+        "--tag",
+        "Auth",
+        "--limit",
+        "2",
+        "--json",
+    ]
+    assert main_mod.main(args) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert [row["text"] for row in result] == ["login bug fixed", "bug at login"]
+
+
+@pytest.mark.parametrize("days", ["0", "-1"])
+def test_cli_search_rejects_non_positive_days(tmp_path, days):
+    result = _run(tmp_path, "search", "login", "--days", days)
+    assert result.returncode == 2
+    assert result.stderr.strip() == "error: --days must be a positive integer"
 
 
 def test_cli_search_no_match_is_clear_message_exit_zero(tmp_path):
@@ -1872,6 +1973,7 @@ def test_cli_list_days(tmp_path):
         assert [note["text"] for note in json.loads(result.stdout)] == expected
 
 
+@pytest.mark.parametrize("command", [("list",), ("search", "note", "--json")])
 @pytest.mark.parametrize(
     "args, expected",
     [
@@ -1882,9 +1984,9 @@ def test_cli_list_days(tmp_path):
         (["--after", "2026-12-01", "--before", "2026-11-01"], []),
     ],
 )
-def test_cli_list_date_filters_use_inclusive_utc_days(tmp_path, args, expected):
+def test_cli_list_and_search_date_filters_use_inclusive_utc_days(tmp_path, command, args, expected):
     notes = [
-        {"id": record_id, "text": record_id, "timestamp": timestamp}
+        {"id": record_id, "text": f"note {record_id}", "timestamp": timestamp}
         for record_id, timestamp in [
             ("before", "2026-11-01T00:30:00+01:00"),
             ("lower", "2026-10-31T23:30:00-01:00"),
@@ -1896,15 +1998,16 @@ def test_cli_list_date_filters_use_inclusive_utc_days(tmp_path, args, expected):
         "".join(json.dumps(note) + "\n" for note in notes), encoding="utf-8"
     )
 
-    result = _run(tmp_path, "list", *args)
+    result = _run(tmp_path, *command, *args)
     assert result.returncode == 0, result.stderr
     assert [note["id"] for note in json.loads(result.stdout)] == expected
 
 
+@pytest.mark.parametrize("command", [("list",), ("search", "note")])
 @pytest.mark.parametrize("flag", ["--after", "--before"])
 @pytest.mark.parametrize("value", ["banana", "2026-02-30"])
-def test_cli_list_invalid_date_fails(tmp_path, flag, value):
-    result = _run(tmp_path, "list", flag, value)
+def test_cli_list_and_search_invalid_date_fails(tmp_path, command, flag, value):
+    result = _run(tmp_path, *command, flag, value)
     assert result.returncode == 2
     assert f"{flag} must be a YYYY-MM-DD date" in result.stderr
     assert not (tmp_path / "memory.jsonl").exists()
@@ -2831,19 +2934,103 @@ def test_completion_script_contains_commands_and_flags(tmp_path, shell):
         )
 
 
-@pytest.mark.parametrize("shell", ["fish", "powershell", ""])
+def test_completion_fish_script(tmp_path):
+    result = _run(tmp_path, "completion", "fish")
+    assert result.returncode == 0, result.stderr
+    assert "complete -c agent-memory" in result.stdout
+    for name in _parser_commands():
+        assert f" -a {name} " in result.stdout
+    assert "-s h -l help" in result.stdout
+    assert "-l policy-key" in result.stdout
+    assert "-a session-start" in result.stdout
+    assert "-a 'bash zsh fish'" in result.stdout
+    assert r"session\'s notes" in result.stdout
+
+
+@pytest.mark.parametrize("shell", ["tcsh", "powershell", ""])
 def test_completion_unsupported_shell(tmp_path, shell):
     result = _run(tmp_path, "completion", shell)
     assert result.returncode == 2
-    assert "unsupported shell" in result.stderr
+    assert result.stdout == ""
+    assert f"unsupported shell {shell!r}" in result.stderr
     assert "bash" in result.stderr
     assert "zsh" in result.stderr
+    assert "fish" in result.stderr
 
 
 def test_completion_requires_shell_argument(tmp_path):
     result = _run(tmp_path, "completion")
     assert result.returncode == 2
     assert "shell" in result.stderr
+
+
+@pytest.fixture
+def fish_complete(tmp_path):
+    if sys.platform == "win32" or shutil.which("fish") is None:
+        pytest.skip("fish completion check requires a POSIX shell with fish")
+
+    script = tmp_path / "agent-memory.fish"
+    script.write_text(_run(tmp_path, "completion", "fish").stdout, encoding="utf-8")
+    subprocess.run(["fish", "-n", str(script)], check=True)
+
+    def complete(args):
+        result = subprocess.run(
+            [
+                "fish",
+                "--no-config",
+                "-c",
+                'source $argv[1]; and complete -C "$argv[2]"',
+                str(script),
+                f"agent-memory {args}",
+            ],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return {line.partition("\t")[0] for line in result.stdout.splitlines()}
+
+    return complete
+
+
+def test_completion_fish_script_completes(fish_complete):
+    assert fish_complete("") == set(_parser_commands())
+    assert "--store" in fish_complete("--")
+    assert fish_complete("completion ") == {"bash", "zsh", "fish"}
+    assert fish_complete("recall --sort ") == {"score", "relevance", "recency"}
+    assert "--stdin" in fish_complete("--store list remember --")
+    assert "--reverse" not in fish_complete("workspace list --")
+    assert "--older-than" in fish_complete("sessions prune --")
+    assert "--session" in fish_complete("config show --")
+
+
+def test_completion_fish_paths(tmp_path, fish_complete):
+    (tmp_path / "sample.jsonl").touch()
+    (tmp_path / "folder").mkdir()
+    (tmp_path / "my notes").mkdir()
+    (tmp_path / "my notes" / "test file.jsonl").touch()
+
+    for command in ("import", "restore", "config set store", "--store", "export --out"):
+        assert "sample.jsonl" in fish_complete(f"{command} sam")
+        assert "folder/" in fish_complete(f"{command} fol")
+        assert "my notes/test file.jsonl" in fish_complete(rf"{command} my\ notes/te")
+
+    assert "sample.jsonl" in fish_complete("--store other.jsonl import --dry-run sam")
+    assert "folder/" in fish_complete("--store=other.jsonl restore --yes fol")
+    assert "sample.jsonl" in fish_complete("config set store -- sam")
+    assert "--dry-run" in fish_complete("import sample.jsonl --")
+
+    for args in (
+        "import sample.jsonl",
+        "restore --yes sample.jsonl",
+        "config set store sample.jsonl",
+        "config set",
+        "config set session",
+        "--store import",
+        "remember",
+        "remember --session",
+    ):
+        assert "sample.jsonl" not in fish_complete(f"{args} sam")
 
 
 def _bash_complete(script_path, words):
