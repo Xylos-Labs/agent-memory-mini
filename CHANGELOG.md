@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Write a store backup to a chosen path with `agent-memory backup --out FILE`, creating parent directories and refusing to overwrite an existing file unless `--force` is passed (#217).
+
 ## [0.6.0] - 2026-12-13
 
 ### Fixed
@@ -13,8 +17,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Make the TUI delete confirmation explicit: only lowercase `y` deletes the selected note; any other key cancels without changing the store.
 
 ### Added
-
-- Write a store backup to a chosen path with `agent-memory backup --out FILE`, creating parent directories and refusing to overwrite an existing file unless `--force` is passed (#217).
 
 - Load memory automatically in Claude Code with session hooks: `agent-memory hooks install` prints the JSON snippet to paste into `.claude/settings.json`, `hooks session-start` prints the session's most relevant notes (same ranking as `recall`, exit 0 on an empty store), and `hooks session-end` prints a handoff brief in the same format as `export --format handoff` (#150).
 - Search note text with `agent-memory search <query>`, ranked best match first (more distinct query words, then the exact phrase, then more occurrences, then newest first), with `--session`, `--tag` and `--limit` filters and single-line `--json` output; no match prints a clear message and exits with code 0 (`[]` with `--json`) (#157).
