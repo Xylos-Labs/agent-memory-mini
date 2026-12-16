@@ -10,6 +10,8 @@ Tiny file-based session memory for coding agents: remember, recall, list, summar
 
 Built by [Xylos Labs](https://github.com/Xylos-Labs) as an open-source, reproducible project. The store is one JSONL file, one record per line, so you can read it, grep it, and back it up like any other file.
 
+![agent-memory-mini terminal demo](docs/demo.gif)
+
 ## Quick start
 
 Install from PyPI:
