@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+import io
 import json
 import os
 import re
@@ -20,14 +21,18 @@ from agent_memory import store as store_mod
 from agent_memory.__main__ import build_parser
 
 
-def _run(tmp_path, *args, store_path=None, input_text=None):
+def _run(tmp_path, *args, store_path=None, input_text=None, extra_env=None):
     store = store_path or tmp_path / "memory.jsonl"
+    env = dict(os.environ)
+    if extra_env:
+        env.update(extra_env)
     return subprocess.run(
         [sys.executable, "-m", "agent_memory", "--store", str(store), *args],
         capture_output=True,
         text=True,
         cwd=".",
         input=input_text,
+        env=env,
         check=False,
     )
 
@@ -265,6 +270,40 @@ def test_cli_backup_copies_exact_store_contents(tmp_path):
     assert backup_path.read_bytes() == expected
 
 
+def test_cli_backup_custom_output_and_overwrite(tmp_path):
+    assert _run(tmp_path, "remember", "keep this note").returncode == 0
+    expected = (tmp_path / "memory.jsonl").read_bytes()
+    target = tmp_path / "nested" / "backups" / "chosen.jsonl"
+
+    result = _run(tmp_path, "backup", "--out", str(target))
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == f"Backed up to {target}"
+    assert target.read_bytes() == expected
+
+    target.write_bytes(b"existing backup")
+    result = _run(tmp_path, "backup", "--out", str(target))
+    assert result.returncode == 2
+    assert "--force" in result.stderr
+    assert target.read_bytes() == b"existing backup"
+
+    result = _run(tmp_path, "backup", "--out", str(target), "--force")
+    assert result.returncode == 0, result.stderr
+    assert target.read_bytes() == expected
+
+
+def test_cli_backup_rejects_live_store_as_output(tmp_path):
+    assert _run(tmp_path, "remember", "keep this note").returncode == 0
+    store = tmp_path / "memory.jsonl"
+    expected = store.read_bytes()
+
+    result = _run(tmp_path, "backup", "--out", str(store), "--force")
+
+    assert result.returncode == 2
+    assert "live store" in result.stderr
+    assert store.read_bytes() == expected
+
+
 def test_cli_backup_missing_store_fails(tmp_path):
     result = _run(tmp_path, "backup")
 
@@ -437,11 +476,189 @@ def test_cli_doctor_reports_bad_line_and_exits_two(tmp_path):
     ]
 
 
+def _make_backup(tmp_path):
+    """Save one note, back it up through the CLI, return (store, backup)."""
+    store = tmp_path / "memory.jsonl"
+    saved = _run(tmp_path, "remember", "old note", "--tags", "ops")
+    assert saved.returncode == 0, saved.stderr
+    result = _run(tmp_path, "backup")
+    assert result.returncode == 0, result.stderr
+    backup = Path(result.stdout.strip().removeprefix("Backed up to "))
+    return store, backup
+
+
+def test_cli_restore_happy_path_backs_up_current_store_first(tmp_path):
+    store, backup = _make_backup(tmp_path)
+    backup_content = backup.read_bytes()
+    saved = _run(tmp_path, "remember", "newer note")
+    assert saved.returncode == 0, saved.stderr
+    current_content = store.read_bytes()
+
+    result = _run(tmp_path, "restore", str(backup), "--yes")
+
+    assert result.returncode == 0, result.stderr
+    lines = result.stdout.splitlines()
+    assert len(lines) == 2
+    assert lines[0].startswith("Current store backed up to ")
+    safety = Path(lines[0].removeprefix("Current store backed up to "))
+    assert safety.parent == tmp_path
+    assert safety != backup
+    # The safety backup holds the pre-restore store, so the restore
+    # can itself be undone, and the store now holds the backup exactly.
+    assert safety.read_bytes() == current_content
+    assert lines[1] == f"Restored 1 note from {backup}."
+    assert store.read_bytes() == backup_content
+    listed = _run(tmp_path, "list")
+    assert [note["text"] for note in json.loads(listed.stdout)] == ["old note"]
+
+
+def test_cli_restore_without_yes_previews_and_changes_nothing(tmp_path):
+    store, backup = _make_backup(tmp_path)
+    saved = _run(tmp_path, "remember", "newer note")
+    assert saved.returncode == 0, saved.stderr
+    current_content = store.read_bytes()
+    backups_before = set(tmp_path.glob("backup-*.jsonl"))
+
+    result = _run(tmp_path, "restore", str(backup), input_text="")
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == (
+        f"Would restore 1 note from {backup} to {store}. "
+        "The current store would be backed up first. Re-run with --yes to restore."
+    )
+    assert store.read_bytes() == current_content
+    assert set(tmp_path.glob("backup-*.jsonl")) == backups_before
+
+
+class _RestoreTtyStdin(io.StringIO):
+    def isatty(self):
+        return True
+
+
+@pytest.mark.parametrize(
+    ("answer", "restored"), [("y", True), ("yes", True), ("n", False), ("", False)]
+)
+def test_cli_restore_asks_for_confirmation_on_a_terminal(
+    tmp_path, monkeypatch, capsys, answer, restored
+):
+    store, backup = _make_backup(tmp_path)
+    backup_content = backup.read_bytes()
+    saved = _run(tmp_path, "remember", "newer note")
+    assert saved.returncode == 0, saved.stderr
+    current_content = store.read_bytes()
+    monkeypatch.setattr("sys.stdin", _RestoreTtyStdin())
+    prompts = []
+    monkeypatch.setattr("builtins.input", lambda prompt: prompts.append(prompt) or answer)
+
+    rc = main_mod.main(["--store", str(store), "restore", str(backup)])
+
+    assert rc == 0
+    assert len(prompts) == 1
+    assert "backed up first" in prompts[0]
+    assert "[y/N]" in prompts[0]
+    out = capsys.readouterr().out
+    if restored:
+        assert f"Restored 1 note from {backup}." in out
+        assert store.read_bytes() == backup_content
+    else:
+        assert out.strip() == "Restore cancelled."
+        assert store.read_bytes() == current_content
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "not json at all\n",
+        '{"id": "aaaa0001", "text": "valid note"}\n{"id": "aaaa0002"}\n',
+        "[1, 2, 3]\n",
+        '{"text": "no id"}\n',
+    ],
+    ids=["bad-json", "missing-text", "not-an-object", "missing-id"],
+)
+@pytest.mark.parametrize("flags", [(), ("--yes",)], ids=["preview", "confirmed"])
+def test_cli_restore_refuses_corrupt_backup(tmp_path, content, flags):
+    store = tmp_path / "memory.jsonl"
+    saved = _run(tmp_path, "remember", "keep this note")
+    assert saved.returncode == 0, saved.stderr
+    current_content = store.read_bytes()
+    corrupt = tmp_path / "backup-corrupt.jsonl"
+    corrupt.write_text(content, encoding="utf-8")
+
+    result = _run(tmp_path, "restore", str(corrupt), *flags)
+
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert "backup file is corrupt" in result.stderr
+    assert str(corrupt) in result.stderr
+    assert store.read_bytes() == current_content
+    # No safety backup is made for a restore that never runs.
+    assert list(tmp_path.glob("backup-*.jsonl")) == [corrupt]
+
+
+def test_cli_restore_refuses_non_utf8_backup(tmp_path):
+    store = tmp_path / "memory.jsonl"
+    saved = _run(tmp_path, "remember", "keep this note")
+    assert saved.returncode == 0, saved.stderr
+    current_content = store.read_bytes()
+    corrupt = tmp_path / "backup-corrupt.jsonl"
+    corrupt.write_bytes(b"\xff\xfe not utf-8\n")
+
+    result = _run(tmp_path, "restore", str(corrupt), "--yes")
+
+    assert result.returncode == 2
+    assert "backup file is corrupt" in result.stderr
+    assert "not valid UTF-8" in result.stderr
+    assert store.read_bytes() == current_content
+
+
+def test_cli_restore_missing_backup_fails(tmp_path):
+    store = tmp_path / "memory.jsonl"
+    saved = _run(tmp_path, "remember", "keep this note")
+    assert saved.returncode == 0, saved.stderr
+    current_content = store.read_bytes()
+    missing = tmp_path / "backup-missing.jsonl"
+
+    result = _run(tmp_path, "restore", str(missing), "--yes")
+
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert f"backup file not found: {missing}" in result.stderr
+    assert store.read_bytes() == current_content
+    assert list(tmp_path.glob("backup-*.jsonl")) == []
+
+
+def test_cli_restore_to_a_different_store_path(tmp_path):
+    store, backup = _make_backup(tmp_path)
+    backup_content = backup.read_bytes()
+    current_content = store.read_bytes()
+    other = tmp_path / "other" / "nested" / "memory.jsonl"
+
+    result = _run(tmp_path, "restore", str(backup), "--yes", store_path=other)
+
+    assert result.returncode == 0, result.stderr
+    # No current store at the target, so no safety backup is needed.
+    assert result.stdout.strip() == f"Restored 1 note from {backup}."
+    assert other.read_bytes() == backup_content
+    assert list(other.parent.glob("backup-*.jsonl")) == []
+    assert store.read_bytes() == current_content
+
+
+def test_cli_restore_refuses_to_restore_store_onto_itself(tmp_path):
+    store, _backup = _make_backup(tmp_path)
+    current_content = store.read_bytes()
+
+    result = _run(tmp_path, "restore", str(store), "--yes")
+
+    assert result.returncode == 2
+    assert "refusing to restore it onto itself" in result.stderr
+    assert store.read_bytes() == current_content
+
+
 def _write_cli_records(store, records, trailing_newline=True):
     text = "".join(json.dumps(r) + "\n" for r in records)
     if not trailing_newline:
         text = text[:-1]
-    store.write_text(text, encoding="utf-8")
+    store.write_text(text, encoding="utf-8", newline="\n")
     return text
 
 
@@ -528,7 +745,7 @@ def test_cli_doctor_fix_unfixable_reported_and_exits_two(tmp_path):
         '{"id": "aaaa0002", "text": "second note"}\n'
         "not json at all"
     )
-    store.write_text(before, encoding="utf-8")
+    store.write_text(before, encoding="utf-8", newline="\n")
     result = _run(tmp_path, "doctor", "--fix")
     assert result.returncode == 2
     assert result.stdout.splitlines() == [
@@ -548,7 +765,7 @@ def test_cli_doctor_without_fix_changes_nothing(tmp_path):
         '{"id": "aaaa0001", "text": "second note"}\n'
         "not json at all"
     )
-    store.write_text(before, encoding="utf-8")
+    store.write_text(before, encoding="utf-8", newline="\n")
     result = _run(tmp_path, "doctor")
     assert result.returncode == 2
     assert "Line 3: not valid JSON" in result.stdout
@@ -840,6 +1057,13 @@ def test_cli_recall_sort_recency(tmp_path):
         "login bug fixed",
         "login page style",
     ]
+    # --sort relevance is the BM25 alias for the default score order.
+    r = _run(tmp_path, "recall", "login bug", "--sort", "relevance")
+    assert r.returncode == 0, r.stderr
+    assert [row["text"] for row in json.loads(r.stdout)] == [
+        "login bug fixed",
+        "login page style",
+    ]
 
 
 def test_cli_recall_recency_ranks_newer_note_first(tmp_path):
@@ -1072,6 +1296,192 @@ def test_cli_recall_tag_filter(tmp_path):
     assert len(out) == 1 and "bug" in out[0]["tags"]
 
 
+def test_cli_search_ranks_best_text_match_first(tmp_path):
+    _run(tmp_path, "remember", "login page style")
+    _run(tmp_path, "remember", "login bug fixed")
+    _run(tmp_path, "remember", "database migration")
+    r = _run(tmp_path, "search", "login bug")
+    assert r.returncode == 0, r.stderr
+    assert [row["text"] for row in json.loads(r.stdout)] == [
+        "login bug fixed",
+        "login page style",
+    ]
+
+
+def test_cli_search_json_prints_single_line(tmp_path):
+    best = _run(tmp_path, "remember", "fixed login bug", "--tags", "bug,auth")
+    latest = _run(tmp_path, "remember", "login page")
+    pretty = _run(tmp_path, "search", "login bug")
+    compact = _run(tmp_path, "search", "login bug", "--json")
+    assert pretty.returncode == 0, pretty.stderr
+    assert compact.returncode == 0, compact.stderr
+    assert len(pretty.stdout.splitlines()) > 1
+    assert len(compact.stdout.splitlines()) == 1
+    assert json.loads(compact.stdout) == json.loads(pretty.stdout)
+    assert json.loads(compact.stdout) == [json.loads(best.stdout), json.loads(latest.stdout)]
+
+
+def test_cli_search_session_tag_and_limit_filters(tmp_path):
+    _run(tmp_path, "remember", "login bug in auth", "--session", "auth", "--tags", "bug")
+    _run(tmp_path, "remember", "login bug in billing", "--session", "billing", "--tags", "bug")
+    _run(tmp_path, "remember", "login page copy", "--session", "auth", "--tags", "copy")
+
+    by_session = _run(tmp_path, "search", "login", "--session", "auth")
+    assert by_session.returncode == 0, by_session.stderr
+    assert [row["session"] for row in json.loads(by_session.stdout)] == ["auth", "auth"]
+
+    by_tag = _run(tmp_path, "search", "login", "--tag", " Bug ")
+    assert by_tag.returncode == 0, by_tag.stderr
+    assert {row["text"] for row in json.loads(by_tag.stdout)} == {
+        "login bug in auth",
+        "login bug in billing",
+    }
+
+    combined = _run(
+        tmp_path, "search", "login bug", "--session", "auth", "--tag", "bug", "--limit", "1"
+    )
+    assert combined.returncode == 0, combined.stderr
+    assert [row["text"] for row in json.loads(combined.stdout)] == ["login bug in auth"]
+
+    limited = _run(tmp_path, "search", "login", "--limit", "2")
+    assert limited.returncode == 0, limited.stderr
+    assert len(json.loads(limited.stdout)) == 2
+
+
+@pytest.fixture
+def fixed_utc_now(monkeypatch, tmp_path):
+    instant = datetime(2026, 11, 8, 12, tzinfo=timezone.utc)
+
+    class FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz):
+            assert tz == timezone.utc
+            return instant
+
+    monkeypatch.setenv("AGENT_MEMORY_CONFIG", str(tmp_path / "config.json"))
+    monkeypatch.setattr(main_mod.summary_mod, "datetime", FixedDatetime)
+    monkeypatch.setattr(main_mod.search_mod, "datetime", FixedDatetime)
+    return instant
+
+
+def test_cli_search_days_keeps_cutoff_and_future_matches(tmp_path, fixed_utc_now, capsys):
+    cutoff = fixed_utc_now - timedelta(days=7)
+    rows = [
+        ("early", cutoff - timedelta(microseconds=1), "login bug login bug login bug"),
+        ("future", fixed_utc_now + timedelta(days=1), "login bug login bug"),
+        ("later-today", fixed_utc_now + timedelta(microseconds=1), "login"),
+        ("cutoff", cutoff, "login"),
+        ("now", fixed_utc_now, "login bug"),
+    ]
+    store = tmp_path / "memory.jsonl"
+    notes = [
+        {"id": name, "timestamp": stamp.isoformat(), "text": text} for name, stamp, text in rows
+    ]
+    store.write_text("".join(json.dumps(note) + "\n" for note in notes), encoding="utf-8")
+
+    def ids(*args):
+        assert main_mod.main(["--store", str(store), *args, "--days", "7", "--json"]) == 0
+        return [note["id"] for note in json.loads(capsys.readouterr().out)]
+
+    expected = {"cutoff", "now", "later-today", "future"}
+    assert set(ids("list")) == expected
+    assert set(ids("recall", "login")) == expected
+    assert ids("search", "login bug") == ["future", "now", "cutoff", "later-today"]
+    assert ids("search", "login bug", "--limit", "1") == ["future"]
+    assert ids("search", "login bug", "--before", "2026-11-08") == ["now", "cutoff", "later-today"]
+    assert ids("search", "login bug", "--before", "2026-11-08", "--limit", "1") == ["now"]
+
+
+def test_cli_search_date_filters_before_ranking_and_limit(tmp_path, fixed_utc_now, capsys):
+    now = fixed_utc_now
+    rows = [
+        ("login bug login bug", 8, "work", "auth"),
+        ("login bug fixed", 6, "work", "auth"),
+        ("bug at login", 5, "work", "auth"),
+        ("login bug elsewhere", 4, "home", "auth"),
+        ("login bug docs", 4, "work", "docs"),
+        ("login page", 3, "work", "auth"),
+        ("login bug again", 1, "work", "auth"),
+    ]
+    notes = [
+        {
+            "text": text,
+            "timestamp": (now - timedelta(days=age)).isoformat(),
+            "session": session,
+            "tags": [tag],
+        }
+        for text, age, session, tag in rows
+    ]
+    (tmp_path / "memory.jsonl").write_text(
+        "".join(json.dumps(note) + "\n" for note in notes), encoding="utf-8"
+    )
+
+    search = ["--store", str(tmp_path / "memory.jsonl"), "search"]
+    assert main_mod.main([*search, "login", "--days", "7"]) == 0
+    assert json.loads(capsys.readouterr().out) == list(reversed(notes[1:]))
+
+    args = [
+        *search,
+        "login bug",
+        "--days",
+        "7",
+        "--before",
+        (now - timedelta(days=2)).date().isoformat(),
+        "--session",
+        "work",
+        "--tag",
+        "Auth",
+        "--limit",
+        "2",
+        "--json",
+    ]
+    assert main_mod.main(args) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert [row["text"] for row in result] == ["login bug fixed", "bug at login"]
+
+
+@pytest.mark.parametrize("days", ["0", "-1"])
+def test_cli_search_rejects_non_positive_days(tmp_path, days):
+    result = _run(tmp_path, "search", "login", "--days", days)
+    assert result.returncode == 2
+    assert result.stderr.strip() == "error: --days must be a positive integer"
+
+
+def test_cli_search_no_match_is_clear_message_exit_zero(tmp_path):
+    _run(tmp_path, "remember", "fixed login bug")
+    r = _run(tmp_path, "search", "zzz")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip() == "No notes found matching 'zzz'."
+    assert r.stderr == ""
+
+
+def test_cli_search_no_match_json_is_empty_array(tmp_path):
+    _run(tmp_path, "remember", "fixed login bug")
+    r = _run(tmp_path, "search", "zzz", "--json")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip() == "[]"
+    assert json.loads(r.stdout) == []
+
+
+def test_cli_search_empty_store_is_clear_message_exit_zero(empty_store_dir):
+    r = _run(empty_store_dir, "search", "login")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip() == "No notes found matching 'login'."
+
+
+@pytest.mark.parametrize("limit", ["0", "-1"])
+def test_cli_search_rejects_non_positive_limit(tmp_path, limit):
+    r = _run(tmp_path, "search", "login", "--limit", limit)
+    assert r.returncode == 2
+    assert "--limit must be a positive integer" in r.stderr
+
+
+def test_cli_search_rejects_blank_query(tmp_path):
+    r = _run(tmp_path, "search", "  ")
+    assert r.returncode == 2
+    assert "search query must not be empty" in r.stderr
+
+
 def test_cli_remember_normalizes_tags(tmp_path):
     saved = _run(tmp_path, "remember", "fixed login bug", "--tags", " Bug , AUTH ,bug, , ")
     assert saved.returncode == 0, saved.stderr
@@ -1237,6 +1647,66 @@ def test_cli_export_json(tmp_path):
     result = _run(tmp_path, "export", "--format", "json", "--session", "work", "--out", str(out))
     assert result.returncode == 0, result.stderr
     assert json.loads(out.read_text(encoding="utf-8")) == expected
+
+
+def test_cli_export_markdown_contains_note_metadata_and_text(tmp_path):
+    saved = _run(
+        tmp_path, "remember", "first line\nsecond line", "--session", "work", "--tags", "bug,auth"
+    )
+    assert saved.returncode == 0, saved.stderr
+    note = json.loads(saved.stdout)
+    result = _run(tmp_path, "export", "--format", "markdown")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == (
+        f"## Note {note['id']}\n\n"
+        f"- Timestamp: {note['timestamp']}\n"
+        "- Session: work\n"
+        "- Tags: auth, bug\n\n"
+        "first line\nsecond line\n\n"
+    )
+
+
+def test_cli_export_markdown_filters_and_out(tmp_path):
+    for text, session, tags, date in [
+        ("include me", "work", "bug,auth", "2026-12-10"),
+        ("wrong tag", "work", "docs", "2026-12-10"),
+        ("wrong session", "home", "bug,auth", "2026-12-10"),
+        ("too old", "work", "bug,auth", "2026-11-01"),
+    ]:
+        saved = _run(
+            tmp_path, "remember", text, "--session", session, "--tags", tags, "--date", date
+        )
+        assert saved.returncode == 0, saved.stderr
+    out = tmp_path / "notes.md"
+    result = _run(
+        tmp_path,
+        "export",
+        "--format",
+        "markdown",
+        "--session",
+        "work",
+        "--tag",
+        "bug",
+        "--tags",
+        "auth,bug",
+        "--after",
+        "2026-12-01",
+        "--before",
+        "2026-12-31",
+        "--out",
+        str(out),
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == ""
+    content = out.read_text(encoding="utf-8")
+    assert "include me" in content
+    assert all(other not in content for other in ("wrong tag", "wrong session", "too old"))
+
+
+def test_cli_export_markdown_empty_result(tmp_path):
+    result = _run(tmp_path, "export", "--format", "markdown")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "No notes to export.\n"
 
 
 @pytest.mark.parametrize("fmt", ["csv", "jsonl", "json"])
@@ -1678,6 +2148,7 @@ def test_cli_list_days(tmp_path):
         assert [note["text"] for note in json.loads(result.stdout)] == expected
 
 
+@pytest.mark.parametrize("command", [("list",), ("search", "note", "--json")])
 @pytest.mark.parametrize(
     "args, expected",
     [
@@ -1688,9 +2159,9 @@ def test_cli_list_days(tmp_path):
         (["--after", "2026-12-01", "--before", "2026-11-01"], []),
     ],
 )
-def test_cli_list_date_filters_use_inclusive_utc_days(tmp_path, args, expected):
+def test_cli_list_and_search_date_filters_use_inclusive_utc_days(tmp_path, command, args, expected):
     notes = [
-        {"id": record_id, "text": record_id, "timestamp": timestamp}
+        {"id": record_id, "text": f"note {record_id}", "timestamp": timestamp}
         for record_id, timestamp in [
             ("before", "2026-11-01T00:30:00+01:00"),
             ("lower", "2026-10-31T23:30:00-01:00"),
@@ -1702,15 +2173,16 @@ def test_cli_list_date_filters_use_inclusive_utc_days(tmp_path, args, expected):
         "".join(json.dumps(note) + "\n" for note in notes), encoding="utf-8"
     )
 
-    result = _run(tmp_path, "list", *args)
+    result = _run(tmp_path, *command, *args)
     assert result.returncode == 0, result.stderr
     assert [note["id"] for note in json.loads(result.stdout)] == expected
 
 
+@pytest.mark.parametrize("command", [("list",), ("search", "note")])
 @pytest.mark.parametrize("flag", ["--after", "--before"])
 @pytest.mark.parametrize("value", ["banana", "2026-02-30"])
-def test_cli_list_invalid_date_fails(tmp_path, flag, value):
-    result = _run(tmp_path, "list", flag, value)
+def test_cli_list_and_search_invalid_date_fails(tmp_path, command, flag, value):
+    result = _run(tmp_path, *command, flag, value)
     assert result.returncode == 2
     assert f"{flag} must be a YYYY-MM-DD date" in result.stderr
     assert not (tmp_path / "memory.jsonl").exists()
@@ -1821,6 +2293,142 @@ def test_cli_sessions_sort_invalid_choice_fails(tmp_path):
     result = _run(tmp_path, "sessions", "--sort", "bogus")
     assert result.returncode == 2
     assert "invalid choice" in result.stderr
+
+
+def _seed_prune_store(tmp_path):
+    """Store with a stale, a fresh and a mixed-age session; returns its path."""
+    now = datetime.now(timezone.utc)
+    rows = [
+        ("old1", "spike-auth", 60),
+        ("old2", "spike-auth", 45),
+        ("new1", "auth", 1),
+        ("mix1", "mixed", 90),
+        ("mix2", "mixed", 2),
+    ]
+    store = tmp_path / "memory.jsonl"
+    store.write_text(
+        "".join(
+            json.dumps(
+                {
+                    "id": record_id,
+                    "timestamp": (now - timedelta(days=age)).isoformat(),
+                    "session": session,
+                    "text": f"note {record_id}",
+                    "tags": [],
+                }
+            )
+            + "\n"
+            for record_id, session, age in rows
+        ),
+        encoding="utf-8",
+    )
+    return store
+
+
+def _prune_env(tmp_path, session=None):
+    config = tmp_path / "config.json"
+    if session is not None:
+        config.write_text(json.dumps({"session": session}), encoding="utf-8")
+    return {"AGENT_MEMORY_CONFIG": str(config)}
+
+
+def test_cli_sessions_prune_dry_run_lists_and_changes_nothing(tmp_path):
+    store = _seed_prune_store(tmp_path)
+    before = store.read_bytes()
+    result = _run(
+        tmp_path,
+        "sessions",
+        "prune",
+        "--older-than",
+        "30d",
+        "--dry-run",
+        extra_env=_prune_env(tmp_path),
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == ("Would delete 1 session: spike-auth (last note 45 days ago).")
+    assert store.read_bytes() == before
+
+
+def test_cli_sessions_prune_requires_yes_confirmation(tmp_path):
+    store = _seed_prune_store(tmp_path)
+    before = store.read_bytes()
+    preview = _run(
+        tmp_path, "sessions", "prune", "--older-than", "30d", extra_env=_prune_env(tmp_path)
+    )
+    assert preview.returncode == 0, preview.stderr
+    assert "Would delete 1 session: spike-auth" in preview.stdout
+    assert "Re-run with --yes to delete." in preview.stdout
+    assert store.read_bytes() == before
+
+    deleted = _run(
+        tmp_path,
+        "sessions",
+        "prune",
+        "--older-than",
+        "30d",
+        "--yes",
+        extra_env=_prune_env(tmp_path),
+    )
+    assert deleted.returncode == 0, deleted.stderr
+    assert deleted.stdout.strip() == "Deleted 1 session: spike-auth."
+    remaining = [json.loads(line) for line in store.read_text(encoding="utf-8").splitlines()]
+    assert [r["id"] for r in remaining] == ["new1", "mix1", "mix2"]
+
+
+def test_cli_sessions_prune_empty_keeps_sessions_with_notes(tmp_path):
+    store = _seed_prune_store(tmp_path)
+    before = store.read_bytes()
+    result = _run(tmp_path, "sessions", "prune", "--empty", "--yes", extra_env=_prune_env(tmp_path))
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "No sessions to prune."
+    assert store.read_bytes() == before
+
+
+def test_cli_sessions_prune_never_prunes_current_session(tmp_path):
+    store = _seed_prune_store(tmp_path)
+    result = _run(
+        tmp_path,
+        "sessions",
+        "prune",
+        "--older-than",
+        "30d",
+        "--yes",
+        extra_env=_prune_env(tmp_path, session="spike-auth"),
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == ("No sessions to prune. Kept current session 'spike-auth'.")
+    assert "spike-auth" in store.read_text(encoding="utf-8")
+
+
+def test_cli_sessions_prune_empty_current_session_is_kept(tmp_path):
+    _seed_prune_store(tmp_path)
+    result = _run(
+        tmp_path,
+        "sessions",
+        "prune",
+        "--empty",
+        "--dry-run",
+        extra_env=_prune_env(tmp_path, session="brand-new"),
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == ("No sessions to prune. Kept current session 'brand-new'.")
+
+
+@pytest.mark.parametrize(
+    ("flags", "message"),
+    [
+        ((), "sessions prune requires --older-than Nd or --empty"),
+        (("--older-than", "30"), "--older-than must be a number of days"),
+        (("--older-than", "1.5d"), "--older-than must be a number of days"),
+        (("--older-than", "0d"), "--older-than must be at least 1d"),
+        (("--older-than", "30d", "--empty"), "not allowed with"),
+    ],
+)
+def test_cli_sessions_prune_rejects_invalid_options(tmp_path, flags, message):
+    _seed_prune_store(tmp_path)
+    result = _run(tmp_path, "sessions", "prune", *flags, extra_env=_prune_env(tmp_path))
+    assert result.returncode == 2
+    assert message in result.stderr
 
 
 def test_cli_tags_lists_most_used_first(tmp_path):
@@ -2120,6 +2728,41 @@ def test_cli_count_days_combines_with_session_and_tag(tmp_path):
     result = _run(tmp_path, "count", "--days", "30", "--session", "work", "--tag", "bug")
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == {"count": 2}
+
+
+def test_cli_count_tag_case_insensitive_with_days_and_session(tmp_path):
+    now = datetime.now(timezone.utc)
+    notes = [
+        {
+            "text": "recent auth bug",
+            "timestamp": (now - timedelta(days=2)).isoformat(),
+            "session": "auth-refactor",
+            "tags": ["Bug", "Auth"],
+        },
+        {
+            "text": "old auth bug",
+            "timestamp": (now - timedelta(days=14)).isoformat(),
+            "session": "auth-refactor",
+            "tags": ["bug"],
+        },
+        {
+            "text": "recent other session bug",
+            "timestamp": (now - timedelta(days=1)).isoformat(),
+            "session": "other",
+            "tags": ["BUG"],
+        },
+    ]
+    (tmp_path / "memory.jsonl").write_text(
+        "".join(json.dumps(note) + "\n" for note in notes), encoding="utf-8"
+    )
+
+    result = _run(tmp_path, "count", "--tag", "BUG", "--days", "7")
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {"count": 2}
+
+    combined = _run(tmp_path, "count", "--session", "auth-refactor", "--tag", "Bug", "--days", "7")
+    assert combined.returncode == 0, combined.stderr
+    assert json.loads(combined.stdout) == {"count": 1}
 
 
 @pytest.mark.parametrize("days", ["0", "-1"])
@@ -2466,19 +3109,103 @@ def test_completion_script_contains_commands_and_flags(tmp_path, shell):
         )
 
 
-@pytest.mark.parametrize("shell", ["fish", "powershell", ""])
+def test_completion_fish_script(tmp_path):
+    result = _run(tmp_path, "completion", "fish")
+    assert result.returncode == 0, result.stderr
+    assert "complete -c agent-memory" in result.stdout
+    for name in _parser_commands():
+        assert f" -a {name} " in result.stdout
+    assert "-s h -l help" in result.stdout
+    assert "-l policy-key" in result.stdout
+    assert "-a session-start" in result.stdout
+    assert "-a 'bash zsh fish'" in result.stdout
+    assert r"session\'s notes" in result.stdout
+
+
+@pytest.mark.parametrize("shell", ["tcsh", "powershell", ""])
 def test_completion_unsupported_shell(tmp_path, shell):
     result = _run(tmp_path, "completion", shell)
     assert result.returncode == 2
-    assert "unsupported shell" in result.stderr
+    assert result.stdout == ""
+    assert f"unsupported shell {shell!r}" in result.stderr
     assert "bash" in result.stderr
     assert "zsh" in result.stderr
+    assert "fish" in result.stderr
 
 
 def test_completion_requires_shell_argument(tmp_path):
     result = _run(tmp_path, "completion")
     assert result.returncode == 2
     assert "shell" in result.stderr
+
+
+@pytest.fixture
+def fish_complete(tmp_path):
+    if sys.platform == "win32" or shutil.which("fish") is None:
+        pytest.skip("fish completion check requires a POSIX shell with fish")
+
+    script = tmp_path / "agent-memory.fish"
+    script.write_text(_run(tmp_path, "completion", "fish").stdout, encoding="utf-8")
+    subprocess.run(["fish", "-n", str(script)], check=True)
+
+    def complete(args):
+        result = subprocess.run(
+            [
+                "fish",
+                "--no-config",
+                "-c",
+                'source $argv[1]; and complete -C "$argv[2]"',
+                str(script),
+                f"agent-memory {args}",
+            ],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return {line.partition("\t")[0] for line in result.stdout.splitlines()}
+
+    return complete
+
+
+def test_completion_fish_script_completes(fish_complete):
+    assert fish_complete("") == set(_parser_commands())
+    assert "--store" in fish_complete("--")
+    assert fish_complete("completion ") == {"bash", "zsh", "fish"}
+    assert fish_complete("recall --sort ") == {"score", "relevance", "recency"}
+    assert "--stdin" in fish_complete("--store list remember --")
+    assert "--reverse" not in fish_complete("workspace list --")
+    assert "--older-than" in fish_complete("sessions prune --")
+    assert "--session" in fish_complete("config show --")
+
+
+def test_completion_fish_paths(tmp_path, fish_complete):
+    (tmp_path / "sample.jsonl").touch()
+    (tmp_path / "folder").mkdir()
+    (tmp_path / "my notes").mkdir()
+    (tmp_path / "my notes" / "test file.jsonl").touch()
+
+    for command in ("import", "restore", "config set store", "--store", "export --out"):
+        assert "sample.jsonl" in fish_complete(f"{command} sam")
+        assert "folder/" in fish_complete(f"{command} fol")
+        assert "my notes/test file.jsonl" in fish_complete(rf"{command} my\ notes/te")
+
+    assert "sample.jsonl" in fish_complete("--store other.jsonl import --dry-run sam")
+    assert "folder/" in fish_complete("--store=other.jsonl restore --yes fol")
+    assert "sample.jsonl" in fish_complete("config set store -- sam")
+    assert "--dry-run" in fish_complete("import sample.jsonl --")
+
+    for args in (
+        "import sample.jsonl",
+        "restore --yes sample.jsonl",
+        "config set store sample.jsonl",
+        "config set",
+        "config set session",
+        "--store import",
+        "remember",
+        "remember --session",
+    ):
+        assert "sample.jsonl" not in fish_complete(f"{args} sam")
 
 
 def _bash_complete(script_path, words):
@@ -2692,6 +3419,74 @@ def test_cli_init_force_yes_encrypt_on_plain_store(tmp_path, monkeypatch):
     result = _run(tmp_path, "count", input_text="")
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == {"count": 0}
+
+
+NEW_ENCRYPT_PASS = "a brand new passphrase"
+
+
+def test_cli_encrypt_change_passphrase_via_env(tmp_path, monkeypatch):
+    store = _encrypted_store(tmp_path, monkeypatch)
+    before = store.read_bytes()
+    monkeypatch.setenv("AGENT_MEMORY_NEW_PASSPHRASE", NEW_ENCRYPT_PASS)
+    result = _run(tmp_path, "encrypt", "--change-passphrase", input_text="")
+    assert result.returncode == 0, result.stderr
+    assert "Passphrase changed." in result.stdout
+    raw = store.read_text(encoding="utf-8")
+    assert "agent-memory-encrypted-v1" in raw
+    assert "fixed login bug" not in raw
+    assert store.read_bytes() != before
+    # The new passphrase unlocks the store afterwards.
+    monkeypatch.delenv("AGENT_MEMORY_NEW_PASSPHRASE")
+    monkeypatch.setenv("AGENT_MEMORY_PASSPHRASE", NEW_ENCRYPT_PASS)
+    result = _run(tmp_path, "recall", "login", input_text="")
+    assert result.returncode == 0, result.stderr
+    assert [r["text"] for r in json.loads(result.stdout)] == ["fixed login bug"]
+    # The old passphrase no longer works and changes nothing.
+    after_rotation = store.read_bytes()
+    monkeypatch.setenv("AGENT_MEMORY_PASSPHRASE", ENCRYPT_PASS)
+    result = _run(tmp_path, "recall", "login", input_text="")
+    assert result.returncode == 2
+    assert "wrong passphrase" in result.stderr
+    assert store.read_bytes() == after_rotation
+
+
+def test_cli_encrypt_change_passphrase_wrong_current_untouched(tmp_path, monkeypatch):
+    store = _encrypted_store(tmp_path, monkeypatch)
+    before = store.read_bytes()
+    monkeypatch.setenv("AGENT_MEMORY_PASSPHRASE", "wrong passphrase")
+    monkeypatch.setenv("AGENT_MEMORY_NEW_PASSPHRASE", NEW_ENCRYPT_PASS)
+    result = _run(tmp_path, "encrypt", "--change-passphrase", input_text="")
+    assert result.returncode == 2
+    assert "wrong passphrase" in result.stderr
+    assert store.read_bytes() == before
+    monkeypatch.delenv("AGENT_MEMORY_NEW_PASSPHRASE")
+    monkeypatch.setenv("AGENT_MEMORY_PASSPHRASE", ENCRYPT_PASS)
+    result = _run(tmp_path, "recall", "login", input_text="")
+    assert result.returncode == 0, result.stderr
+    assert [r["text"] for r in json.loads(result.stdout)] == ["fixed login bug"]
+
+
+def test_cli_encrypt_change_passphrase_plain_store_errors(tmp_path, monkeypatch):
+    result = _run(tmp_path, "remember", "fixed login bug", input_text="")
+    assert result.returncode == 0, result.stderr
+    store = tmp_path / "memory.jsonl"
+    before = store.read_bytes()
+    monkeypatch.setenv("AGENT_MEMORY_PASSPHRASE", ENCRYPT_PASS)
+    monkeypatch.setenv("AGENT_MEMORY_NEW_PASSPHRASE", NEW_ENCRYPT_PASS)
+    result = _run(tmp_path, "encrypt", "--change-passphrase", input_text="")
+    assert result.returncode == 2
+    assert "not encrypted" in result.stderr
+    assert store.read_bytes() == before
+
+
+def test_cli_encrypt_change_passphrase_without_new_passphrase_errors(tmp_path, monkeypatch):
+    store = _encrypted_store(tmp_path, monkeypatch)
+    before = store.read_bytes()
+    monkeypatch.delenv("AGENT_MEMORY_NEW_PASSPHRASE", raising=False)
+    result = _run(tmp_path, "encrypt", "--change-passphrase", input_text="")
+    assert result.returncode == 2
+    assert "AGENT_MEMORY_NEW_PASSPHRASE" in result.stderr
+    assert store.read_bytes() == before
 
 
 def test_cli_export_handoff_content(tmp_path):
