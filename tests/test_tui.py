@@ -5,6 +5,7 @@ pure logic in agent_memory.tui (TuiState, handle_key, formatting) or a
 FakeScreen that records what the draw functions would print.
 """
 
+import copy
 import json
 import subprocess
 import sys
@@ -80,7 +81,9 @@ def test_visible_records_empty_query_is_newest_first(state):
 
 def test_visible_records_keyword_filters_by_text_and_tags(state):
     state.query = "login"
-    assert [r["id"] for r in visible_records(state)] == ["bbb22222", "aaa11111"]
+    # Both match once at the same age, so BM25 length normalisation
+    # ranks the shorter note first.
+    assert [r["id"] for r in visible_records(state)] == ["aaa11111", "bbb22222"]
     state.query = "db"
     assert [r["id"] for r in visible_records(state)] == ["ccc33333"]
 
@@ -247,7 +250,7 @@ def test_search_slash_then_typing_filters_and_resets_cursor(state):
         handle_key(state, char)
     assert state.query == "login"
     assert state.cursor == 0
-    assert [r["id"] for r in visible_records(state)] == ["bbb22222", "aaa11111"]
+    assert [r["id"] for r in visible_records(state)] == ["aaa11111", "bbb22222"]
 
 
 def test_search_shortcut_letters_are_search_text_not_actions(state):
@@ -346,18 +349,31 @@ def test_save_add_empty_text_keeps_add_mode(store_path):
 # --- confirm / delete ---
 
 
-def test_confirm_y_deletes_and_n_cancels(state):
-    handle_key(state, "d")
-    assert handle_key(state, "n") is None
-    assert state.mode == "list"
-    handle_key(state, "d")
+def test_confirm_y_requests_delete_without_mutating_records(state):
+    original = copy.deepcopy(state.records)
+    assert handle_key(state, "d") is None
+    assert state.mode == "confirm"
+    assert state.records == original
     assert handle_key(state, "y") == ACTION_DELETE
+    assert state.records == original
 
 
-def test_confirm_esc_cancels(state):
-    handle_key(state, "d")
-    handle_key(state, "esc")
+@pytest.mark.parametrize(
+    "key",
+    [chr(code) for code in range(32, 127) if chr(code) != "y"]
+    + ["esc", "enter", "up", "down", "backspace", None],
+)
+def test_confirm_any_other_key_cancels_without_changing_selection(state, key):
+    state.query = "login"
+    state.cursor = 1
+    original = copy.deepcopy(state)
+    assert handle_key(state, "d") is None
+    assert state.mode == "confirm"
+    assert handle_key(state, key) is None
     assert state.mode == "list"
+    assert state == original
+    assert handle_key(state, "y") is None
+    assert state == original
 
 
 def test_delete_selected_removes_note_and_clamps_cursor(store_path, records):
@@ -505,7 +521,9 @@ def test_draw_confirm_shows_note_and_prompt(state):
     state.mode = "confirm"
     draw_confirm(screen, state)
     text = _screen_text(screen)
-    assert "Delete this note?" in text
+    assert "Delete this note? (y/n)" in text
+    assert "any other key cancels" in text
+    assert "ccc33333" in text
     assert "use sqlite for the prototype" in text
 
 
@@ -537,6 +555,16 @@ def test_run_delete_flow_removes_selected_note(store_path, records):
     remaining = store_path.read_text(encoding="utf-8").strip().splitlines()
     assert len(remaining) == 2
     assert "ccc33333" not in store_path.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("code", [ord(c) for c in "nYxdqa/ "] + [27, 10, 127, 9, 999])
+def test_run_cancel_delete_leaves_store_unchanged(store_path, records, code):
+    _write_store(store_path, records)
+    original = store_path.read_bytes()
+    # A later y must not delete after the preceding key cancelled the prompt.
+    keys = [ord("d"), code, ord("y"), ord("q")]
+    tui_mod.run(FakeScreen(keys=keys), store_path)
+    assert store_path.read_bytes() == original
 
 
 def test_run_search_flow_filters_then_quits(store_path, records):

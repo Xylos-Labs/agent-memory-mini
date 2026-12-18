@@ -98,6 +98,8 @@ def test_mcp_initialize(client):
     result = response["result"]
     assert result["protocolVersion"] == "2025-06-18"
     assert "tools" in result["capabilities"]
+    assert "resources" in result["capabilities"]
+    assert "prompts" in result["capabilities"]
     assert result["serverInfo"]["name"] == "agent-memory-mini"
     assert result["serverInfo"]["version"] == __version__
 
@@ -122,6 +124,143 @@ def test_mcp_tools_list(client):
         assert tool["description"]
         assert tool["inputSchema"]["type"] == "object"
         assert isinstance(tool["inputSchema"]["properties"], dict)
+
+
+def _read_resource(client, uri):
+    response = client.request("resources/read", {"uri": uri})
+    assert "error" not in response, response
+    contents = response["result"]["contents"]
+    assert len(contents) == 1
+    assert contents[0]["uri"] == uri
+    assert contents[0]["mimeType"] == "application/json"
+    return json.loads(contents[0]["text"])
+
+
+def test_mcp_resources_list_and_read(client):
+    client.initialize()
+    first = client.tool_text(
+        "remember", {"text": "fixed login bug", "tags": ["bug", "auth"], "session": "auth"}
+    )
+    second = client.tool_text(
+        "remember", {"text": "login page copy", "tags": ["copy"], "session": "web"}
+    )
+    response = client.request("resources/list")
+    resources = response["result"]["resources"]
+    uris = {r["uri"] for r in resources}
+    assert {
+        "memory://notes",
+        "memory://sessions",
+        "memory://tags",
+        f"memory://note/{first['id']}",
+        f"memory://note/{second['id']}",
+    } <= uris
+    for resource in resources:
+        assert resource["name"]
+        assert resource["description"]
+        assert resource["mimeType"] == "application/json"
+    templates = client.request("resources/templates/list")["result"]["resourceTemplates"]
+    assert [t["uriTemplate"] for t in templates] == ["memory://note/{id}"]
+    assert _read_resource(client, "memory://notes") == [first, second]
+    assert _read_resource(client, "memory://sessions") == {"auth": 1, "web": 1}
+    assert _read_resource(client, "memory://tags") == {"auth": 1, "bug": 1, "copy": 1}
+    assert _read_resource(client, f"memory://note/{first['id']}") == first
+    assert _read_resource(client, f"memory://note/{first['id'][:4]}") == first
+
+
+def test_mcp_resources_empty_store(client):
+    client.initialize()
+    uris = {r["uri"] for r in client.request("resources/list")["result"]["resources"]}
+    assert uris == {"memory://notes", "memory://sessions", "memory://tags"}
+    assert _read_resource(client, "memory://notes") == []
+    assert _read_resource(client, "memory://sessions") == {}
+    assert _read_resource(client, "memory://tags") == {}
+
+
+def test_mcp_read_unknown_note_is_an_error(client):
+    client.initialize()
+    client.tool_text("remember", {"text": "fixed login bug"})
+    response = client.request("resources/read", {"uri": "memory://note/deadbeef"})
+    assert response["error"]["code"] == -32002
+    assert "deadbeef" in response["error"]["message"]
+
+
+def test_mcp_read_unknown_resource_is_an_error(client):
+    client.initialize()
+    response = client.request("resources/read", {"uri": "memory://nope"})
+    assert response["error"]["code"] == -32002
+    assert "memory://nope" in response["error"]["message"]
+    missing = client.request("resources/read", {})
+    assert missing["error"]["code"] == -32602
+
+
+def _export_handoff(store, session=None):
+    command = [
+        sys.executable,
+        "-m",
+        "agent_memory",
+        "--store",
+        str(store),
+        "export",
+        "--format",
+        "handoff",
+    ]
+    if session is not None:
+        command += ["--session", session]
+    result = subprocess.run(command, capture_output=True, text=True, cwd=".", check=False)
+    assert result.returncode == 0, result.stderr
+    return result.stdout
+
+
+def _prompt_text(client, arguments=None):
+    params = {"name": "handoff"}
+    if arguments is not None:
+        params["arguments"] = arguments
+    response = client.request("prompts/get", params)
+    assert "error" not in response, response
+    messages = response["result"]["messages"]
+    assert len(messages) == 1
+    assert messages[0]["role"] == "user"
+    assert messages[0]["content"]["type"] == "text"
+    return messages[0]["content"]["text"]
+
+
+def test_mcp_prompts_list_and_handoff_matches_export(client):
+    client.initialize()
+    client.tool_text("remember", {"text": "fixed login bug", "session": "auth"})
+    client.tool_text("remember", {"text": "login page copy", "session": "web"})
+    prompts = client.request("prompts/list")["result"]["prompts"]
+    assert len(prompts) == 1
+    assert prompts[0]["name"] == "handoff"
+    assert prompts[0]["description"]
+    assert prompts[0]["arguments"] == [
+        {
+            "name": "session",
+            "description": "Only include notes from this session.",
+            "required": False,
+        }
+    ]
+    assert _prompt_text(client) == _export_handoff(client.store)
+    auth_brief = _prompt_text(client, {"session": "auth"})
+    assert auth_brief == _export_handoff(client.store, session="auth")
+    assert "fixed login bug" in auth_brief
+    assert "login page copy" not in auth_brief
+
+
+def test_mcp_handoff_prompt_empty_store(client):
+    client.initialize()
+    brief = _prompt_text(client)
+    assert brief == _export_handoff(client.store)
+    assert "No notes recorded in the last 7 days." in brief
+
+
+def test_mcp_unknown_prompt_and_bad_arguments_are_errors(client):
+    client.initialize()
+    unknown = client.request("prompts/get", {"name": "nope"})
+    assert unknown["error"]["code"] == -32602
+    assert "nope" in unknown["error"]["message"]
+    for arguments in ({"session": 5}, {"session": "  "}, {"days": "7"}, ["auth"]):
+        response = client.request("prompts/get", {"name": "handoff", "arguments": arguments})
+        assert response["error"]["code"] == -32602, response
 
 
 def test_mcp_notification_gets_no_response(client):
@@ -477,3 +616,37 @@ def test_mcp_encrypted_store_wrong_passphrase_is_tool_error(tmp_path, monkeypatc
     result = response["result"]
     assert result["isError"] is True
     assert "wrong passphrase" in result["content"][0]["text"]
+
+
+def _mcp_request(store, method, params=None, request_id=1, passphrase=None):
+    return mcp_mod._handle(
+        store,
+        {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params or {}},
+        passphrase,
+    )
+
+
+def test_mcp_resources_and_prompt_on_encrypted_store(tmp_path, monkeypatch):
+    monkeypatch.setattr("agent_memory.crypto.PBKDF2_ITERATIONS", 1000)
+    store = tmp_path / "memory.jsonl"
+    store_mod.initialize(store, passphrase=MCP_PASS)
+    record = store_mod.append(store, "fixed login bug", passphrase=MCP_PASS)
+    for method, params in (
+        ("resources/list", {}),
+        ("resources/read", {"uri": "memory://notes"}),
+        ("prompts/get", {"name": "handoff"}),
+    ):
+        locked = _mcp_request(store, method, params)
+        assert locked["error"]["code"] == -32000, locked
+        assert "encrypted" in locked["error"]["message"]
+    read = _mcp_request(
+        store,
+        "resources/read",
+        {"uri": f"memory://note/{record['id']}"},
+        passphrase=MCP_PASS,
+    )
+    assert json.loads(read["result"]["contents"][0]["text"]) == record
+    prompt = _mcp_request(
+        store, "prompts/get", {"name": "handoff"}, request_id=2, passphrase=MCP_PASS
+    )
+    assert "fixed login bug" in prompt["result"]["messages"][0]["content"]["text"]
