@@ -704,3 +704,41 @@ def test_fix_store_encrypted_refuses(tmp_path, fast_kdf):
         store_mod.fix_store(p, now=FIX_NOW)
     assert p.read_bytes() == before
     assert list(tmp_path.glob("backup-*.jsonl")) == []
+
+
+def test_store_warnings_future_dated_and_empty_text(tmp_path):
+    p = tmp_path / "m.jsonl"
+    assert store_mod.store_warnings(p, now=FIX_NOW) == []
+
+    _write_records(
+        p,
+        [
+            _record("a1b2c3d4", "good note"),
+            _record("e5f6a7b8", "from the future", "2027-01-01T00:00:00+00:00"),
+            _record("c9d0e1f2", "   "),
+            _record("11223344", ""),
+        ],
+    )
+    assert store_mod.store_warnings(p, now=FIX_NOW) == [
+        "note e5f6a7b8 is future-dated (2027-01-01T00:00:00+00:00)",
+        "note c9d0e1f2 has empty text",
+        "note 11223344 has empty text",
+    ]
+    # Empty text is a warning, not a validation error; a missing text
+    # field still is one.
+    assert store_mod.validate_store(p) == (4, 4, [])
+
+
+def test_store_warnings_clean_store_and_bad_lines(tmp_path):
+    p = tmp_path / "m.jsonl"
+    _write_records(p, [_record("a1b2c3d4", "good note"), _record("e5f6a7b8", "also good")])
+    assert store_mod.store_warnings(p, now=FIX_NOW) == []
+
+    p.write_text(
+        "{bad json\n"
+        "[1, 2, 3]\n"
+        '{"text": "no id", "timestamp": "2027-01-01T00:00:00+00:00"}\n'
+        '{"id": "a1b2c3d4", "text": "unparseable date", "timestamp": "junk"}\n',
+        encoding="utf-8",
+    )
+    assert store_mod.store_warnings(p, now=FIX_NOW) == []

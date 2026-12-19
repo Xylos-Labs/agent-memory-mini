@@ -508,7 +508,7 @@ def _validate_text(text: str) -> tuple[int, int, list[tuple[int, str]]]:
         missing = []
         if not isinstance(obj.get("id"), str) or not obj["id"].strip():
             missing.append("missing id")
-        if not isinstance(obj.get("text"), str) or not obj["text"].strip():
+        if not isinstance(obj.get("text"), str):
             missing.append("missing text")
         if missing:
             errors.append((lineno, ", ".join(missing)))
@@ -527,6 +527,42 @@ def validate_store(store_path: Path) -> tuple[int, int, list[tuple[int, str]]]:
     if not store_path.exists():
         return 0, 0, []
     return _validate_text(store_path.read_text(encoding="utf-8"))
+
+
+def store_warnings(store_path: Path, now: datetime | None = None) -> list[str]:
+    """Data-quality warnings for notes that are readable but suspect.
+
+    A future-dated ``timestamp`` (clock skew or a bad ``--date``) and an
+    empty or whitespace-only ``text`` confuse recall ranking and
+    summaries, but neither makes the line unreadable, so they are
+    warnings rather than validation errors. Each warning names the note
+    id; future-dated warnings also carry the timestamp as stored.
+    Missing or encrypted stores return no warnings.
+    """
+    if not store_path.exists() or is_encrypted(store_path):
+        return []
+    moment = now or datetime.now(timezone.utc)
+    warnings: list[str] = []
+    for raw_line in store_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(obj, dict):
+            continue
+        note_id = obj.get("id")
+        if not isinstance(note_id, str) or not note_id.strip():
+            continue
+        text = obj.get("text")
+        if isinstance(text, str) and not text.strip():
+            warnings.append(f"note {note_id} has empty text")
+        parsed = _parse_timestamp(obj.get("timestamp"))
+        if parsed is not None and parsed > moment:
+            warnings.append(f"note {note_id} is future-dated ({obj['timestamp']})")
+    return warnings
 
 
 def _read_backup(backup_path: Path, passphrase: str | None) -> tuple[bytes, int, bool]:
@@ -691,7 +727,7 @@ def fix_store(
         missing = []
         if not isinstance(obj.get("id"), str) or not obj["id"].strip():
             missing.append("missing id")
-        if not isinstance(obj.get("text"), str) or not obj["text"].strip():
+        if not isinstance(obj.get("text"), str):
             missing.append("missing text")
         if missing:
             records.append(None)

@@ -3707,3 +3707,39 @@ def test_resolve_explain_insufficient_evidence(tmp_path, notes, skipped):
         "Insufficient evidence: no applicable notes.",
         *skipped,
     ]
+
+
+def test_cli_doctor_warns_on_future_dated_and_empty_notes(tmp_path):
+    store = tmp_path / "memory.jsonl"
+    future = (datetime.now(timezone.utc) + timedelta(days=30)).isoformat()
+    store.write_text(
+        '{"id": "aaaa0001", "text": "valid note", '
+        '"timestamp": "2026-11-29T11:30:00+00:00"}\n'
+        f'{{"id": "aaaa0002", "text": "from the future", "timestamp": "{future}"}}\n'
+        '{"id": "aaaa0003", "text": "   ", "timestamp": "2026-11-29T11:30:00+00:00"}\n',
+        encoding="utf-8",
+    )
+    result = _run(tmp_path, "doctor")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == [
+        "Checked 3 lines: 3 valid, 0 bad.",
+        f"Warning: note aaaa0002 is future-dated ({future})",
+        "Warning: note aaaa0003 has empty text",
+    ]
+
+
+def test_cli_doctor_warnings_do_not_mask_errors(tmp_path):
+    store = tmp_path / "memory.jsonl"
+    future = (datetime.now(timezone.utc) + timedelta(days=30)).isoformat()
+    store.write_text(
+        f'{{"id": "aaaa0001", "text": "from the future", "timestamp": "{future}"}}\n'
+        "not json at all\n",
+        encoding="utf-8",
+    )
+    result = _run(tmp_path, "doctor")
+    assert result.returncode == 2
+    assert result.stdout.splitlines() == [
+        "Checked 2 lines: 1 valid, 1 bad.",
+        "Line 2: not valid JSON",
+        f"Warning: note aaaa0001 is future-dated ({future})",
+    ]

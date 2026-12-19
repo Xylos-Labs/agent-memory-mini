@@ -1879,11 +1879,15 @@ def cmd_doctor(args) -> int:
             print(f"Line {lineno}: {reason} (cannot fix safely)")
         checked, valid, errors = store_mod.validate_store(_store_path(args))
         print(f"Checked {checked} lines: {valid} valid, {len(errors)} bad.")
+        for warning in store_mod.store_warnings(_store_path(args)):
+            print(f"Warning: {warning}")
         return 2 if remaining or errors else 0
     checked, valid, errors = store_mod.validate_store(_store_path(args))
     print(f"Checked {checked} lines: {valid} valid, {len(errors)} bad.")
     for lineno, reason in errors:
         print(f"Line {lineno}: {reason}")
+    for warning in store_mod.store_warnings(_store_path(args)):
+        print(f"Warning: {warning}")
     return 2 if errors else 0
 
 
