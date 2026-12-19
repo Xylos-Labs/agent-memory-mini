@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Print recall matches as Markdown with `agent-memory recall "query" --format markdown`, one section per match with timestamp, session, tags and full text; `--out` writes the Markdown to a file, empty results print `No matching notes.` and exit 0, and `--json` cannot be combined with the Markdown format (#248).
 - Filter the TUI note list by tag: press `t`, type a tag (the prompt lists the tags in the store), and Enter to show only notes with that tag; the header shows the active filter, empty Enter or Esc clears it, and it combines with search (#224).
 - Expose `search`, `count` and `tags` as MCP tools from `agent-memory mcp`, mirroring the CLI: `search` uses the CLI ranking with `session`, `tag`, `limit`, `days`, `after` and `before` arguments, `count` supports `session`, `tag` and `days` filters and returns `{"count": N}`, and `tags` returns tag counts with optional `session` and `sort` (`count` or `name`) arguments; invalid arguments return an MCP tool error (#222).
 - Rename a tag on every note with `agent-memory tags rename <old> <new>` for bulk tag cleanup: the changed count is printed, renaming into an existing tag merges and deduplicates, `--dry-run` previews without changes, and a missing tag prints a clear message and exits with code 0 (#220).
