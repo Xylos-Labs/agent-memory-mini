@@ -76,6 +76,14 @@ python -m agent_memory doctor
 # is reported, not changed. Warned notes are left unchanged too
 python -m agent_memory doctor --fix
 
+# Print one JSON object with checked, valid, error_count, warning_count,
+# errors and warnings. Each diagnostic has a line (1-based), id and message.
+# Unavailable line numbers and note IDs are null. With --fix the report
+# describes the resulting store and includes fixes and the backup path
+# (null if no backup was needed). Exit codes stay the same.
+python -m agent_memory doctor --json
+python -m agent_memory doctor --fix --json
+
 # Save a note
 python -m agent_memory remember "fixed login bug" --tags bug,auth
 # {"id": "a1b2c3d4", "timestamp": "...", "session": "default",

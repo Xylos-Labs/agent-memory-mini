@@ -539,7 +539,7 @@ def parse_older_than(value: str) -> int | None:
 
 
 def _validate_text(
-    text: str, now: datetime | None = None
+    text: str, now: datetime | None = None, *, note_ids: dict[int, str] | None = None
 ) -> tuple[int, int, list[tuple[int, str]], list[tuple[int, str]]]:
     """Validate JSONL *text* line by line; see doctor_report."""
     moment = now or datetime.now(timezone.utc)
@@ -568,6 +568,8 @@ def _validate_text(
         if not isinstance(obj.get("text"), str):
             missing.append("missing text")
         if missing:
+            if note_ids is not None and isinstance(obj.get("id"), str) and obj["id"].strip():
+                note_ids[lineno] = obj["id"]
             errors.append((lineno, ", ".join(missing)))
             continue
         valid += 1
@@ -586,11 +588,13 @@ def _validate_text(
                 )
         if not obj["text"].strip():
             warnings.append((lineno, f"note {obj['id']} has empty text"))
+        if note_ids is not None and warnings and warnings[-1][0] == lineno:
+            note_ids[lineno] = obj["id"]
     return checked, valid, errors, warnings
 
 
 def doctor_report(
-    store_path: Path, now: datetime | None = None
+    store_path: Path, now: datetime | None = None, *, note_ids: dict[int, str] | None = None
 ) -> tuple[int, int, list[tuple[int, str]], list[tuple[int, str]]]:
     """Validate each non-empty line in *store_path*, with warnings.
 
@@ -601,11 +605,13 @@ def doctor_report(
     readable notes that are future-dated (a parseable ``timestamp`` or
     ``recorded_at`` after *now*, defaulting to the current UTC time) or
     whose text is empty or whitespace-only; warned notes still count as
-    valid. A missing store returns ``(0, 0, [], [])``.
+    valid. A missing store returns ``(0, 0, [], [])``. If provided, *note_ids*
+    collects the available IDs for lines with errors or warnings during
+    the same pass, without parsing human-readable messages.
     """
     if not store_path.exists():
         return 0, 0, [], []
-    return _validate_text(store_path.read_text(encoding="utf-8"), now=now)
+    return _validate_text(store_path.read_text(encoding="utf-8"), now=now, note_ids=note_ids)
 
 
 def validate_store(store_path: Path) -> tuple[int, int, list[tuple[int, str]]]:
