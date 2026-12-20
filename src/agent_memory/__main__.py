@@ -762,6 +762,9 @@ def cmd_list(args) -> int:
     if not _validate_limit(args.limit):
         print("error: --limit must be a positive integer", file=sys.stderr)
         return 2
+    if args.offset < 0:
+        print("error: --offset must be a non-negative integer", file=sys.stderr)
+        return 2
     if args.days is not None and args.days < 1:
         print("error: --days must be a positive integer", file=sys.stderr)
         return 2
@@ -785,7 +788,10 @@ def cmd_list(args) -> int:
     if args.days is not None:
         records = summary_mod.recent_records(records, args.days)
     records = summary_mod.filter_by_date(records, after, before)
-    selected = records[-args.limit :]
+    # Page from the newest end: --offset skips that many selected notes
+    # before --limit applies, so limit+offset walks to older pages.
+    end = len(records) - args.offset
+    selected = records[max(0, end - args.limit) : end] if end > 0 else []
     _print_json(selected if args.reverse else selected[::-1], single_line=args.json)
     return 0
 
@@ -2467,6 +2473,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("list", help="List newest notes.")
     p.add_argument("--limit", type=int, default=10)
+    p.add_argument(
+        "--offset",
+        type=int,
+        default=0,
+        help="Skip the first N selected notes before applying --limit, for paging.",
+    )
     p.add_argument(
         "--session",
         default=None,
