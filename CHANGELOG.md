@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Import a Markdown export back with `agent-memory import notes.md --format markdown`: text, tags and session are preserved, `.md` is auto-detected, malformed sections are reported by line number and skipped (#253).
 - Limit the session and tag breakdowns with `stats --top N`. The new `other` object reports the omitted counts when the limit is used. Totals and daily counts stay unchanged (#262).
 - Page through notes with `agent-memory list --offset N`: it skips the first N selected notes before `--limit` applies, so `--limit` plus `--offset` walks to older pages; it combines with `--reverse`, `--tag`, `--tags`, `--days` and `--json`, an offset past the end prints an empty list and exits 0, and a negative offset fails with exit code 2 (#252).
 - Print recall matches as Markdown with `agent-memory recall "query" --format markdown`, one section per match with timestamp, session, tags and full text; `--out` writes the Markdown to a file, empty results print `No matching notes.` and exit 0, and `--json` cannot be combined with the Markdown format (#248).

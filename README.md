@@ -212,8 +212,10 @@ python -m agent_memory export --format jsonl --out notes.jsonl
 # CSV needs a text header. Optional tags use semicolons; session defaults to default.
 python -m agent_memory import notes.csv --dry-run
 python -m agent_memory import notes.csv
-# Other file extensions are read as JSONL.
+# Other file extensions are read as JSONL, while .md is read as the Markdown export format.
 python -m agent_memory import notes.jsonl
+# Round-trip a Markdown export back in: text, tags and session are preserved.
+python -m agent_memory import notes.md --format markdown
 # Preview how many notes would import and which lines would be skipped, without writing
 python -m agent_memory import notes.jsonl --dry-run
 

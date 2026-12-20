@@ -1120,6 +1120,75 @@ def _export_records(args, records, out, columns) -> int:
     return 0
 
 
+def _markdown_import_rows(contents: str):
+    """Parse the sections `export --format markdown` writes, line by line.
+
+    Each section is a `## Note <id>` heading, a blank line, three `- Key: value`
+    lines (Timestamp, Session, Tags), a blank line, the note text, then a blank line.
+    Malformed sections are reported with the line where they start and skipped;
+    valid sections after them still import.
+    """
+    lines = contents.splitlines()
+    index = 0
+    total = len(lines)
+    while index < total:
+        if not lines[index].strip():
+            index += 1
+            continue
+        start = index
+        if not lines[index].startswith("## Note "):
+            yield start + 1, None, "expected a ## Note heading"
+            index += 1
+            while index < total and not lines[index].startswith("## Note "):
+                index += 1
+            continue
+        index += 1
+        # The exporter writes a blank line between the heading and the header lines.
+        while index < total and not lines[index].strip():
+            index += 1
+        header = {"timestamp": "", "session": "", "tags": ""}
+        ok = True
+        while index < total and lines[index].startswith("- "):
+            key, _, value = lines[index][2:].partition(": ")
+            name = key.strip().lower()
+            if name in header:
+                header[name] = value.strip()
+            else:
+                ok = False
+                yield index + 1, None, f"unknown header {key!r}"
+                break
+            index += 1
+        if not ok:
+            while index < total and not lines[index].startswith("## Note "):
+                index += 1
+            continue
+        # The exporter writes a blank line after the header lines, before the text.
+        if index < total and lines[index].strip():
+            yield index + 1, None, "expected a blank line after the headers"
+            while index < total and not lines[index].startswith("## Note "):
+                index += 1
+            continue
+        index += 1
+        body = []
+        while index < total and lines[index].strip():
+            body.append(lines[index])
+            index += 1
+        text = "\n".join(body).strip()
+        if not text:
+            yield start + 1, None, "section has no note text"
+            continue
+        tags = header["tags"]
+        tag_list = [] if tags == "none" else [t.strip() for t in tags.split(",") if t.strip()]
+        value = {
+            "text": text,
+            "session": header["session"] or "default",
+            "tags": tag_list,
+        }
+        if header["timestamp"]:
+            value["timestamp"] = header["timestamp"]
+        yield start + 1, value, _import_line_error(value)
+
+
 def _jsonl_import_rows(contents: str):
     for number, line in enumerate(contents.splitlines(), start=1):
         if not line.strip():
@@ -1173,8 +1242,20 @@ def cmd_import(args) -> int:
         return 2
     try:
         # Snapshot the input before appending, even if importing the store itself.
-        if input_path.suffix.lower() == ".csv":
+        fmt = getattr(args, "format", None)
+        if fmt is None:
+            suffix = input_path.suffix.lower()
+            fmt = (
+                "csv"
+                if suffix == ".csv"
+                else "markdown"
+                if suffix in (".md", ".markdown")
+                else "jsonl"
+            )
+        if fmt == "csv":
             rows = _csv_import_rows(input_path.read_bytes().decode("utf-8-sig"))
+        elif fmt == "markdown":
+            rows = _markdown_import_rows(input_path.read_text(encoding="utf-8"))
         else:
             rows = _jsonl_import_rows(input_path.read_text(encoding="utf-8"))
     except (OSError, ValueError, csv.Error) as exc:
@@ -2674,8 +2755,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--before", default=None, help="Only export notes on or before YYYY-MM-DD.")
     p.set_defaults(func=cmd_export)
 
-    p = sub.add_parser("import", help="Import notes from JSONL or CSV.")
-    p.add_argument("file", help="Path to a .csv file with a text column, or a JSONL file.")
+    p = sub.add_parser("import", help="Import notes from JSONL, CSV or Markdown.")
+    p.add_argument("file", help="Path to a .csv, .md export or a JSONL file.")
+    p.add_argument(
+        "--format",
+        choices=("csv", "jsonl", "markdown"),
+        default=None,
+        help="Input format; inferred from the file suffix when omitted.",
+    )
     p.add_argument(
         "--dry-run",
         action="store_true",
