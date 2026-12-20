@@ -4155,6 +4155,8 @@ def test_cli_sessions_rename_dry_run_and_missing_session(tmp_path):
     assert same.returncode == 0
     blank = _run(tmp_path, "sessions", "rename", " ", "x")
     assert blank.returncode == 2
+
+
 def test_cli_list_tags_any_matches_at_least_one_tag(tmp_path):
     _run(tmp_path, "remember", "fixed login bug", "--tags", "bug,auth")
     _run(tmp_path, "remember", "login page copy", "--tags", "copy,auth")
