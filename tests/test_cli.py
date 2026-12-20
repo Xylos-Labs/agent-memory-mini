@@ -1312,6 +1312,45 @@ def test_cli_list_limit_negative_fails(tmp_path):
     assert "--limit must be a positive integer" in r.stderr
 
 
+def test_cli_list_offset_pages_through_notes(tmp_path):
+    now = datetime.now(timezone.utc)
+    rows = [
+        ("oldest", 5, ["bug"]),
+        ("older", 4, ["bug"]),
+        ("middle", 3, ["docs"]),
+        ("newer", 2, ["bug"]),
+        ("newest", 1, ["bug"]),
+    ]
+    notes = [
+        {"text": text, "timestamp": (now - timedelta(days=age)).isoformat(), "tags": tags}
+        for text, age, tags in rows
+    ]
+    (tmp_path / "memory.jsonl").write_text(
+        "".join(json.dumps(note) + "\n" for note in notes), encoding="utf-8"
+    )
+    for args, expected in [
+        (["--limit", "2"], ["newest", "newer"]),
+        (["--limit", "2", "--offset", "2"], ["middle", "older"]),
+        (["--limit", "2", "--offset", "4"], ["oldest"]),
+        (["--offset", "0"], ["newest", "newer", "middle", "older", "oldest"]),
+        (["--limit", "2", "--offset", "2", "--reverse"], ["older", "middle"]),
+        (["--tag", "bug", "--limit", "2", "--offset", "2"], ["older", "oldest"]),
+        (["--tags", "bug", "--limit", "1", "--offset", "1"], ["newer"]),
+        (["--days", "3", "--limit", "1", "--offset", "1"], ["newer"]),
+        (["--limit", "2", "--offset", "5"], []),
+        (["--limit", "2", "--offset", "99", "--json"], []),
+    ]:
+        result = _run(tmp_path, "list", *args)
+        assert result.returncode == 0, result.stderr
+        assert [note["text"] for note in json.loads(result.stdout)] == expected
+
+
+def test_cli_list_offset_negative_fails(tmp_path):
+    r = _run(tmp_path, "list", "--offset", "-1")
+    assert r.returncode == 2
+    assert "--offset must be a non-negative integer" in r.stderr
+
+
 @pytest.mark.parametrize("days", ["0", "-1"])
 def test_cli_list_rejects_non_positive_days(tmp_path, days):
     result = _run(tmp_path, "list", "--days", days)
