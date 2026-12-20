@@ -285,3 +285,23 @@ def test_import_markdown_reports_malformed_sections_and_imports_the_rest(tmp_pat
     assert result.returncode == 0, result.stderr
     assert "skipped line 10" in result.stderr
     assert [r["text"] for r in _store_records(tmp_path)] == ["valid text"]
+
+
+def test_import_markdown_keeps_multiple_paragraphs_in_one_note(tmp_path):
+    source = tmp_path / "paragraphs.md"
+    source.write_text(
+        "## Note a\n\n"
+        "- Timestamp: 2026-01-01T00:00:00+00:00\n- Session: s\n- Tags: t\n\n"
+        "first paragraph\n\nsecond paragraph\nthird line\n\n"
+        "## Note b\n\n"
+        "- Timestamp: 2026-01-02T00:00:00+00:00\n- Session: s\n- Tags: t\n\n"
+        "next note\n",
+        encoding="utf-8",
+    )
+    result = _run(tmp_path, "import", str(source), "--format", "markdown")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "Imported 2 notes, skipped 0 lines."
+    assert [r["text"] for r in _store_records(tmp_path)] == [
+        "first paragraph\n\nsecond paragraph\nthird line",
+        "next note",
+    ]

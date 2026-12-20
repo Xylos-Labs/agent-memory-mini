@@ -1169,8 +1169,10 @@ def _markdown_import_rows(contents: str):
                 index += 1
             continue
         index += 1
+        # The note text may contain blank lines (multiple paragraphs); it runs until
+        # the next section heading or EOF. Only trailing blank lines are dropped.
         body = []
-        while index < total and lines[index].strip():
+        while index < total and not lines[index].startswith("## Note "):
             body.append(lines[index])
             index += 1
         text = "\n".join(body).strip()
