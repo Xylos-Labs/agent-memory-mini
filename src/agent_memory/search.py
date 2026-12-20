@@ -24,6 +24,15 @@ match still ranks above a prefix match at an equal score.
 
 The `search` command is a plain text search over note text only (tags do
 not count as matches): see `search_text` for its ranking.
+
+Semantic mode (`recall --semantic`) ranks by TF-IDF cosine similarity
+over the whole note vocabulary instead of BM25: every term in a note
+contributes to its vector, rare terms weigh more, repeated terms count
+with diminishing returns, and a light stemmer folds word forms together
+(`deploying`, `deployed` and `deployment` all match). Cosine similarity
+rewards notes whose overall term mix resembles the query, so a note
+covering every query concept outranks one repeating a single keyword.
+It is still pure standard library: no embeddings, no model download.
 """
 
 import math
@@ -160,6 +169,87 @@ def bm25_scores(records: list, query_tokens: list) -> list:
     return scores
 
 
+_STEM_SUFFIXES = ("ing", "edly", "ed", "ment", "ness", "ure", "ion", "es", "s")
+
+
+def _stem(token: str) -> str:
+    """Fold a token to a rough stem for semantic matching.
+
+    Strips one common suffix (`deploying`/`deployed`/`deployment` all
+    become `deploy`, `migration` and `migrating` become `migrat`,
+    `failure` and `failed` become `fail`, `notes` becomes `note`) and
+    undoes a doubled final consonant left by `-ing`/`-ed` (`stopping`
+    becomes `stop`). Short tokens are left alone, `-es` only strips
+    after a sibilant and `-s` never strips from a double `s`, so
+    distinct words like `class` never merge into another stem.
+    """
+    if len(token) <= 4:
+        return token
+    for suffix in _STEM_SUFFIXES:
+        if not token.endswith(suffix) or len(token) - len(suffix) < 3:
+            continue
+        stem = token[: -len(suffix)]
+        if suffix == "ion" and not stem.endswith("t"):
+            continue
+        if suffix == "es" and not stem.endswith(("s", "x", "z", "ch", "sh")):
+            continue
+        if suffix == "s" and token.endswith("ss"):
+            continue
+        if suffix in ("ing", "ed") and len(stem) >= 2 and stem[-1] == stem[-2]:
+            stem = stem[:-1]
+        return stem
+    return token
+
+
+def tfidf_scores(records: list, query_tokens: list) -> list:
+    """TF-IDF cosine similarity of every record to the query, 0.0 to 1.0.
+
+    Aligned with `records`. Document vectors cover the full stemmed
+    vocabulary of each note (text plus tags); term frequency is
+    sublinear (1 + ln tf) and inverse document frequency is the
+    smoothed ln(1 + N / df) over `records`, so callers that filter
+    first rank within the filtered set, exactly like BM25. The query
+    is weighted the same way. Notes with no usable tokens (empty text
+    and no tags) and queries with no tokens score 0.0. No recency
+    bonus is included here.
+    """
+    query_terms = [_stem(t) for t in query_tokens]
+    if not records or not query_terms:
+        return [0.0] * len(records)
+    docs = [[_stem(t) for t in _record_tokens(r)] for r in records]
+    doc_freq: dict = {}
+    for doc in docs:
+        for term in set(doc):
+            doc_freq[term] = doc_freq.get(term, 0) + 1
+
+    def idf(term: str) -> float:
+        return math.log(1 + len(records) / doc_freq.get(term, len(records)))
+
+    def vector(terms: list) -> dict:
+        counts: dict = {}
+        for term in terms:
+            counts[term] = counts.get(term, 0) + 1
+        return {term: (1 + math.log(count)) * idf(term) for term, count in counts.items()}
+
+    query_vec = vector(query_terms)
+    query_norm = math.sqrt(sum(w * w for w in query_vec.values()))
+    if query_norm == 0:
+        return [0.0] * len(records)
+    scores = []
+    for doc in docs:
+        if not doc:
+            scores.append(0.0)
+            continue
+        doc_vec = vector(doc)
+        doc_norm = math.sqrt(sum(w * w for w in doc_vec.values()))
+        if doc_norm == 0:
+            scores.append(0.0)
+            continue
+        dot = sum(weight * doc_vec.get(term, 0.0) for term, weight in query_vec.items())
+        scores.append(dot / (query_norm * doc_norm))
+    return scores
+
+
 def score_record(
     record: dict,
     query_tokens: list,
@@ -245,6 +335,7 @@ def recall(
     exact: bool = False,
     fuzzy: bool = False,
     regex: bool = False,
+    semantic: bool = False,
     now: datetime | None = None,
 ) -> list:
     """Return up to `limit` records.
@@ -265,6 +356,11 @@ def recall(
     regex=True: treat the query as a regular expression over note text only,
     ignoring case. All matches have equal scores, so both sort modes return
     newest first. Raises re.error for an invalid pattern.
+    semantic=True: rank by TF-IDF cosine similarity over stemmed note
+    terms (see `tfidf_scores`), with the same recency bonus on top
+    scaled to the 0.0-1.0 cosine range. Notes sharing no stemmed term
+    with the query do not match. An empty query lists newest first,
+    exactly like keyword mode.
     """
     query_tokens = tokens(query)
     phrase = query.casefold() if exact else ""
@@ -274,7 +370,12 @@ def recall(
     # other modes keep their equal-score behaviour and skip it.
     bm25 = (
         bm25_scores(records, query_tokens)
-        if query_tokens and not (exact or regex or fuzzy)
+        if query_tokens and not (exact or regex or fuzzy or semantic)
+        else [0.0] * len(records)
+    )
+    tfidf = (
+        tfidf_scores(records, query_tokens)
+        if query_tokens and semantic and not (exact or regex or fuzzy)
         else [0.0] * len(records)
     )
     scored = []
@@ -287,6 +388,14 @@ def recall(
             score = int(pattern is not None and pattern.search(r.get("text", "")) is not None)
         elif fuzzy:
             score = fuzzy_score_record(r, query_tokens) if query_tokens else 0
+        elif semantic and query_tokens:
+            # Cosine similarity is 0.0-1.0, so scale the recency bonus
+            # down by the same factor BM25 scores roughly span; a note
+            # sharing no stemmed term with the query never matches.
+            if tfidf[i] == 0:
+                continue
+            score = tfidf[i] + recency_bonus(r, now) / 10
+            exact_count = exact_token_count(r, query_tokens)
         elif query_tokens:
             # A record only matches on keyword hits (BM25 above zero);
             # the recency bonus ranks matches, it never turns a

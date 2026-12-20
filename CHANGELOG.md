@@ -9,9 +9,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - Import a Markdown export back with `agent-memory import notes.md --format markdown`: text, tags and session are preserved, `.md` is auto-detected, malformed sections are reported by line number and skipped (#253).
+- Serve the store over local HTTP with `agent-memory serve`: stdlib server bound to 127.0.0.1:8765 by default (`--host`, `--port`), bearer token auth on every endpoint except `/health` (`--token`, `AGENT_MEMORY_TOKEN`, or generated and printed at startup), JSON endpoints `POST /remember`, `GET /recall` (with `semantic=true`), `/search`, `/list` and `/count` reusing the Python API, a warning on non-localhost binds, and clean Ctrl-C shutdown (#277).
+
+- Rank recall by meaning with `agent-memory recall --semantic "query"`: TF-IDF cosine similarity over stemmed note terms (deploying, deployment and deployed all match), computed locally from the filtered store with no embeddings and no model download, so a note covering every query concept outranks one repeating a single keyword; it combines with `--session`, `--tag`, `--days`, `--limit`, `--sort` and the output formats, an empty query lists newest first, and default keyword recall is unchanged.
+- Public Python API: `from agent_memory import Memory` embeds the store in other tools without shelling out, with `remember`, `recall`, `search`, `list`, `count` and `resolve` over the same store resolution rules as the CLI and no new dependencies.
+
+- Rotate timestamped backups with `agent-memory backup --keep N`: after writing a backup only the newest N stay, older ones are deleted and listed, and `--keep 0` or a negative value fails with exit code 2 and writes nothing (#256).
+- Rename a session across every note with `agent-memory sessions rename <old> <new>`; `--dry-run` previews the count, a missing session or the same name exits 0 without changes, and the config session name is not rewritten (#254).
+- Filter notes by any of several tags with `agent-memory list --tags-any a,b` (OR, case-insensitive, trimmed); each matching note appears once, it combines with `--tags` and with `--limit`, `--days`, `--reverse` and `--json` (#251).
 - Limit the session and tag breakdowns with `stats --top N`. The new `other` object reports the omitted counts when the limit is used. Totals and daily counts stay unchanged (#262).
 - Page through notes with `agent-memory list --offset N`: it skips the first N selected notes before `--limit` applies, so `--limit` plus `--offset` walks to older pages; it combines with `--reverse`, `--tag`, `--tags`, `--days` and `--json`, an offset past the end prints an empty list and exits 0, and a negative offset fails with exit code 2 (#252).
 - Print recall matches as Markdown with `agent-memory recall "query" --format markdown`, one section per match with timestamp, session, tags and full text; `--out` writes the Markdown to a file, empty results print `No matching notes.` and exit 0, and `--json` cannot be combined with the Markdown format (#248).
+
+### Changed
+
+- `config set` names the config file in validation errors and warns when the store directory is missing without blocking the save (#258).
 
 ## [0.7.0] - 2026-12-20
 

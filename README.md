@@ -41,6 +41,8 @@ python -m agent_memory init --force --yes
 
 # Back up the store file to a UTC-timestamped copy in the same directory
 python -m agent_memory backup
+# Keep only the newest N timestamped backups after a backup
+python -m agent_memory backup --keep 5
 
 # Choose a path (parent directories are created); replace it only with --force
 python -m agent_memory backup --out snapshots/memory.jsonl
@@ -125,9 +127,17 @@ python -m agent_memory recall --exact "login bug"
 python -m agent_memory recall --fuzzy "logni bug"
 python -m agent_memory recall --regex "bug #[0-9]+"
 
+# Rank by meaning instead of keywords: TF-IDF cosine similarity over
+# stemmed terms (deploying/deployment/deployed all match), computed
+# locally from the store - no embeddings, no model download. Notes
+# covering every query concept outrank one repeating a single keyword.
+# Combines with --session, --tag, --days, --limit and --sort as usual
+python -m agent_memory recall --semantic "deploying database migration failure"
+
 # Newest notes, or filtered
 python -m agent_memory list --limit 10
 python -m agent_memory list --tag bug
+python -m agent_memory list --tags-any bug,auth   # notes with at least one of these tags (OR)
 python -m agent_memory list --days 7
 python -m agent_memory list --after 2026-11-01 --before 2026-11-30
 python -m agent_memory list --limit 10 --reverse   # show the last 10 matches in store order, not timestamp order
@@ -137,6 +147,7 @@ python -m agent_memory list --limit 10 --offset 10  # next page: skip the 10 new
 python -m agent_memory sessions
 python -m agent_memory sessions --sort count   # most notes first, ties by name
 python -m agent_memory sessions --sort name    # alphabetical
+python -m agent_memory sessions rename work office   # move every note in one session
 
 # Prune stale sessions: preview first, then confirm with --yes
 # (without --yes nothing is deleted; the config file session is never pruned)
@@ -345,6 +356,46 @@ agent-memory completion fish > ~/.config/fish/completions/agent-memory.fish
 
 An unsupported shell name prints an error and exits with code 2.
 
+## Python API
+
+Embed the store in your own tool without shelling out to the CLI:
+
+```python
+from agent_memory import Memory
+
+memory = Memory()  # same store resolution as the CLI
+memory.remember("Deploys go through the staging gate first", tags=["ops"])
+hits = memory.recall("deploy gate")
+print(hits[0]["text"])
+```
+
+`Memory(store=path, session="default")` takes an explicit store path or
+falls back to the CLI rules (`AGENT_MEMORY_STORE`, current workspace,
+config file, then `.agent-memory/memory.jsonl`). Methods: `remember`
+(with tags, session and the decision fields), `recall`, `search`,
+`list`, `count` and `resolve` for point-in-time decisions. Notes
+written through the API are visible to the CLI and the MCP server, and
+the other way round. No extra dependencies.
+
+## HTTP server
+
+Serve the store over local HTTP for non-Python tools and dashboards:
+
+```bash
+agent-memory serve              # 127.0.0.1:8765, prints a generated token
+AGENT_MEMORY_TOKEN=secret agent-memory serve --port 9000
+curl -H "Authorization: Bearer secret" "http://127.0.0.1:8765/recall?q=deploy"
+curl -H "Authorization: Bearer secret" -d '{"text": "note", "tags": ["ops"]}' http://127.0.0.1:8765/remember
+```
+
+Endpoints: `POST /remember`, `GET /recall?q=&limit=&semantic=`,
+`GET /search?q=`, `GET /list?limit=`, `GET /count`, and
+`GET /health` (no auth). Every other endpoint needs the bearer token
+(`--token` or `AGENT_MEMORY_TOKEN`; generated and printed when
+neither is set). It binds localhost by default - a non-localhost
+`--host` prints a warning. Local-first stays the promise: no hosted
+service, no account.
+
 ## MCP server
 
 Expose the store to MCP clients (Claude Code and others) as tools, so an agent can call the memory directly instead of shelling out to the CLI:
@@ -513,6 +564,8 @@ python -m agent_memory config set session work
 python -m agent_memory config set store ~/.local/share/agent-memory/memory.jsonl
 python -m agent_memory config unset session
 ```
+
+`config set` expects a non-empty file path for `store` or a non-empty name for `session`. It reports which config file it updates. A missing store directory triggers a warning on stderr, but the command still saves the path and exits 0. It checks relative paths from the current working directory and expands `~` for the check only.
 
 `config unset <key>` removes `store` or `session` from every config file that sets it (project-local and global), so `config show` afterwards reports the default (or the next source in precedence order) instead of the config file. Unsetting a key that is not set prints a clear message, exits with code 0 and changes nothing; an unknown key fails with exit code 2.
 

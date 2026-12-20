@@ -51,6 +51,7 @@ Override with --store PATH, AGENT_MEMORY_STORE, or a workspace (see below).
 """
 
 import argparse
+import contextlib
 import csv
 import getpass
 import io
@@ -74,6 +75,7 @@ from . import mcp as mcp_mod
 from . import resolve as resolve_mod
 from . import retention as retention_mod
 from . import search as search_mod
+from . import server as server_mod
 from . import store as store_mod
 from . import summary as summary_mod
 from . import templates as templates_mod
@@ -717,6 +719,7 @@ def cmd_recall(args) -> int:
             exact=args.exact,
             fuzzy=args.fuzzy,
             regex=args.regex,
+            semantic=args.semantic,
         )
     except re.error as exc:
         print(f"error: invalid regex {args.query!r}: {exc}", file=sys.stderr)
@@ -822,6 +825,7 @@ def cmd_list(args) -> int:
         tag = args.tag.strip().lower()
         records = [r for r in records if tag in {t.lower() for t in r.get("tags", [])}]
     records = summary_mod.filter_by_tags(records, args.tags)
+    records = summary_mod.filter_by_tags_any(records, args.tags_any)
     if args.days is not None:
         records = summary_mod.recent_records(records, args.days)
     records = summary_mod.filter_by_date(records, after, before)
@@ -981,6 +985,33 @@ def cmd_tags(args) -> int:
     elif args.sort == "name":
         counts = dict(sorted(counts.items(), key=lambda item: item[0]))
     _print_json(counts)
+    return 0
+
+
+def cmd_sessions_rename(args) -> int:
+    """Rename a session on every note; mirrors tags rename."""
+    old = (args.old_name or "").strip()
+    new = (args.new_name or "").strip()
+    if not old or not new:
+        print("error: session names must not be empty", file=sys.stderr)
+        return 2
+    if old == new:
+        print(f"Session '{old}' is already named '{new}'; no notes changed.")
+        return 0
+    store_path = _store_path(args)
+    passphrase = _passphrase_for(store_path)
+    changed = store_mod.rename_session(
+        store_path, old, new, passphrase=passphrase, dry_run=args.dry_run
+    )
+    noun = "note" if changed == 1 else "notes"
+    if changed == 0:
+        print(f"No notes in session '{old}'; nothing renamed.")
+        return 0
+    if args.dry_run:
+        print(f"Would rename session '{old}' to '{new}' on {changed} {noun}.")
+        return 0
+    _maybe_commit_store(store_path, f"sessions rename {old} to {new}")
+    print(f"Renamed session '{old}' to '{new}' on {changed} {noun}.")
     return 0
 
 
@@ -1923,6 +1954,14 @@ def cmd_retention(args) -> int:
     return 0
 
 
+def cmd_serve(args) -> int:
+    if args.port < 0 or args.port > 65535:
+        print("error: --port must be between 0 and 65535", file=sys.stderr)
+        return 2
+    token = args.token or os.environ.get(server_mod.TOKEN_ENV) or None
+    return server_mod.serve(_store_path(args), host=args.host, port=args.port, token=token)
+
+
 def cmd_mcp(args) -> int:
     # Stdio is the MCP protocol channel, so the MCP server can never prompt:
     # an encrypted store is unlocked only from AGENT_MEMORY_PASSPHRASE.
@@ -2000,6 +2039,10 @@ def cmd_tui(args) -> int:
 
 def cmd_backup(args) -> int:
     store_path = _store_path(args)
+    keep = getattr(args, "keep", None)
+    if keep is not None and keep < 1:
+        print("error: --keep must be a positive integer", file=sys.stderr)
+        return 2
     if args.out is None:
         try:
             dest = store_mod.backup(store_path)
@@ -2016,6 +2059,17 @@ def cmd_backup(args) -> int:
             print(f"error: cannot back up to {args.out}: {exc}", file=sys.stderr)
             return 2
     print(f"Backed up to {dest}")
+    if keep is not None:
+        # Only timestamped backups beside the store are candidates; --out files are not touched.
+        backups = store_mod.list_backups(store_path)
+        pruned = backups[keep:]
+        for path in pruned:
+            with contextlib.suppress(FileNotFoundError):
+                path.unlink()
+        if pruned:
+            print(f"Pruned {len(pruned)} old backup{'s' if len(pruned) != 1 else ''}:")
+            for path in pruned:
+                print(f"  {path.name}")
     return 0
 
 
@@ -2255,29 +2309,51 @@ def _write_config_data(path: Path, data: dict) -> None:
             tmp_path.unlink(missing_ok=True)
 
 
-def _validate_config_key(key: str) -> bool:
+def _validate_config_key(key: str, target: Path | None = None) -> bool:
     """True when *key* is a known config key; else print an error."""
     if key in ("store", "session"):
         return True
+    location = f" in {target}" if target is not None else ""
     print(
-        f"error: unknown config key {key!r}; expected 'store' or 'session'",
+        f"error: unknown config key {key!r}{location}; expected 'store' or 'session'",
         file=sys.stderr,
     )
     return False
 
 
+def _warn_store_parent(value: str, target: Path) -> None:
+    """Check the path as it will be read, without creating the store directory."""
+    try:
+        parent = Path(value).expanduser().parent
+        if parent.is_dir():
+            return
+    except (OSError, RuntimeError) as exc:
+        print(f"warning: cannot check store directory for {target}: {exc}", file=sys.stderr)
+        return
+    print(
+        f"warning: store parent {parent} is missing or not a directory (config file {target})",
+        file=sys.stderr,
+    )
+
+
 def cmd_config_set(args) -> int:
     """Write a `store` or `session` setting to the active config file."""
     key = args.key
-    if not _validate_config_key(key):
+    target = _writable_config_path()
+    if not _validate_config_key(key, target):
         return 2
     value = args.value.strip()
     if not value:
-        print(f"error: value for {key!r} must not be empty", file=sys.stderr)
+        expected = "a file path" if key == "store" else "a session name"
+        print(
+            f"error: value for {key!r} in {target} must not be empty (expected {expected})",
+            file=sys.stderr,
+        )
         return 2
 
-    target = _writable_config_path()
     data = _read_config_data(target)
+    if key == "store":
+        _warn_store_parent(value, target)
     data[key] = value
     _write_config_data(target, data)
     print(f"Set {key} to {value} in {target}.")
@@ -2552,6 +2628,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Match the query as a regular expression over note text, ignoring case.",
     )
+    mode.add_argument(
+        "--semantic",
+        action="store_true",
+        help="Rank by TF-IDF cosine similarity over stemmed terms, no model needed.",
+    )
     p.add_argument("--limit", type=int, default=5)
     p.add_argument(
         "--session",
@@ -2619,6 +2700,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--before", default=None, help="Only list notes on or before YYYY-MM-DD.")
     p.add_argument("--tag", default=None)
     p.add_argument("--tags", default=None, help="Only list notes having all of these tags.")
+    p.add_argument(
+        "--tags-any",
+        default=None,
+        help="Only list notes having at least one of these tags.",
+    )
     p.add_argument("--days", type=int, help="Only list notes from the last N days.")
     p.add_argument("--reverse", action="store_true", help="Show the selected notes oldest first.")
     p.add_argument("--json", action="store_true", help="Print the JSON result on one line.")
@@ -2704,6 +2790,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sp.add_argument("--yes", action="store_true", help="Confirm deletion without prompting.")
     sp.set_defaults(func=cmd_sessions_prune)
+
+    sp = sess.add_parser("rename", help="Rename a session on every note in it.")
+    sp.add_argument("old_name", help="Session to rename.")
+    sp.add_argument("new_name", help="New session name.")
+    sp.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Show how many notes would move without changing anything.",
+    )
+    sp.set_defaults(func=cmd_sessions_rename)
 
     p = sub.add_parser("tags", help="List tags and their note counts, or rename a tag.")
     p.add_argument(
@@ -2881,6 +2977,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--yes", action="store_true", help="Confirm deletion with --delete.")
     p.set_defaults(func=cmd_retention)
 
+    p = sub.add_parser("serve", help="Serve the store over local HTTP (token auth).")
+    p.add_argument("--host", default="127.0.0.1", help="Bind host (default 127.0.0.1).")
+    p.add_argument("--port", type=int, default=8765, help="Bind port (default 8765).")
+    p.add_argument(
+        "--token", default=None, help="Bearer token (default: AGENT_MEMORY_TOKEN or generated)."
+    )
+    p.set_defaults(func=cmd_serve)
+
     p = sub.add_parser("mcp", help="Serve the store as an MCP server on stdio.")
     p.set_defaults(func=cmd_mcp)
 
@@ -2995,6 +3099,12 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("backup", help="Copy the store file to a backup.")
     p.add_argument("--out", metavar="FILE", help="Write to FILE instead of a timestamped path.")
     p.add_argument("--force", action="store_true", help="Allow replacing an existing --out file.")
+    p.add_argument(
+        "--keep",
+        type=int,
+        metavar="N",
+        help="After backing up, delete older timestamped backups so only the newest N remain.",
+    )
     p.set_defaults(func=cmd_backup)
 
     p = sub.add_parser("backups", help="List or prune store backups.")
