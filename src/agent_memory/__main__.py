@@ -2172,29 +2172,51 @@ def _write_config_data(path: Path, data: dict) -> None:
             tmp_path.unlink(missing_ok=True)
 
 
-def _validate_config_key(key: str) -> bool:
+def _validate_config_key(key: str, target: Path | None = None) -> bool:
     """True when *key* is a known config key; else print an error."""
     if key in ("store", "session"):
         return True
+    location = f" in {target}" if target is not None else ""
     print(
-        f"error: unknown config key {key!r}; expected 'store' or 'session'",
+        f"error: unknown config key {key!r}{location}; expected 'store' or 'session'",
         file=sys.stderr,
     )
     return False
 
 
+def _warn_store_parent(value: str, target: Path) -> None:
+    """Check the path as it will be read, without creating the store directory."""
+    try:
+        parent = Path(value).expanduser().parent
+        if parent.is_dir():
+            return
+    except (OSError, RuntimeError) as exc:
+        print(f"warning: cannot check store directory for {target}: {exc}", file=sys.stderr)
+        return
+    print(
+        f"warning: store parent {parent} is missing or not a directory (config file {target})",
+        file=sys.stderr,
+    )
+
+
 def cmd_config_set(args) -> int:
     """Write a `store` or `session` setting to the active config file."""
     key = args.key
-    if not _validate_config_key(key):
+    target = _writable_config_path()
+    if not _validate_config_key(key, target):
         return 2
     value = args.value.strip()
     if not value:
-        print(f"error: value for {key!r} must not be empty", file=sys.stderr)
+        expected = "a file path" if key == "store" else "a session name"
+        print(
+            f"error: value for {key!r} in {target} must not be empty (expected {expected})",
+            file=sys.stderr,
+        )
         return 2
 
-    target = _writable_config_path()
     data = _read_config_data(target)
+    if key == "store":
+        _warn_store_parent(value, target)
     data[key] = value
     _write_config_data(target, data)
     print(f"Set {key} to {value} in {target}.")

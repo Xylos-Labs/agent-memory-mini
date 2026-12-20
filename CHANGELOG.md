@@ -12,6 +12,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Page through notes with `agent-memory list --offset N`: it skips the first N selected notes before `--limit` applies, so `--limit` plus `--offset` walks to older pages; it combines with `--reverse`, `--tag`, `--tags`, `--days` and `--json`, an offset past the end prints an empty list and exits 0, and a negative offset fails with exit code 2 (#252).
 - Print recall matches as Markdown with `agent-memory recall "query" --format markdown`, one section per match with timestamp, session, tags and full text; `--out` writes the Markdown to a file, empty results print `No matching notes.` and exit 0, and `--json` cannot be combined with the Markdown format (#248).
 
+### Changed
+
+- `config set` names the config file in validation errors and warns when the store directory is missing without blocking the save (#258).
+
 ## [0.7.0] - 2026-12-20
 
 ### Added

@@ -318,10 +318,48 @@ def test_cli_config_set_writes_global_or_local_and_rejects_unknown_key(tmp_path)
     bad_key = _run_cfg(tmp_path, "config", "set", "unknown", "val")
     assert bad_key.returncode == 2
     assert "unknown config key" in bad_key.stderr
+    assert "store" in bad_key.stderr and "session" in bad_key.stderr
+    assert str(global_cfg) in bad_key.stderr
 
     bad_val = _run_cfg(tmp_path, "config", "set", "session", "   ")
     assert bad_val.returncode == 2
     assert "must not be empty" in bad_val.stderr
+    assert "session" in bad_val.stderr and str(global_cfg) in bad_val.stderr
+    assert json.loads(global_cfg.read_text(encoding="utf-8"))["session"] == "work"
+
+
+def test_cli_config_set_rejects_empty_store_without_creating_config(tmp_path):
+    config = tmp_path / "custom.json"
+    res = _run_cfg(
+        tmp_path, "config", "set", "store", "", extra_env={"AGENT_MEMORY_CONFIG": str(config)}
+    )
+    assert res.returncode == 2
+    assert "store" in res.stderr and "file path" in res.stderr
+    assert str(config) in res.stderr
+    assert not config.exists()
+
+
+def test_cli_config_set_warns_for_missing_store_parent_but_saves(tmp_path):
+    config = tmp_path / "custom.json"
+    store = "new-notes/memory.jsonl"
+    res = _run_cfg(
+        tmp_path, "config", "set", "store", store, extra_env={"AGENT_MEMORY_CONFIG": str(config)}
+    )
+    assert res.returncode == 0, res.stderr
+    assert "warning" in res.stderr and "new-notes" in res.stderr
+    assert str(config) in res.stderr
+    assert str(config) in res.stdout
+    assert json.loads(config.read_text(encoding="utf-8")) == {"store": store}
+    assert not (tmp_path / "new-notes").exists()
+
+
+def test_cli_config_set_checks_expanded_parent_but_keeps_store_spelling(tmp_path):
+    store = "~/memory.jsonl"
+    res = _run_cfg(tmp_path, "config", "set", "store", store)
+    assert res.returncode == 0, res.stderr
+    assert res.stderr == ""
+    config = tmp_path / "home" / ".config" / "agent-memory" / "config.json"
+    assert json.loads(config.read_text(encoding="utf-8")) == {"store": store}
 
 
 def test_cli_config_unset_removes_key_and_show_reflects_it(tmp_path):
