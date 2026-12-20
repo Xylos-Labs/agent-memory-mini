@@ -823,6 +823,7 @@ def cmd_list(args) -> int:
         tag = args.tag.strip().lower()
         records = [r for r in records if tag in {t.lower() for t in r.get("tags", [])}]
     records = summary_mod.filter_by_tags(records, args.tags)
+    records = summary_mod.filter_by_tags_any(records, args.tags_any)
     if args.days is not None:
         records = summary_mod.recent_records(records, args.days)
     records = summary_mod.filter_by_date(records, after, before)
@@ -982,6 +983,33 @@ def cmd_tags(args) -> int:
     elif args.sort == "name":
         counts = dict(sorted(counts.items(), key=lambda item: item[0]))
     _print_json(counts)
+    return 0
+
+
+def cmd_sessions_rename(args) -> int:
+    """Rename a session on every note; mirrors tags rename."""
+    old = (args.old_name or "").strip()
+    new = (args.new_name or "").strip()
+    if not old or not new:
+        print("error: session names must not be empty", file=sys.stderr)
+        return 2
+    if old == new:
+        print(f"Session '{old}' is already named '{new}'; no notes changed.")
+        return 0
+    store_path = _store_path(args)
+    passphrase = _passphrase_for(store_path)
+    changed = store_mod.rename_session(
+        store_path, old, new, passphrase=passphrase, dry_run=args.dry_run
+    )
+    noun = "note" if changed == 1 else "notes"
+    if changed == 0:
+        print(f"No notes in session '{old}'; nothing renamed.")
+        return 0
+    if args.dry_run:
+        print(f"Would rename session '{old}' to '{new}' on {changed} {noun}.")
+        return 0
+    _maybe_commit_store(store_path, f"sessions rename {old} to {new}")
+    print(f"Renamed session '{old}' to '{new}' on {changed} {noun}.")
     return 0
 
 
@@ -2552,6 +2580,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--before", default=None, help="Only list notes on or before YYYY-MM-DD.")
     p.add_argument("--tag", default=None)
     p.add_argument("--tags", default=None, help="Only list notes having all of these tags.")
+    p.add_argument(
+        "--tags-any",
+        default=None,
+        help="Only list notes having at least one of these tags.",
+    )
     p.add_argument("--days", type=int, help="Only list notes from the last N days.")
     p.add_argument("--reverse", action="store_true", help="Show the selected notes oldest first.")
     p.add_argument("--json", action="store_true", help="Print the JSON result on one line.")
@@ -2637,6 +2670,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sp.add_argument("--yes", action="store_true", help="Confirm deletion without prompting.")
     sp.set_defaults(func=cmd_sessions_prune)
+
+    sp = sess.add_parser("rename", help="Rename a session on every note in it.")
+    sp.add_argument("old_name", help="Session to rename.")
+    sp.add_argument("new_name", help="New session name.")
+    sp.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Show how many notes would move without changing anything.",
+    )
+    sp.set_defaults(func=cmd_sessions_rename)
 
     p = sub.add_parser("tags", help="List tags and their note counts, or rename a tag.")
     p.add_argument(

@@ -4146,3 +4146,79 @@ def test_cli_backup_keep_rejects_zero_and_negative_without_writing(tmp_path):
         result = _run(tmp_path, "backup", "--keep", bad)
         assert result.returncode == 2
     assert not list(tmp_path.glob("backup-*.jsonl"))
+
+    
+    def test_cli_sessions_rename_moves_every_note_and_reports_the_count(tmp_path):
+    _run(tmp_path, "remember", "a", "--session", "work")
+    _run(tmp_path, "remember", "b", "--session", "work")
+    _run(tmp_path, "remember", "c", "--session", "home")
+    result = _run(tmp_path, "sessions", "rename", "work", "office")
+    assert result.returncode == 0, result.stderr
+    assert "Renamed session 'work' to 'office' on 2 notes." in result.stdout
+    rows = json.loads(_run(tmp_path, "export", "--format", "json").stdout)
+    assert [(r["text"], r["session"]) for r in rows] == [
+        ("a", "office"),
+        ("b", "office"),
+        ("c", "home"),
+    ]
+
+
+def test_cli_sessions_rename_dry_run_and_missing_session(tmp_path):
+    _run(tmp_path, "remember", "a", "--session", "work")
+    preview = _run(tmp_path, "sessions", "rename", "work", "office", "--dry-run")
+    assert preview.returncode == 0, preview.stderr
+    assert "Would rename session 'work' to 'office' on 1 note." in preview.stdout
+    rows = json.loads(_run(tmp_path, "export", "--format", "json").stdout)
+    assert rows[0]["session"] == "work"
+    missing = _run(tmp_path, "sessions", "rename", "nope", "x")
+    assert missing.returncode == 0
+    assert "No notes in session 'nope'; nothing renamed." in missing.stdout
+    same = _run(tmp_path, "sessions", "rename", "work", "work")
+    assert same.returncode == 0
+    blank = _run(tmp_path, "sessions", "rename", " ", "x")
+    assert blank.returncode == 2
+
+
+def test_cli_list_tags_any_matches_at_least_one_tag(tmp_path):
+    _run(tmp_path, "remember", "fixed login bug", "--tags", "bug,auth")
+    _run(tmp_path, "remember", "login page copy", "--tags", "copy,auth")
+    _run(tmp_path, "remember", "fixed logout bug", "--tags", "bug")
+    _run(tmp_path, "remember", "unrelated note", "--tags", "docs")
+    r = _run(tmp_path, "list", "--tags-any", "bug,copy")
+    assert r.returncode == 0, r.stderr
+    texts = [row["text"] for row in json.loads(r.stdout)]
+    assert sorted(texts) == sorted(["fixed login bug", "login page copy", "fixed logout bug"])
+    # normalization matches --tag / --tags: case-insensitive, trimmed
+    r = _run(tmp_path, "list", "--tags-any", " BUG , Copy ")
+    assert r.returncode == 0, r.stderr
+    assert len(json.loads(r.stdout)) == 3
+    # each note appears once even when it matches several of the requested tags
+    r = _run(tmp_path, "list", "--tags-any", "bug,auth")
+    rows = json.loads(r.stdout)
+    assert len(rows) == len({row["id"] for row in rows})
+
+
+def test_cli_list_tags_and_tags_any_apply_both_filters(tmp_path):
+    _run(tmp_path, "remember", "fixed login bug", "--tags", "bug,auth")
+    _run(tmp_path, "remember", "login page copy", "--tags", "copy,auth")
+    _run(tmp_path, "remember", "fixed logout bug", "--tags", "bug")
+    r = _run(tmp_path, "list", "--tags", "auth", "--tags-any", "bug,copy")
+    assert r.returncode == 0, r.stderr
+    assert sorted(row["text"] for row in json.loads(r.stdout)) == sorted(
+        ["fixed login bug", "login page copy"]
+    )
+    r = _run(tmp_path, "list", "--tags", "bug", "--tags-any", "copy")
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout) == []
+
+
+def test_cli_list_tags_any_combines_with_days_reverse_limit_and_json(tmp_path):
+    _run(tmp_path, "remember", "new note", "--tags", "bug", "--date", "2026-12-10")
+    _run(tmp_path, "remember", "old note", "--tags", "copy", "--date", "2026-11-01")
+    r = _run(tmp_path, "list", "--tags-any", "bug,copy", "--days", "30")
+    assert r.returncode == 0, r.stderr
+    assert [row["text"] for row in json.loads(r.stdout)] == ["new note"]
+    r = _run(tmp_path, "list", "--tags-any", "bug,copy", "--reverse", "--limit", "1", "--json")
+    assert r.returncode == 0, r.stderr
+    rows = json.loads(r.stdout)
+    assert len(rows) == 1 and rows[0]["text"] == "old note"

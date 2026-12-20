@@ -130,6 +130,7 @@ python -m agent_memory recall --regex "bug #[0-9]+"
 # Newest notes, or filtered
 python -m agent_memory list --limit 10
 python -m agent_memory list --tag bug
+python -m agent_memory list --tags-any bug,auth   # notes with at least one of these tags (OR)
 python -m agent_memory list --days 7
 python -m agent_memory list --after 2026-11-01 --before 2026-11-30
 python -m agent_memory list --limit 10 --reverse   # show the last 10 matches in store order, not timestamp order
@@ -139,6 +140,7 @@ python -m agent_memory list --limit 10 --offset 10  # next page: skip the 10 new
 python -m agent_memory sessions
 python -m agent_memory sessions --sort count   # most notes first, ties by name
 python -m agent_memory sessions --sort name    # alphabetical
+python -m agent_memory sessions rename work office   # move every note in one session
 
 # Prune stale sessions: preview first, then confirm with --yes
 # (without --yes nothing is deleted; the config file session is never pruned)

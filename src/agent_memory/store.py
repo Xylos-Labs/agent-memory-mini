@@ -384,6 +384,48 @@ def rename_tag(
     return changed
 
 
+def rename_session(
+    store_path: Path,
+    old_name: str,
+    new_name: str,
+    passphrase: str | None = None,
+    dry_run: bool = False,
+) -> int:
+    """Rename *old_name* to *new_name* on every record. Returns the changed count.
+
+    Unlike tags, session names are not normalised: matching is exact and the
+    new name is stored as given (whitespace stripped). A missing session or a
+    rename to the same name returns 0 without rewriting the file. With
+    *dry_run* the count is returned and nothing is written. Raises ValueError
+    when either name is empty after stripping. An encrypted store keeps its
+    encryption; a missing or wrong passphrase raises before anything is written.
+    """
+    old = (old_name or "").strip()
+    new = (new_name or "").strip()
+    if not old or not new:
+        raise ValueError("session names must not be empty")
+    if old == new:
+        return 0
+
+    def apply(records: list) -> int:
+        changed = 0
+        for record in records:
+            if record.get("session") != old:
+                continue
+            record["session"] = new
+            changed += 1
+        return changed
+
+    if dry_run:
+        return apply(load_all(store_path, passphrase=passphrase))
+    with locking_mod.acquire(store_path):
+        records = load_all(store_path, passphrase=passphrase)
+        changed = apply(records)
+        if changed:
+            _write_all(store_path, records, passphrase=passphrase)
+    return changed
+
+
 def _write_encrypted(store_path: Path, records: list, passphrase: str) -> None:
     """Write *records* as one encryption envelope line."""
     store_path.parent.mkdir(parents=True, exist_ok=True)
