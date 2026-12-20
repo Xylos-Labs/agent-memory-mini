@@ -137,6 +137,7 @@ python -m agent_memory list --limit 10 --offset 10  # next page: skip the 10 new
 python -m agent_memory sessions
 python -m agent_memory sessions --sort count   # most notes first, ties by name
 python -m agent_memory sessions --sort name    # alphabetical
+python -m agent_memory sessions rename work office   # move every note in one session
 
 # Prune stale sessions: preview first, then confirm with --yes
 # (without --yes nothing is deleted; the config file session is never pruned)

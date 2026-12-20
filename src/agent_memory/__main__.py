@@ -984,6 +984,33 @@ def cmd_tags(args) -> int:
     return 0
 
 
+def cmd_sessions_rename(args) -> int:
+    """Rename a session on every note; mirrors tags rename."""
+    old = (args.old_name or "").strip()
+    new = (args.new_name or "").strip()
+    if not old or not new:
+        print("error: session names must not be empty", file=sys.stderr)
+        return 2
+    if old == new:
+        print(f"Session '{old}' is already named '{new}'; no notes changed.")
+        return 0
+    store_path = _store_path(args)
+    passphrase = _passphrase_for(store_path)
+    changed = store_mod.rename_session(
+        store_path, old, new, passphrase=passphrase, dry_run=args.dry_run
+    )
+    noun = "note" if changed == 1 else "notes"
+    if changed == 0:
+        print(f"No notes in session '{old}'; nothing renamed.")
+        return 0
+    if args.dry_run:
+        print(f"Would rename session '{old}' to '{new}' on {changed} {noun}.")
+        return 0
+    _maybe_commit_store(store_path, f"sessions rename {old} to {new}")
+    print(f"Renamed session '{old}' to '{new}' on {changed} {noun}.")
+    return 0
+
+
 def cmd_tags_rename(args) -> int:
     # --session and --sort belong to listing tags; a rename always covers
     # every note in the store, so refuse them instead of ignoring them.
@@ -2621,6 +2648,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sp.add_argument("--yes", action="store_true", help="Confirm deletion without prompting.")
     sp.set_defaults(func=cmd_sessions_prune)
+
+    sp = sess.add_parser("rename", help="Rename a session on every note in it.")
+    sp.add_argument("old_name", help="Session to rename.")
+    sp.add_argument("new_name", help="New session name.")
+    sp.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Show how many notes would move without changing anything.",
+    )
+    sp.set_defaults(func=cmd_sessions_rename)
 
     p = sub.add_parser("tags", help="List tags and their note counts, or rename a tag.")
     p.add_argument(
