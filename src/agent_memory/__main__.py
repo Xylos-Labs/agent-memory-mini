@@ -2130,35 +2130,92 @@ def _print_doctor_summary(checked, valid, errors, warnings) -> None:
     print(summary)
 
 
+def _doctor_issue_list(store_path, issues) -> list[dict]:
+    """Render (line, message) doctor issues as dicts with the note id.
+
+    The id is read back from the store line itself (``None`` when the line
+    is not a JSON object with a string id), so scripts can point at the
+    exact note without parsing the message text.
+    """
+    ids: dict[int, str | None] = {}
+    if issues and store_path.exists():
+        lines = store_path.read_text(encoding="utf-8").splitlines()
+        for lineno, _message in issues:
+            note_id = None
+            if 1 <= lineno <= len(lines):
+                try:
+                    record = json.loads(lines[lineno - 1])
+                except ValueError:
+                    record = None
+                if isinstance(record, dict) and isinstance(record.get("id"), str):
+                    note_id = record["id"]
+            ids[lineno] = note_id
+    return [
+        {"line": lineno, "id": ids.get(lineno), "message": message} for lineno, message in issues
+    ]
+
+
+def _print_doctor_json(store_path, checked, valid, errors, warnings, fix_info=None) -> None:
+    payload = {
+        "checked": checked,
+        "valid": valid,
+        "error_count": len(errors),
+        "warning_count": len(warnings),
+        "errors": _doctor_issue_list(store_path, errors),
+        "warnings": _doctor_issue_list(store_path, warnings),
+    }
+    if fix_info is not None:
+        fixes, remaining, backup_path = fix_info
+        payload["fixed"] = list(fixes)
+        payload["remaining"] = _doctor_issue_list(store_path, remaining)
+        payload["backup"] = str(backup_path) if backup_path is not None else None
+    print(json.dumps(payload, ensure_ascii=False))
+
+
 def cmd_doctor(args) -> int:
+    store_path = _store_path(args)
+    as_json = getattr(args, "json", False)
     if getattr(args, "fix", False):
         try:
-            fixes, remaining, backup_path = store_mod.fix_store(_store_path(args))
+            fixes, remaining, backup_path = store_mod.fix_store(store_path)
         except store_mod.EncryptedStoreError:
             print(
                 "error: doctor --fix cannot fix an encrypted store; decrypt the store first",
                 file=sys.stderr,
             )
             return 2
-        if backup_path is not None:
-            print(f"Backed up to {backup_path}")
-        for fix in fixes:
-            print(f"Fixed {fix}")
-        for lineno, reason in remaining:
-            print(f"Line {lineno}: {reason} (cannot fix safely)")
-        checked, valid, errors, warnings = store_mod.doctor_report(_store_path(args))
-        _print_doctor_summary(checked, valid, errors, warnings)
-        for lineno, warning in warnings:
-            print(f"Warning: line {lineno}: {warning}")
+        checked, valid, errors, warnings = store_mod.doctor_report(store_path)
+        if as_json:
+            _print_doctor_json(
+                store_path,
+                checked,
+                valid,
+                errors,
+                warnings,
+                fix_info=(fixes, remaining, backup_path),
+            )
+        else:
+            if backup_path is not None:
+                print(f"Backed up to {backup_path}")
+            for fix in fixes:
+                print(f"Fixed {fix}")
+            for lineno, reason in remaining:
+                print(f"Line {lineno}: {reason} (cannot fix safely)")
+            _print_doctor_summary(checked, valid, errors, warnings)
+            for lineno, warning in warnings:
+                print(f"Warning: line {lineno}: {warning}")
         # Warnings alone (future-dated or empty-text notes, which --fix
         # deliberately leaves unchanged) keep the exit code at 0.
         return 2 if remaining or errors else 0
-    checked, valid, errors, warnings = store_mod.doctor_report(_store_path(args))
-    _print_doctor_summary(checked, valid, errors, warnings)
-    for lineno, reason in errors:
-        print(f"Line {lineno}: {reason}")
-    for lineno, warning in warnings:
-        print(f"Warning: line {lineno}: {warning}")
+    checked, valid, errors, warnings = store_mod.doctor_report(store_path)
+    if as_json:
+        _print_doctor_json(store_path, checked, valid, errors, warnings)
+    else:
+        _print_doctor_summary(checked, valid, errors, warnings)
+        for lineno, reason in errors:
+            print(f"Line {lineno}: {reason}")
+        for lineno, warning in warnings:
+            print(f"Warning: line {lineno}: {warning}")
     return 2 if errors else 0
 
 
@@ -3039,6 +3096,14 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Fix safe problems (missing trailing newline, duplicate ids,"
         " unparseable timestamps), backing up the store first.",
+    )
+    p.add_argument(
+        "--json",
+        action="store_true",
+        help="Print the report as a single-line JSON object (checked/valid"
+        " totals, error and warning lists with line, note id and message;"
+        " with --fix also what was fixed) for scripts and CI. Exit codes"
+        " are unchanged.",
     )
     p.set_defaults(func=cmd_doctor)
 

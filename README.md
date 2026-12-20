@@ -78,6 +78,11 @@ python -m agent_memory doctor
 # is reported, not changed. Warned notes are left unchanged too
 python -m agent_memory doctor --fix
 
+# Same report as single-line JSON for scripts and CI (totals plus error
+# and warning lists with line, note id and message; with --fix it also
+# reports what was fixed). Exit codes are unchanged
+python -m agent_memory doctor --json
+
 # Save a note
 python -m agent_memory remember "fixed login bug" --tags bug,auth
 # {"id": "a1b2c3d4", "timestamp": "...", "session": "default",

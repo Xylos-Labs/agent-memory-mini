@@ -943,6 +943,102 @@ def test_cli_doctor_clean_store_reports_no_warnings(tmp_path):
     assert "Warning" not in result.stdout
 
 
+def test_cli_doctor_json_clean_store(tmp_path):
+    _run(tmp_path, "remember", "first note")
+    result = _run(tmp_path, "doctor", "--json")
+    assert result.returncode == 0, result.stderr
+    assert len(result.stdout.splitlines()) == 1
+    payload = json.loads(result.stdout)
+    assert payload["checked"] == 1
+    assert payload["valid"] == 1
+    assert payload["error_count"] == 0
+    assert payload["warning_count"] == 0
+    assert payload["errors"] == []
+    assert payload["warnings"] == []
+
+
+def test_cli_doctor_json_missing_store(tmp_path):
+    result = _run(tmp_path, "doctor", "--json")
+    assert result.returncode == 0, result.stderr
+    payload = json.loads(result.stdout)
+    assert payload["checked"] == 0
+    assert payload["valid"] == 0
+    assert payload["errors"] == []
+    assert payload["warnings"] == []
+
+
+def test_cli_doctor_json_errors_and_warnings_carry_line_id_message(tmp_path):
+    store = tmp_path / "memory.jsonl"
+    store.write_text(
+        '{"id": "aaaa0001", "text": "future note", '
+        '"timestamp": "2999-01-01T00:00:00+00:00"}\n'
+        "not json at all\n"
+        '{"id": "aaaa0002"}\n',
+        encoding="utf-8",
+    )
+    result = _run(tmp_path, "doctor", "--json")
+    assert result.returncode == 2
+    assert len(result.stdout.splitlines()) == 1
+    payload = json.loads(result.stdout)
+    assert payload["checked"] == 3
+    assert payload["valid"] == 1
+    assert payload["error_count"] == 2
+    assert payload["warning_count"] == 1
+    assert payload["errors"] == [
+        {"line": 2, "id": None, "message": "not valid JSON"},
+        {"line": 3, "id": "aaaa0002", "message": "missing text"},
+    ]
+    assert payload["warnings"] == [
+        {
+            "line": 1,
+            "id": "aaaa0001",
+            "message": "note aaaa0001 is future-dated (timestamp 2999-01-01T00:00:00+00:00)",
+        }
+    ]
+
+
+def test_cli_doctor_json_warnings_only_exits_zero(tmp_path):
+    store = tmp_path / "memory.jsonl"
+    _write_cli_records(store, [{"id": "aaaa0001", "text": ""}])
+    result = _run(tmp_path, "doctor", "--json")
+    assert result.returncode == 0, result.stderr
+    payload = json.loads(result.stdout)
+    assert payload["error_count"] == 0
+    assert payload["warnings"] == [
+        {"line": 1, "id": "aaaa0001", "message": "note aaaa0001 has empty text"}
+    ]
+
+
+def test_cli_doctor_json_with_fix_reports_what_was_fixed(tmp_path):
+    store = tmp_path / "memory.jsonl"
+    _write_cli_records(
+        store,
+        [{"id": "aaaa0001", "text": "clean note"}],
+        trailing_newline=False,
+    )
+    result = _run(tmp_path, "doctor", "--fix", "--json")
+    assert result.returncode == 0, result.stderr
+    assert len(result.stdout.splitlines()) == 1
+    payload = json.loads(result.stdout)
+    assert payload["fixed"] == ["missing trailing newline"]
+    assert payload["remaining"] == []
+    assert payload["backup"] is not None
+    assert payload["checked"] == 1
+    assert payload["error_count"] == 0
+    assert store.read_text(encoding="utf-8").endswith("\n")
+
+
+def test_cli_doctor_json_with_fix_unfixable_exits_two(tmp_path):
+    store = tmp_path / "memory.jsonl"
+    store.write_text("not json at all\n", encoding="utf-8")
+    result = _run(tmp_path, "doctor", "--fix", "--json")
+    assert result.returncode == 2
+    payload = json.loads(result.stdout)
+    assert payload["fixed"] == []
+    assert payload["remaining"] == [{"line": 1, "id": None, "message": "not valid JSON"}]
+    assert payload["error_count"] == 1
+
+
 def test_cli_doctor_fix_warns_but_changes_nothing_and_exits_zero(tmp_path):
     store = tmp_path / "memory.jsonl"
     before = _write_cli_records(

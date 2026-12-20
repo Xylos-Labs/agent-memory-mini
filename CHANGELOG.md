@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Print the doctor report as single-line JSON with `agent-memory doctor --json`: checked/valid totals plus error and warning lists carrying line, note id and message, for scripts and CI; it combines with `--fix` (reporting what was fixed, what remains and the backup path), exit codes match plain mode, and plain output is unchanged (#255).
 - Serve the store over local HTTP with `agent-memory serve`: stdlib server bound to 127.0.0.1:8765 by default (`--host`, `--port`), bearer token auth on every endpoint except `/health` (`--token`, `AGENT_MEMORY_TOKEN`, or generated and printed at startup), JSON endpoints `POST /remember`, `GET /recall` (with `semantic=true`), `/search`, `/list` and `/count` reusing the Python API, a warning on non-localhost binds, and clean Ctrl-C shutdown (#277).
 
 - Rank recall by meaning with `agent-memory recall --semantic "query"`: TF-IDF cosine similarity over stemmed note terms (deploying, deployment and deployed all match), computed locally from the filtered store with no embeddings and no model download, so a note covering every query concept outranks one repeating a single keyword; it combines with `--session`, `--tag`, `--days`, `--limit`, `--sort` and the output formats, an empty query lists newest first, and default keyword recall is unchanged.
