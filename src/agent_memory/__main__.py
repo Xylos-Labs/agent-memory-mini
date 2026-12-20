@@ -822,6 +822,7 @@ def cmd_list(args) -> int:
         tag = args.tag.strip().lower()
         records = [r for r in records if tag in {t.lower() for t in r.get("tags", [])}]
     records = summary_mod.filter_by_tags(records, args.tags)
+    records = summary_mod.filter_by_tags_any(records, args.tags_any)
     if args.days is not None:
         records = summary_mod.recent_records(records, args.days)
     records = summary_mod.filter_by_date(records, after, before)
@@ -2563,6 +2564,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--before", default=None, help="Only list notes on or before YYYY-MM-DD.")
     p.add_argument("--tag", default=None)
     p.add_argument("--tags", default=None, help="Only list notes having all of these tags.")
+    p.add_argument(
+        "--tags-any",
+        default=None,
+        help="Only list notes having at least one of these tags.",
+    )
     p.add_argument("--days", type=int, help="Only list notes from the last N days.")
     p.add_argument("--reverse", action="store_true", help="Show the selected notes oldest first.")
     p.add_argument("--json", action="store_true", help="Print the JSON result on one line.")

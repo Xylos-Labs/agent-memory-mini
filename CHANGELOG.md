@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - Rename a session across every note with `agent-memory sessions rename <old> <new>`; `--dry-run` previews the count, a missing session or the same name exits 0 without changes, and the config session name is not rewritten (#254).
+- Filter notes by any of several tags with `agent-memory list --tags-any a,b` (OR, case-insensitive, trimmed); each matching note appears once, it combines with `--tags` and with `--limit`, `--days`, `--reverse` and `--json` (#251).
 - Limit the session and tag breakdowns with `stats --top N`. The new `other` object reports the omitted counts when the limit is used. Totals and daily counts stay unchanged (#262).
 - Page through notes with `agent-memory list --offset N`: it skips the first N selected notes before `--limit` applies, so `--limit` plus `--offset` walks to older pages; it combines with `--reverse`, `--tag`, `--tags`, `--days` and `--json`, an offset past the end prints an empty list and exits 0, and a negative offset fails with exit code 2 (#252).
 - Print recall matches as Markdown with `agent-memory recall "query" --format markdown`, one section per match with timestamp, session, tags and full text; `--out` writes the Markdown to a file, empty results print `No matching notes.` and exit 0, and `--json` cannot be combined with the Markdown format (#248).

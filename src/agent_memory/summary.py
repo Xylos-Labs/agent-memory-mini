@@ -38,6 +38,14 @@ def filter_by_tags(records: list, tags_arg) -> list:
     return [r for r in records if wanted <= {t.lower() for t in r.get("tags", [])}]
 
 
+def filter_by_tags_any(records: list, tags_arg) -> list:
+    """Keep only records having at least one of the listed tags (case-insensitive)."""
+    wanted = {t.strip().lower() for t in (tags_arg or "").split(",") if t.strip()}
+    if not wanted:
+        return records
+    return [r for r in records if wanted & {t.lower() for t in r.get("tags", [])}]
+
+
 def recent_records(records: list, days: int) -> list:
     now = datetime.now(timezone.utc)
     cutoff = now - timedelta(days=days) if days else None

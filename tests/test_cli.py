@@ -4155,3 +4155,46 @@ def test_cli_sessions_rename_dry_run_and_missing_session(tmp_path):
     assert same.returncode == 0
     blank = _run(tmp_path, "sessions", "rename", " ", "x")
     assert blank.returncode == 2
+def test_cli_list_tags_any_matches_at_least_one_tag(tmp_path):
+    _run(tmp_path, "remember", "fixed login bug", "--tags", "bug,auth")
+    _run(tmp_path, "remember", "login page copy", "--tags", "copy,auth")
+    _run(tmp_path, "remember", "fixed logout bug", "--tags", "bug")
+    _run(tmp_path, "remember", "unrelated note", "--tags", "docs")
+    r = _run(tmp_path, "list", "--tags-any", "bug,copy")
+    assert r.returncode == 0, r.stderr
+    texts = [row["text"] for row in json.loads(r.stdout)]
+    assert sorted(texts) == sorted(["fixed login bug", "login page copy", "fixed logout bug"])
+    # normalization matches --tag / --tags: case-insensitive, trimmed
+    r = _run(tmp_path, "list", "--tags-any", " BUG , Copy ")
+    assert r.returncode == 0, r.stderr
+    assert len(json.loads(r.stdout)) == 3
+    # each note appears once even when it matches several of the requested tags
+    r = _run(tmp_path, "list", "--tags-any", "bug,auth")
+    rows = json.loads(r.stdout)
+    assert len(rows) == len({row["id"] for row in rows})
+
+
+def test_cli_list_tags_and_tags_any_apply_both_filters(tmp_path):
+    _run(tmp_path, "remember", "fixed login bug", "--tags", "bug,auth")
+    _run(tmp_path, "remember", "login page copy", "--tags", "copy,auth")
+    _run(tmp_path, "remember", "fixed logout bug", "--tags", "bug")
+    r = _run(tmp_path, "list", "--tags", "auth", "--tags-any", "bug,copy")
+    assert r.returncode == 0, r.stderr
+    assert sorted(row["text"] for row in json.loads(r.stdout)) == sorted(
+        ["fixed login bug", "login page copy"]
+    )
+    r = _run(tmp_path, "list", "--tags", "bug", "--tags-any", "copy")
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout) == []
+
+
+def test_cli_list_tags_any_combines_with_days_reverse_limit_and_json(tmp_path):
+    _run(tmp_path, "remember", "new note", "--tags", "bug", "--date", "2026-12-10")
+    _run(tmp_path, "remember", "old note", "--tags", "copy", "--date", "2026-11-01")
+    r = _run(tmp_path, "list", "--tags-any", "bug,copy", "--days", "30")
+    assert r.returncode == 0, r.stderr
+    assert [row["text"] for row in json.loads(r.stdout)] == ["new note"]
+    r = _run(tmp_path, "list", "--tags-any", "bug,copy", "--reverse", "--limit", "1", "--json")
+    assert r.returncode == 0, r.stderr
+    rows = json.loads(r.stdout)
+    assert len(rows) == 1 and rows[0]["text"] == "old note"
