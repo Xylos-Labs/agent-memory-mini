@@ -51,6 +51,7 @@ Override with --store PATH, AGENT_MEMORY_STORE, or a workspace (see below).
 """
 
 import argparse
+import contextlib
 import csv
 import getpass
 import io
@@ -1917,6 +1918,10 @@ def cmd_tui(args) -> int:
 
 def cmd_backup(args) -> int:
     store_path = _store_path(args)
+    keep = getattr(args, "keep", None)
+    if keep is not None and keep < 1:
+        print("error: --keep must be a positive integer", file=sys.stderr)
+        return 2
     if args.out is None:
         try:
             dest = store_mod.backup(store_path)
@@ -1933,6 +1938,17 @@ def cmd_backup(args) -> int:
             print(f"error: cannot back up to {args.out}: {exc}", file=sys.stderr)
             return 2
     print(f"Backed up to {dest}")
+    if keep is not None:
+        # Only timestamped backups beside the store are candidates; --out files are not touched.
+        backups = store_mod.list_backups(store_path)
+        pruned = backups[keep:]
+        for path in pruned:
+            with contextlib.suppress(FileNotFoundError):
+                path.unlink()
+        if pruned:
+            print(f"Pruned {len(pruned)} old backup{'s' if len(pruned) != 1 else ''}:")
+            for path in pruned:
+                print(f"  {path.name}")
     return 0
 
 
@@ -2906,6 +2922,12 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("backup", help="Copy the store file to a backup.")
     p.add_argument("--out", metavar="FILE", help="Write to FILE instead of a timestamped path.")
     p.add_argument("--force", action="store_true", help="Allow replacing an existing --out file.")
+    p.add_argument(
+        "--keep",
+        type=int,
+        metavar="N",
+        help="After backing up, delete older timestamped backups so only the newest N remain.",
+    )
     p.set_defaults(func=cmd_backup)
 
     p = sub.add_parser("backups", help="List or prune store backups.")

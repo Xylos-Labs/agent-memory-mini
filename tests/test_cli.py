@@ -4124,3 +4124,25 @@ def test_resolve_explain_insufficient_evidence(tmp_path, notes, skipped):
         "Insufficient evidence: no applicable notes.",
         *skipped,
     ]
+
+
+def test_cli_backup_keep_prunes_older_timestamped_backups(tmp_path):
+    assert _run(tmp_path, "remember", "keep this note").returncode == 0
+    for _ in range(4):
+        assert _run(tmp_path, "backup").returncode == 0
+    other = tmp_path / "notes.txt"
+    other.write_text("unrelated", encoding="utf-8")
+    result = _run(tmp_path, "backup", "--keep", "2")
+    assert result.returncode == 0, result.stderr
+    assert "Pruned 3 old backups" in result.stdout
+    left = sorted(p.name for p in tmp_path.glob("backup-*.jsonl"))
+    assert len(left) == 2
+    assert other.exists(), "only timestamped backups are pruned"
+
+
+def test_cli_backup_keep_rejects_zero_and_negative_without_writing(tmp_path):
+    assert _run(tmp_path, "remember", "keep this note").returncode == 0
+    for bad in ("0", "-1"):
+        result = _run(tmp_path, "backup", "--keep", bad)
+        assert result.returncode == 2
+    assert not list(tmp_path.glob("backup-*.jsonl"))
