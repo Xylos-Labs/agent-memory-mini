@@ -61,7 +61,7 @@ import re
 import sys
 import tempfile
 import time
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from . import __version__
@@ -334,6 +334,30 @@ def _parse_moment(value: str, flag: str) -> str | None:
     return moment.isoformat()
 
 
+def _parse_expires(value: str) -> str | None:
+    """Parse a relative expiry like ``12h``, ``7d`` or ``2w``.
+
+    Returns the ISO 8601 moment that far from now (UTC), or None after
+    printing an error.
+    """
+    match = re.fullmatch(r"([0-9]+)([hdw])", value)
+    amount = int(match[1]) if match else 0
+    if match is None or amount < 1:
+        print(
+            "error: --expires must be a positive whole number followed by "
+            f"h, d or w (e.g. 12h, 7d, 2w), got {value!r}",
+            file=sys.stderr,
+        )
+        return None
+    unit = {"h": "hours", "d": "days", "w": "weeks"}[match[2]]
+    delta = timedelta(**{unit: amount})
+    try:
+        return (datetime.now(timezone.utc) + delta).isoformat()
+    except OverflowError:
+        print(f"error: --expires is too far in the future, got {value!r}", file=sys.stderr)
+        return None
+
+
 def _format_age(stamp: str) -> str:
     """Human age of an ISO 8601 timestamp, e.g. "just now" or "2 hours ago"."""
     try:
@@ -434,8 +458,15 @@ def cmd_remember(args) -> int:
         effective_from = _parse_moment(args.effective_from, "--effective-from")
         if effective_from is None:
             return 2
+    if args.expires is not None and args.valid_until:
+        print("error: --expires cannot be used with --valid-until", file=sys.stderr)
+        return 2
     if args.valid_until:
         valid_until = _parse_moment(args.valid_until, "--valid-until")
+        if valid_until is None:
+            return 2
+    if args.expires is not None:
+        valid_until = _parse_expires(args.expires)
         if valid_until is None:
             return 2
     supersedes = None
@@ -2497,6 +2528,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--valid-until",
         default=None,
         help="When the decision stops applying, ISO 8601 datetime or date.",
+    )
+    p.add_argument(
+        "--expires",
+        default=None,
+        metavar="12h|7d|2w",
+        help="Expire the note after a relative span from now (hours, days or "
+        "weeks, e.g. 12h, 7d, 2w); sets valid_until. Works on plain notes "
+        "too, and cannot be combined with --valid-until.",
     )
     p.add_argument(
         "--supersedes", default=None, help="ID or unique prefix of the note this decision replaces."

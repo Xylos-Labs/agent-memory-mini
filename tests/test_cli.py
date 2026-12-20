@@ -3251,6 +3251,71 @@ def test_cli_remember_decision_flags_need_policy_key(tmp_path):
     assert "need --policy-key" in result.stderr
 
 
+@pytest.mark.parametrize(
+    ("expires", "span"),
+    [("12h", timedelta(hours=12)), ("7d", timedelta(days=7)), ("2w", timedelta(weeks=2))],
+)
+def test_cli_remember_expires_plain_note(tmp_path, expires, span):
+    before = datetime.now(timezone.utc)
+    result = _run(tmp_path, "remember", "short-lived note", "--expires", expires)
+    after = datetime.now(timezone.utc)
+    assert result.returncode == 0, result.stderr
+    record = json.loads(result.stdout)
+    assert "policy_key" not in record
+    valid_until = datetime.fromisoformat(record["valid_until"])
+    assert before + span <= valid_until <= after + span
+
+
+def test_cli_remember_expires_decision_note_and_resolve(tmp_path):
+    result = _run(
+        tmp_path,
+        "remember",
+        "3",
+        "--policy-key",
+        "login.rate_limit",
+        "--expires",
+        "1h",
+    )
+    assert result.returncode == 0, result.stderr
+    record = json.loads(result.stdout)
+    assert record["policy_key"] == "login.rate_limit"
+    assert record["valid_until"] > record["recorded_at"]
+
+    result = _run(tmp_path, "resolve", "login.rate_limit")
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["status"] == "resolved"
+
+    far_future = (datetime.now(timezone.utc) + timedelta(days=30)).date().isoformat()
+    result = _run(tmp_path, "resolve", "login.rate_limit", "--at", far_future)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["status"] == "insufficient_evidence"
+
+
+@pytest.mark.parametrize("expires", ["7", "d7", "0d", "-3d", "7m", ""])
+def test_cli_remember_expires_invalid_fails(tmp_path, expires):
+    result = _run(tmp_path, "remember", "note", f"--expires={expires}")
+    assert result.returncode == 2
+    assert "--expires must be a positive whole number" in result.stderr
+    assert not (tmp_path / "memory.jsonl").exists()
+
+
+def test_cli_remember_expires_and_valid_until_conflict(tmp_path):
+    result = _run(
+        tmp_path,
+        "remember",
+        "note",
+        "--policy-key",
+        "login.rate_limit",
+        "--expires",
+        "7d",
+        "--valid-until",
+        "2026-12-31",
+    )
+    assert result.returncode == 2
+    assert "--expires cannot be used with --valid-until" in result.stderr
+    assert not (tmp_path / "memory.jsonl").exists()
+
+
 def test_cli_remember_bad_effective_from_fails(tmp_path):
     result = _run(
         tmp_path,
