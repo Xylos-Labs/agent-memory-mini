@@ -705,6 +705,9 @@ def cmd_recall(args) -> int:
     if args.days is not None:
         records = summary_mod.recent_records(records, args.days)
     records = summary_mod.filter_by_date(records, after, before)
+    if args.json and args.format == "markdown":
+        print("error: --json cannot be combined with --format markdown", file=sys.stderr)
+        return 2
     try:
         results = search_mod.recall(
             records,
@@ -718,7 +721,41 @@ def cmd_recall(args) -> int:
     except re.error as exc:
         print(f"error: invalid regex {args.query!r}: {exc}", file=sys.stderr)
         return 2
+    if args.format == "markdown":
+        return _print_recall_markdown(results, out=args.out)
     return _print_json_out(results, single_line=args.json, out=args.out)
+
+
+def _render_recall_markdown(results: list) -> str:
+    """Render recall matches as Markdown sections, like export --format markdown."""
+    if not results:
+        return "No matching notes.\n"
+    lines: list[str] = []
+    for record in results:
+        tags = ", ".join(record.get("tags", [])) or "none"
+        lines.append(f"## Note {record.get('id', '')}")
+        lines.append("")
+        lines.append(f"- Timestamp: {record.get('timestamp', '')}")
+        lines.append(f"- Session: {record.get('session', '')}")
+        lines.append(f"- Tags: {tags}")
+        lines.append("")
+        lines.append(f"{record.get('text', '')}")
+        lines.append("")
+    return "\n".join(lines) + "\n"
+
+
+def _print_recall_markdown(results: list, out: str | None = None) -> int:
+    text = _render_recall_markdown(results)
+    if out is not None:
+        try:
+            target = Path(out)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
+        except OSError as exc:
+            print(f"error: cannot write {out}: {exc}", file=sys.stderr)
+            return 2
+    sys.stdout.write(text)
+    return 0
 
 
 def cmd_search(args) -> int:
@@ -2444,11 +2481,17 @@ def build_parser() -> argparse.ArgumentParser:
         default="score",
         help="Order by BM25 relevance score (default; 'relevance' is an alias) or recency.",
     )
+    p.add_argument(
+        "--format",
+        choices=("json", "markdown"),
+        default="json",
+        help="Output format: json (default) or markdown.",
+    )
     p.add_argument("--json", action="store_true", help="Print the JSON result on one line.")
     p.add_argument(
         "--out",
         default=None,
-        help="Also write the printed JSON to this file (parent directories are created).",
+        help="Also write the printed output to this file (parent directories are created).",
     )
     p.set_defaults(func=cmd_recall)
 
