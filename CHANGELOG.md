@@ -9,11 +9,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - Self-hosted Docker deployment: a `Dockerfile` (python slim, non-root user, `/data` volume for the store, `/health` healthcheck, `agent-memory serve` on port 8765 with the token from `AGENT_MEMORY_TOKEN`) and a `docker-compose.yml` binding the port to `127.0.0.1` on the host, plus a README section with the security warning to set a real token and use a TLS reverse proxy before any public exposure.
+- Search note text by pattern with `agent-memory search --regex "TODO|FIXME"`: the query is a case-insensitive regular expression over note text only, ranked by match count then newest stored first; the existing session, tag, date, limit and `--json` filters keep working, an invalid pattern fails with exit code 2, and plain `search` is unchanged (#257).
 
 ### Changed
 
 - Git sync conflict handling: when both sides diverged, notes merge by id as a union and the same note edited on both sides now resolves to the newest version (`updated_at`, stamped by `edit`, falling back to `recorded_at` then `timestamp`; a tie keeps the local version) instead of aborting the sync - the resolved ids are named in the sync summary and the older version stays in git history. A note deleted on one side but edited on the other is kept in its edited form. `sync --status` also reports the last fetch time (`last_fetch` in `--json`), and fetch/push failures name the likely cause (authentication, missing remote repository, or network) with the fix to try.
-
 
 ## [0.8.0] - 2026-12-21
 

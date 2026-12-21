@@ -1718,6 +1718,25 @@ def test_cli_search_ranks_best_text_match_first(tmp_path):
     ]
 
 
+def test_cli_search_regex_ranks_by_match_count(tmp_path):
+    _run(tmp_path, "remember", "todo: fix the login flow", "--tags", "bug")
+    _run(tmp_path, "remember", "FIXME and TODO both listed", "--tags", "bug")
+    _run(tmp_path, "remember", "database migration", "--tags", "db")
+    r = _run(tmp_path, "search", "TODO|FIXME", "--regex", "--tag", "bug", "--json")
+    assert r.returncode == 0, r.stderr
+    assert [row["text"] for row in json.loads(r.stdout)] == [
+        "FIXME and TODO both listed",
+        "todo: fix the login flow",
+    ]
+
+
+def test_cli_search_regex_invalid_pattern_exits_two(tmp_path):
+    _run(tmp_path, "remember", "login bug")
+    r = _run(tmp_path, "search", "[unclosed", "--regex")
+    assert r.returncode == 2
+    assert "invalid regex" in r.stderr
+
+
 def test_cli_search_json_prints_single_line(tmp_path):
     best = _run(tmp_path, "remember", "fixed login bug", "--tags", "bug,auth")
     latest = _run(tmp_path, "remember", "login page")

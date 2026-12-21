@@ -419,7 +419,7 @@ def recall(
     return [r for _, _, _, r in scored[:limit]]
 
 
-def search_text(records: list, query: str, limit: int = 10) -> list:
+def search_text(records: list, query: str, limit: int = 10, regex: bool = False) -> list:
     """Return up to `limit` records whose text matches *query*, best first.
 
     Matching is a case-insensitive substring search over note text only;
@@ -432,9 +432,25 @@ def search_text(records: list, query: str, limit: int = 10) -> list:
     3. more total occurrences of the query words;
     4. newest stored first, so ties break the same way as `recall`.
 
+    With `regex=True` the query is a regular expression searched over
+    note text only, ignoring case (tags still never match), ranked by
+    match count, then newest stored first. An invalid pattern raises
+    `re.error`; callers turn that into a user-facing error.
+
     A blank query matches nothing and returns an empty list; the CLI
     rejects a blank query before calling this.
     """
+    if regex:
+        if not query.strip():
+            return []
+        pattern = compile_regex(query)
+        regex_scored: list[tuple[tuple[int, int], dict]] = []
+        for i, record in enumerate(records):
+            count = sum(1 for match in pattern.finditer(record.get("text") or "") if match.group())
+            if count:
+                regex_scored.append(((count, i), record))
+        regex_scored.sort(key=lambda item: item[0], reverse=True)
+        return [record for _score, record in regex_scored[:limit]]
     terms = list(dict.fromkeys(query.casefold().split()))
     if not terms:
         return []

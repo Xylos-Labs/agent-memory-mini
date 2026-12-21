@@ -822,7 +822,11 @@ def cmd_search(args) -> int:
     if args.days is not None:
         records = summary_mod.recent_records(records, args.days)
     records = summary_mod.filter_by_date(records, after, before)
-    results = search_mod.search_text(records, args.query, limit=args.limit)
+    try:
+        results = search_mod.search_text(records, args.query, limit=args.limit, regex=args.regex)
+    except re.error as exc:
+        print(f"error: invalid regex {args.query!r}: {exc}", file=sys.stderr)
+        return 2
     if not results and not args.json:
         print(f"No notes found matching {args.query!r}.")
         return 0
@@ -2788,6 +2792,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--after", default=None, help="Only search notes on or after YYYY-MM-DD.")
     p.add_argument("--before", default=None, help="Only search notes on or before YYYY-MM-DD.")
+    p.add_argument(
+        "--regex",
+        action="store_true",
+        help="Treat the query as a regular expression over note text, ignoring case.",
+    )
     p.add_argument("--json", action="store_true", help="Print the JSON result on one line.")
     p.set_defaults(func=cmd_search)
 
