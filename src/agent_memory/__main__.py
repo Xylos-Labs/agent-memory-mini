@@ -2191,6 +2191,8 @@ def cmd_tui(args) -> int:
 
 def cmd_backup(args) -> int:
     store_path = _store_path(args)
+    if getattr(args, "verify", False):
+        return _verify_backup(store_path, args)
     keep = getattr(args, "keep", None)
     if keep is not None and keep < 1:
         print("error: --keep must be a positive integer", file=sys.stderr)
@@ -2222,6 +2224,42 @@ def cmd_backup(args) -> int:
             print(f"Pruned {len(pruned)} old backup{'s' if len(pruned) != 1 else ''}:")
             for path in pruned:
                 print(f"  {path.name}")
+    return 0
+
+
+def _verify_backup(store_path: Path, args) -> int:
+    """Verify a backup's integrity without restoring or modifying anything.
+
+    With --out, that file is checked; otherwise the newest timestamped
+    backup beside the store. Exit 0 when valid, 2 when missing/corrupt.
+    """
+    if args.force or getattr(args, "keep", None) is not None:
+        print("error: --verify cannot be combined with --force or --keep", file=sys.stderr)
+        return 2
+    if args.out is not None:
+        backup_path = Path(args.out)
+    else:
+        backups = store_mod.list_backups(store_path)
+        if not backups:
+            print(f"error: no backups found beside {store_path}", file=sys.stderr)
+            return 2
+        backup_path = backups[0]
+    try:
+        passphrase = _passphrase_for(backup_path) if backup_path.is_file() else None
+        count = store_mod.verify_backup(backup_path, passphrase=passphrase)
+    except FileNotFoundError:
+        print(f"error: backup file not found: {backup_path}", file=sys.stderr)
+        return 2
+    except (store_mod.EncryptedStoreError, crypto_mod.DecryptionError):
+        raise
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except OSError as exc:
+        print(f"error: cannot read {backup_path}: {exc}", file=sys.stderr)
+        return 2
+    noun = "note" if count == 1 else "notes"
+    print(f"Backup OK: {backup_path} ({count} {noun})")
     return 0
 
 
@@ -3279,6 +3317,12 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("backup", help="Copy the store file to a backup.")
     p.add_argument("--out", metavar="FILE", help="Write to FILE instead of a timestamped path.")
     p.add_argument("--force", action="store_true", help="Allow replacing an existing --out file.")
+    p.add_argument(
+        "--verify",
+        action="store_true",
+        help="Check a backup's integrity without restoring it: the --out file, "
+        "or the newest timestamped backup beside the store.",
+    )
     p.add_argument(
         "--keep",
         type=int,

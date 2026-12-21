@@ -416,6 +416,49 @@ def test_cli_backup_missing_store_fails(tmp_path):
     assert list(tmp_path.glob("backup-*.jsonl")) == []
 
 
+def test_cli_backup_verify_newest_and_out_file(tmp_path):
+    assert _run(tmp_path, "remember", "keep this note").returncode == 0
+    made = _run(tmp_path, "backup")
+    assert made.returncode == 0, made.stderr
+    backup_path = Path(made.stdout.strip().removeprefix("Backed up to "))
+    store_before = (tmp_path / "memory.jsonl").read_bytes()
+
+    result = _run(tmp_path, "backup", "--verify")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == f"Backup OK: {backup_path} (1 note)"
+
+    result = _run(tmp_path, "backup", "--verify", "--out", str(backup_path))
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "memory.jsonl").read_bytes() == store_before
+
+
+def test_cli_backup_verify_detects_corrupt_archive(tmp_path):
+    assert _run(tmp_path, "remember", "keep this note").returncode == 0
+    corrupt = tmp_path / "backup-2026-01-01T000000.jsonl"
+    corrupt.write_text('{"text": "ok"}\nnot json at all\n', encoding="utf-8")
+    store_before = (tmp_path / "memory.jsonl").read_bytes()
+
+    result = _run(tmp_path, "backup", "--verify", "--out", str(corrupt))
+
+    assert result.returncode == 2
+    assert "corrupt" in result.stderr
+    assert (tmp_path / "memory.jsonl").read_bytes() == store_before
+
+
+def test_cli_backup_verify_missing_and_conflicting_flags(tmp_path):
+    result = _run(tmp_path, "backup", "--verify")
+    assert result.returncode == 2
+    assert "no backups found" in result.stderr
+
+    result = _run(tmp_path, "backup", "--verify", "--out", str(tmp_path / "nope.jsonl"))
+    assert result.returncode == 2
+    assert "not found" in result.stderr
+
+    result = _run(tmp_path, "backup", "--verify", "--keep", "2")
+    assert result.returncode == 2
+    assert "--verify" in result.stderr
+
+
 def test_cli_backups_lists_newest_first_with_dates_and_sizes(tmp_path):
     store = tmp_path / "memory.jsonl"
     saved = _run(tmp_path, "remember", "keep this note")

@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Check a backup's integrity without restoring it with `agent-memory backup --verify` (the newest timestamped backup beside the store, or a chosen file with `--out FILE`): prints the note count and exits 0 when valid, exits 2 for a missing or corrupt archive, and never modifies the store or the backup (#300).
+
 ## [0.9.0] - 2026-12-21
 
 ### Added

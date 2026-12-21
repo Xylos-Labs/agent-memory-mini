@@ -720,6 +720,19 @@ def _check_restore_target(store_path: Path, backup_path: Path, backup_encrypted:
         )
 
 
+def verify_backup(backup_path: Path, passphrase: str | None = None) -> int:
+    """Check a backup file's integrity without restoring it.
+
+    Returns how many notes the backup holds. Raises the same errors
+    as _read_backup (missing, encrypted without a passphrase, wrong
+    passphrase, or corrupt contents). Unlike validate_backup this
+    does not compare the backup against a target store, so a valid
+    archive verifies even when restoring it would be refused.
+    """
+    _contents, count, _encrypted = _read_backup(backup_path, passphrase)
+    return count
+
+
 def validate_backup(store_path: Path, backup_path: Path, passphrase: str | None = None) -> int:
     """Check that *backup_path* can be restored onto *store_path*.
 

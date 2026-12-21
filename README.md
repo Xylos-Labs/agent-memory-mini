@@ -50,6 +50,11 @@ python -m agent_memory backup --keep 5
 python -m agent_memory backup --out snapshots/memory.jsonl
 python -m agent_memory backup --out snapshots/memory.jsonl --force
 
+# Verify a backup's integrity without restoring it (exit 0 valid, 2 corrupt):
+# the newest timestamped backup, or a chosen file with --out
+python -m agent_memory backup --verify
+python -m agent_memory backup --verify --out snapshots/memory.jsonl
+
 # List backups by modification time, newest first, with UTC dates and sizes
 python -m agent_memory backups
 
