@@ -2883,6 +2883,25 @@ def test_cli_tags_empty_store(empty_store_dir):
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == {}
 
+    compact_empty = _run(empty_store_dir, "tags", "--json")
+    assert compact_empty.returncode == 0, compact_empty.stderr
+    assert compact_empty.stdout.strip() == "{}"
+
+
+def test_cli_tags_json_prints_single_line_json(tmp_path):
+    _run(tmp_path, "remember", "fixed login bug", "--tags", "bug,auth", "--session", "work")
+    _run(tmp_path, "remember", "login page copy", "--tags", "copy,auth", "--session", "work")
+
+    pretty = _run(tmp_path, "tags", "--session", "work", "--sort", "count")
+    compact = _run(tmp_path, "tags", "--session", "work", "--sort", "count", "--json")
+    assert pretty.returncode == 0, pretty.stderr
+    assert compact.returncode == 0, compact.stderr
+    assert len(pretty.stdout.splitlines()) > 1
+    assert len(compact.stdout.splitlines()) == 1
+    assert (
+        json.loads(compact.stdout) == json.loads(pretty.stdout) == {"auth": 2, "bug": 1, "copy": 1}
+    )
+
 
 def test_cli_tags_session_filter(tmp_path):
     _run(tmp_path, "remember", "fixed login bug", "--tags", "bug,auth", "--session", "work")

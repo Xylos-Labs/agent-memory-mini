@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - Memory graph v1: link notes with `remember --link <note-id>` (repeatable, stored as a `links` list), walk neighbours with `agent-memory graph <note-id> [--depth N]`, and expand recall with `recall --graph`, which appends graph neighbours marked `_graph_via`/`_graph_weight` ranked by a decayed score below the matches. Edges also come from shared tags computed at query time, weighted down as a tag gets common and ignored past half the store. Python API: `Memory.remember(links=[...])`, `Memory.graph(note_id)` and `Memory.recall(graph=True)`. Old notes without links work unchanged; no new dependencies.
+- `tags --json` prints single-line JSON output for the `tags` listing command (#295).
 - `recall --format jsonl` prints one JSON object per match and writes the same lines to `--out`. No matches produce an empty stream (#293).
 - Self-hosted Docker deployment: a `Dockerfile` (python slim, non-root user, `/data` volume for the store, `/health` healthcheck, `agent-memory serve` on port 8765 with the token from `AGENT_MEMORY_TOKEN`) and a `docker-compose.yml` binding the port to `127.0.0.1` on the host, plus a README section with the security warning to set a real token and use a TLS reverse proxy before any public exposure.
 

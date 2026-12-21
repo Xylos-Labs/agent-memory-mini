@@ -1068,7 +1068,7 @@ def cmd_tags(args) -> int:
         counts = dict(sorted(counts.items(), key=lambda item: (-item[1], item[0])))
     elif args.sort == "name":
         counts = dict(sorted(counts.items(), key=lambda item: item[0]))
-    _print_json(counts)
+    _print_json(counts, single_line=args.json)
     return 0
 
 
@@ -1100,11 +1100,16 @@ def cmd_sessions_rename(args) -> int:
 
 
 def cmd_tags_rename(args) -> int:
-    # --session and --sort belong to listing tags; a rename always covers
+    # --session, --sort, and --json belong to listing tags; a rename always covers
     # every note in the store, so refuse them instead of ignoring them.
-    if getattr(args, "session", None) or getattr(args, "sort", None):
+    if (
+        getattr(args, "session", None)
+        or getattr(args, "sort", None)
+        or getattr(args, "json", False)
+    ):
         print(
-            "error: --session and --sort only apply to listing tags; tags rename covers every note",
+            "error: --session, --sort, and --json only apply to listing tags; "
+            "tags rename covers every note",
             file=sys.stderr,
         )
         return 2
@@ -2993,6 +2998,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Order tags by count (highest first) or name.",
     )
+    p.add_argument("--json", action="store_true", help="Print the JSON result on one line.")
     p.set_defaults(func=cmd_tags)
     tag_sub = p.add_subparsers(dest="tags_command")
     tp = tag_sub.add_parser(

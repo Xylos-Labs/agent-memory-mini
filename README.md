@@ -208,6 +208,7 @@ python -m agent_memory search "login" --json   # one line, for scripts
 # Count tags across all sessions or in one session
 python -m agent_memory tags
 python -m agent_memory tags --session auth
+python -m agent_memory tags --json   # one line, for scripts
 
 # Rename a tag on every note, for bulk tag cleanup; the changed count is
 # printed. Renaming into an existing tag merges them (a note carrying both
