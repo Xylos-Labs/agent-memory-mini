@@ -1212,14 +1212,14 @@ def _markdown_import_rows(contents: str):
             continue
         tags = header["tags"]
         tag_list = [] if tags == "none" else [t.strip() for t in tags.split(",") if t.strip()]
-        value = {
+        record = {
             "text": text,
             "session": header["session"] or "default",
             "tags": tag_list,
         }
         if header["timestamp"]:
-            value["timestamp"] = header["timestamp"]
-        yield start + 1, value, _import_line_error(value)
+            record["timestamp"] = header["timestamp"]
+        yield start + 1, record, _import_line_error(record)
 
 
 def _jsonl_import_rows(contents: str):
