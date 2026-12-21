@@ -149,6 +149,7 @@ python -m agent_memory list --days 7
 python -m agent_memory list --after 2026-11-01 --before 2026-11-30
 python -m agent_memory list --limit 10 --reverse   # show the last 10 matches in store order, not timestamp order
 python -m agent_memory list --limit 10 --offset 10  # next page: skip the 10 newest matches, then take 10
+python -m agent_memory list --format markdown       # render the selected notes as a Markdown table
 
 # List sessions and their note counts
 python -m agent_memory sessions

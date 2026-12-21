@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Output listed notes as a Markdown table with `agent-memory list --format markdown`: prints `ID`, `Timestamp`, `Session`, `Tags`, and `Text` columns, escapes `|` characters and line breaks in cell values so the table stays valid, and rejects `--json` combined with `--format markdown` with exit code 2 (#294).
 - Self-hosted Docker deployment: a `Dockerfile` (python slim, non-root user, `/data` volume for the store, `/health` healthcheck, `agent-memory serve` on port 8765 with the token from `AGENT_MEMORY_TOKEN`) and a `docker-compose.yml` binding the port to `127.0.0.1` on the host, plus a README section with the security warning to set a real token and use a TLS reverse proxy before any public exposure.
 
 ### Changed
