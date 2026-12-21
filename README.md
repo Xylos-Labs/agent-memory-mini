@@ -636,10 +636,13 @@ agent-memory tui
 | / | Search (type to filter, Esc or Enter when done, Esc again clears) |
 | t | Filter by tag (type a tag, Enter applies, empty Enter or Esc clears, Esc while typing cancels) |
 | a | Add a note (type the text, `#tag` words become tags, Enter saves) |
+| e | Edit the selected note in place (prefilled, Enter saves, Esc cancels) |
 | d | Ask to delete the selected note (only lowercase y confirms; any other key cancels) |
 | q | Quit (Esc goes back from a note) |
 
 Pressing `t` prompts for a tag and lists the tags in the store; the header shows the active tag filter and how many notes it shows, and it combines with `/` search.
+
+Pressing `e` opens the selected note's text for editing in place; Enter saves through the same write path as CLI `edit` (id, timestamp, tags and session are kept), Esc cancels with no change, and empty text is refused with a message. It works on the searched/tag-filtered list and keeps the selection on the edited note.
 
 Pressing `d` shows `Delete this note? (y/n)` with the selected note. Press `y` to delete it; any other key cancels and leaves the store unchanged.
 

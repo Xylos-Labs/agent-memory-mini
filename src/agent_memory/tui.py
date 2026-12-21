@@ -1,6 +1,6 @@
 """Interactive terminal UI (``agent-memory tui``).
 
-Browse, search, add and delete notes in a plain terminal. Stdlib curses
+Browse, search, add, edit and delete notes in a plain terminal. Stdlib curses
 only, no new runtime dependency.
 
 The state handling lives in pure functions on TuiState, so it can be tested
@@ -34,8 +34,9 @@ BACKSPACE = "backspace"
 ACTION_QUIT = "quit"
 ACTION_SAVE = "save"
 ACTION_DELETE = "delete"
+ACTION_EDIT = "edit"
 
-MODES = ("list", "detail", "add", "confirm")
+MODES = ("list", "detail", "add", "edit", "confirm")
 
 
 def _reverse_attr() -> int:
@@ -52,6 +53,8 @@ class TuiState:
     mode: str = "list"
     message: str = ""
     add_text: str = ""
+    edit_text: str = ""
+    edit_id: str = ""
     detail_scroll: int = 0
     searching: bool = False
     tag_filter: str = ""
@@ -216,6 +219,36 @@ def save_add(state: TuiState, store_path: Path) -> dict | None:
     return record
 
 
+def save_edit(state: TuiState, store_path: Path) -> dict | None:
+    """Save the edit-mode buffer over the selected note. Returns the record.
+
+    Goes through store.update, the same write path as CLI ``edit``, so the
+    id, timestamp, tags and session are kept. Returns None (and keeps edit
+    mode open with a message) when the buffer is empty; when the note is
+    already gone the mode returns to list. On success the search and tag
+    filter are kept and the cursor follows the edited note when it is
+    still visible.
+    """
+    if not state.edit_text.strip():
+        state.message = "Note text must not be empty."
+        return None
+    record = store_mod.update(store_path, state.edit_id, text=state.edit_text)
+    state.edit_text = ""
+    state.edit_id = ""
+    state.mode = "list"
+    if record is None:
+        state.message = "Note is already gone."
+        reload(state, store_path)
+        return None
+    state.message = f"Saved note {record['id'][:8]}."
+    reload(state, store_path)
+    for index, visible in enumerate(visible_records(state)):
+        if visible.get("id") == record["id"]:
+            state.cursor = index
+            break
+    return record
+
+
 def delete_selected(state: TuiState, store_path: Path) -> bool:
     """Delete the note under the cursor. Returns True when one was removed."""
     record = selected_record(state)
@@ -234,10 +267,10 @@ def delete_selected(state: TuiState, store_path: Path) -> bool:
 def handle_key(state: TuiState, key: str | None) -> str | None:
     """Apply one logical key to the state.
 
-    Returns ACTION_QUIT, ACTION_SAVE or ACTION_DELETE when the caller
-    should act on the key (quit, save the add buffer, delete the selected
-    note); otherwise returns None. Unknown keys cancel confirmation and
-    are ignored in other modes.
+    Returns ACTION_QUIT, ACTION_SAVE, ACTION_EDIT or ACTION_DELETE when
+    the caller should act on the key (quit, save the add buffer, save the
+    edit buffer, delete the selected note); otherwise returns None.
+    Unknown keys cancel confirmation and are ignored in other modes.
     """
     if state.mode == "confirm":
         return _handle_confirm_key(state, key)
@@ -247,6 +280,8 @@ def handle_key(state: TuiState, key: str | None) -> str | None:
         return _handle_detail_key(state, key)
     if state.mode == "add":
         return _handle_add_key(state, key)
+    if state.mode == "edit":
+        return _handle_edit_key(state, key)
     return _handle_list_key(state, key)
 
 
@@ -305,6 +340,13 @@ def _handle_list_key(state: TuiState, key: str) -> str | None:
         state.mode = "add"
         state.add_text = ""
         state.message = ""
+    elif key == "e":
+        record = selected_record(state)
+        if record is not None:
+            state.mode = "edit"
+            state.edit_id = str(record.get("id", ""))
+            state.edit_text = str(record.get("text", ""))
+            state.message = ""
     elif key == "d":
         if selected_record(state) is not None:
             state.mode = "confirm"
@@ -341,6 +383,21 @@ def _handle_add_key(state: TuiState, key: str) -> str | None:
         state.add_text = state.add_text[:-1]
     elif len(key) == 1 and key.isprintable():
         state.add_text += key
+    return None
+
+
+def _handle_edit_key(state: TuiState, key: str) -> str | None:
+    if key == ESC:
+        state.mode = "list"
+        state.edit_text = ""
+        state.edit_id = ""
+        state.message = ""
+    elif key == ENTER:
+        return ACTION_EDIT
+    elif key == BACKSPACE:
+        state.edit_text = state.edit_text[:-1]
+    elif len(key) == 1 and key.isprintable():
+        state.edit_text += key
     return None
 
 
@@ -403,9 +460,10 @@ def _header(screen, state: TuiState, width: int) -> None:
 
 def _footer(screen, state: TuiState, height: int, width: int) -> None:
     hints = {
-        "list": "j/k move - Enter view - / search - t tag - a add - d delete - q quit",
+        "list": "j/k move - Enter view - / search - t tag - a add - e edit - d delete - q quit",
         "detail": "Up/Down scroll - q/Esc back to list",
         "add": "Enter save - Esc cancel - #tag adds a tag",
+        "edit": "Enter save - Esc cancel",
         "confirm": "y delete - any other key cancels",
     }
     if state.searching:
@@ -471,6 +529,18 @@ def draw_add(screen, state: TuiState) -> None:
     screen.refresh()
 
 
+def draw_edit(screen, state: TuiState) -> None:
+    """Render the edit-note input line, prefilled with the note text."""
+    height, width = screen.getmaxyx()
+    screen.clear()
+    _header(screen, state, width)
+    _safe_addstr(screen, 2, 0, "Edit note:")
+    text = " ".join(state.edit_text.split())
+    _safe_addstr(screen, 3, 0, truncate(text, max(0, width - 1)))
+    _footer(screen, state, height, width)
+    screen.refresh()
+
+
 def draw_confirm(screen, state: TuiState) -> None:
     """Render the delete confirmation prompt."""
     height, width = screen.getmaxyx()
@@ -490,6 +560,7 @@ _DRAW = {
     "list": draw_list,
     "detail": draw_detail,
     "add": draw_add,
+    "edit": draw_edit,
     "confirm": draw_confirm,
 }
 
@@ -505,6 +576,9 @@ def run(screen, store_path: Path) -> None:
             return
         if action == ACTION_SAVE:
             if save_add(state, store_path) is None:
+                continue
+        elif action == ACTION_EDIT:
+            if save_edit(state, store_path) is None and state.mode == "edit":
                 continue
         elif action == ACTION_DELETE:
             delete_selected(state, store_path)

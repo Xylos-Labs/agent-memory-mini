@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Edit a note in place in the TUI: pressing `e` on the selected note opens its text prefilled, Enter saves through the same store write path as CLI `edit` (id, timestamp, tags and session kept), Esc cancels with no change, and empty text is refused with a visible message; it works on the searched/tag-filtered list and keeps the selection on the edited note (#261).
+
 - `recall --format jsonl` prints one JSON object per match and writes the same lines to `--out`. No matches produce an empty stream (#293).
 - Self-hosted Docker deployment: a `Dockerfile` (python slim, non-root user, `/data` volume for the store, `/health` healthcheck, `agent-memory serve` on port 8765 with the token from `AGENT_MEMORY_TOKEN`) and a `docker-compose.yml` binding the port to `127.0.0.1` on the host, plus a README section with the security warning to set a real token and use a TLS reverse proxy before any public exposure.
 

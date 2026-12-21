@@ -15,6 +15,7 @@ import pytest
 from agent_memory import tui as tui_mod
 from agent_memory.tui import (
     ACTION_DELETE,
+    ACTION_EDIT,
     ACTION_QUIT,
     ACTION_SAVE,
     TuiState,
@@ -23,6 +24,7 @@ from agent_memory.tui import (
     draw_add,
     draw_confirm,
     draw_detail,
+    draw_edit,
     draw_list,
     filter_by_tag,
     format_detail_lines,
@@ -34,6 +36,7 @@ from agent_memory.tui import (
     record_has_tag,
     reload,
     save_add,
+    save_edit,
     selected_record,
     translate_key,
     truncate,
@@ -809,3 +812,113 @@ def test_cli_tui_help_lists_command(tmp_path):
     )
     assert result.returncode == 0
     assert "interactive" in result.stdout.lower()
+
+
+# --- edit mode ---
+
+
+def test_list_key_e_opens_edit_prefilled(state):
+    state.cursor = 1
+    handle_key(state, "e")
+    assert state.mode == "edit"
+    assert state.edit_id == "bbb22222"
+    assert state.edit_text == "login rate limit is 5 per minute"
+
+
+def test_edit_on_empty_list_is_safe_noop():
+    state = TuiState(records=[])
+    handle_key(state, "e")
+    assert state.mode == "list"
+
+
+def test_edit_typing_backspace_and_cancel_keeps_note(state):
+    original = copy.deepcopy(state.records)
+    handle_key(state, "e")
+    handle_key(state, "backspace")
+    for char in "xyz":
+        handle_key(state, char)
+    assert state.edit_text.endswith("xyz")
+    assert handle_key(state, "esc") is None
+    assert state.mode == "list"
+    assert state.edit_text == ""
+    assert state.edit_id == ""
+    assert state.records == original
+
+
+def test_edit_enter_requests_save(state):
+    handle_key(state, "e")
+    assert handle_key(state, "enter") == ACTION_EDIT
+    assert state.mode == "edit"
+
+
+def test_save_edit_keeps_id_timestamp_tags_and_session(store_path, records):
+    _write_store(store_path, records)
+    state = TuiState(records=list(records), cursor=2)
+    handle_key(state, "e")
+    assert state.edit_id == "aaa11111"
+    state.edit_text = "fixed login bug properly"
+    saved = save_edit(state, store_path)
+    assert saved is not None
+    assert saved["id"] == "aaa11111"
+    assert saved["timestamp"] == records[0]["timestamp"]
+    assert sorted(saved["tags"]) == ["auth", "bug"]
+    assert saved["session"] == "default"
+    assert saved["text"] == "fixed login bug properly"
+    assert state.mode == "list"
+    assert state.message.startswith("Saved note")
+    on_disk = [json.loads(line) for line in store_path.read_text(encoding="utf-8").splitlines()]
+    assert [r["text"] for r in on_disk if r["id"] == "aaa11111"] == ["fixed login bug properly"]
+
+
+def test_save_edit_empty_text_refused_with_message(store_path, records):
+    _write_store(store_path, records)
+    state = TuiState(records=list(records))
+    handle_key(state, "e")
+    state.edit_text = "   "
+    assert save_edit(state, store_path) is None
+    assert state.mode == "edit"
+    assert state.message == "Note text must not be empty."
+    assert "use sqlite for the prototype" in store_path.read_text(encoding="utf-8")
+
+
+def test_save_edit_on_filtered_list_keeps_filter_and_selection(store_path, records):
+    _write_store(store_path, records)
+    state = TuiState(records=list(records), tag_filter="decision", cursor=1)
+    handle_key(state, "e")
+    assert state.edit_id == "bbb22222"
+    state.edit_text = "login rate limit is 10 per minute"
+    assert save_edit(state, store_path) is not None
+    assert state.tag_filter == "decision"
+    assert selected_record(state)["id"] == "bbb22222"
+    assert selected_record(state)["text"] == "login rate limit is 10 per minute"
+
+
+def test_save_edit_missing_note_returns_to_list(store_path, records):
+    _write_store(store_path, records)
+    state = TuiState(records=list(records), mode="edit", edit_id="gone0000", edit_text="new")
+    assert save_edit(state, store_path) is None
+    assert state.mode == "list"
+    assert state.message == "Note is already gone."
+
+
+def test_draw_edit_shows_prefilled_text_and_hints(state):
+    screen = FakeScreen(height=10, width=100)
+    handle_key(state, "e")
+    draw_edit(screen, state)
+    text = _screen_text(screen)
+    assert "Edit note:" in text
+    assert "use sqlite for the prototype" in text
+    assert "Enter save - Esc cancel" in text
+
+
+def test_run_edit_flow_saves_and_cancel_leaves_store(store_path, records):
+    _write_store(store_path, records)
+    # e edits the newest note, backspace + "!" then Enter saves, q quits.
+    keys = [ord("e"), 127, ord("!"), 10, ord("q")]
+    tui_mod.run(FakeScreen(keys=keys), store_path)
+    assert "use sqlite for the prototyp!" in store_path.read_text(encoding="utf-8")
+    # Esc cancels: typing then Esc leaves the store unchanged.
+    before = store_path.read_text(encoding="utf-8")
+    keys = [ord("e"), ord("x"), 27, ord("q")]
+    tui_mod.run(FakeScreen(keys=keys), store_path)
+    assert store_path.read_text(encoding="utf-8") == before
