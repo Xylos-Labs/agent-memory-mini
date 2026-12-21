@@ -830,6 +830,31 @@ def cmd_search(args) -> int:
     return 0
 
 
+def _escape_md_cell(value: object) -> str:
+    """Escape pipe characters and line breaks so a Markdown table row stays valid."""
+    text = str(value).replace("\r\n", "\n").replace("\r", "\n")
+    return text.replace("|", r"\|").replace("\n", "<br>")
+
+
+def _render_list_markdown(records: list) -> str:
+    """Render listed notes as a Markdown table."""
+    lines = [
+        "| ID | Timestamp | Session | Tags | Text |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    for record in records:
+        tags = ", ".join(str(t) for t in record.get("tags", []))
+        row = [
+            _escape_md_cell(record.get("id", "")),
+            _escape_md_cell(record.get("timestamp", "")),
+            _escape_md_cell(record.get("session", "")),
+            _escape_md_cell(tags),
+            _escape_md_cell(record.get("text", "")),
+        ]
+        lines.append("| " + " | ".join(row) + " |")
+    return "\n".join(lines) + "\n"
+
+
 def cmd_list(args) -> int:
     if not _validate_limit(args.limit):
         print("error: --limit must be a positive integer", file=sys.stderr)
@@ -839,6 +864,9 @@ def cmd_list(args) -> int:
         return 2
     if args.days is not None and args.days < 1:
         print("error: --days must be a positive integer", file=sys.stderr)
+        return 2
+    if args.json and args.format == "markdown":
+        print("error: --json cannot be combined with --format markdown", file=sys.stderr)
         return 2
     after = before = None
     if args.after:
@@ -865,7 +893,11 @@ def cmd_list(args) -> int:
     # before --limit applies, so limit+offset walks to older pages.
     end = len(records) - args.offset
     selected = records[max(0, end - args.limit) : end] if end > 0 else []
-    _print_json(selected if args.reverse else selected[::-1], single_line=args.json)
+    ordered = selected if args.reverse else selected[::-1]
+    if args.format == "markdown":
+        print(_render_list_markdown(ordered), end="")
+        return 0
+    _print_json(ordered, single_line=args.json)
     return 0
 
 
@@ -2815,6 +2847,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--days", type=int, help="Only list notes from the last N days.")
     p.add_argument("--reverse", action="store_true", help="Show the selected notes oldest first.")
+    p.add_argument(
+        "--format",
+        choices=("json", "markdown"),
+        default="json",
+        help="Output format (json or markdown table).",
+    )
     p.add_argument("--json", action="store_true", help="Print the JSON result on one line.")
     p.set_defaults(func=cmd_list)
 
