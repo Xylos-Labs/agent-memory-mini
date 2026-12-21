@@ -2133,6 +2133,18 @@ def cmd_workspace_remove(args) -> int:
     return 0
 
 
+def cmd_workspace_rename(args) -> int:
+    old = args.old.strip()
+    new = args.new.strip()
+    try:
+        store_path = workspaces_mod.rename_workspace(workspaces_mod.config_path(), old, new)
+    except KeyError:
+        print(f"error: unknown workspace {old!r}", file=sys.stderr)
+        return 2
+    print(f"Renamed workspace {old!r} to {new!r} (store: {store_path})")
+    return 0
+
+
 def cmd_tui(args) -> int:
     return tui_mod.run_tui(_store_path(args))
 
@@ -3178,6 +3190,11 @@ def build_parser() -> argparse.ArgumentParser:
     wp = ws.add_parser("remove", help="Remove a named workspace from the config.")
     wp.add_argument("name", help="Workspace name to remove.")
     wp.set_defaults(func=cmd_workspace_remove)
+
+    wp = ws.add_parser("rename", help="Rename a workspace, keeping its store path.")
+    wp.add_argument("old", help="Current workspace name.")
+    wp.add_argument("new", help="New workspace name.")
+    wp.set_defaults(func=cmd_workspace_rename)
     p = sub.add_parser("config", help="Inspect or update config file settings.")
     cfg = p.add_subparsers(dest="config_command", required=True)
 

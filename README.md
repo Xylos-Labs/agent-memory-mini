@@ -573,10 +573,14 @@ agent-memory workspace current
 # myproject (store: /home/user/projects/myproject/.agent-memory/memory.jsonl)
 agent-memory workspace current --json
 # {"workspace": "myproject", "store": "/home/user/projects/myproject/.agent-memory/memory.jsonl"}
+agent-memory workspace rename myproject renamed-project
+# Renamed workspace 'myproject' to 'renamed-project' (store: /home/user/projects/myproject/.agent-memory/memory.jsonl)
 agent-memory workspace use default
-agent-memory workspace remove myproject
-# Removed workspace myproject.
+agent-memory workspace remove renamed-project
+# Removed workspace renamed-project.
 ```
+
+`workspace rename <old> <new>` renames a workspace in the config, keeping its store path; renaming the current workspace updates the current pointer, and an unknown old name or an already-used new name fails with exit code 2 and changes nothing.
 
 `workspace remove` only unregisters a workspace; it does not delete the store file. Switch to another workspace before removing the active one.
 

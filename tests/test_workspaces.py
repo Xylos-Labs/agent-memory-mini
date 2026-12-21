@@ -423,3 +423,90 @@ def test_cli_workspace_current_dangling_and_corrupt_config(tmp_path):
     assert result.returncode == 2
     assert "not valid JSON" in result.stderr
     assert "Traceback" not in result.stderr
+
+
+def test_rename_workspace_unit_and_guards(tmp_path):
+    path = _config(tmp_path)
+    store = tmp_path / "proj" / "memory.jsonl"
+    other = tmp_path / "other" / "memory.jsonl"
+    workspaces_mod.add_workspace(path, "myproject", str(store))
+    workspaces_mod.add_workspace(path, "other", str(other))
+    workspaces_mod.use_workspace(path, "myproject")
+
+    assert workspaces_mod.rename_workspace(path, "myproject", "renamed") == str(store)
+    config = workspaces_mod.load_config(path)
+    assert config["current"] == "renamed"
+    assert config["workspaces"] == {
+        "renamed": {"store": str(store)},
+        "other": {"store": str(other)},
+    }
+
+    before = path.read_text(encoding="utf-8")
+    with pytest.raises(KeyError):
+        workspaces_mod.rename_workspace(path, "missing", "new-name")
+    with pytest.raises(ValueError, match="already exists"):
+        workspaces_mod.rename_workspace(path, "renamed", "other")
+    with pytest.raises(ValueError, match="already exists"):
+        workspaces_mod.rename_workspace(path, "renamed", "renamed")
+    with pytest.raises(ValueError, match="already exists"):
+        workspaces_mod.rename_workspace(path, "renamed", "default")
+    with pytest.raises(ValueError, match="must not contain spaces"):
+        workspaces_mod.rename_workspace(path, "renamed", "bad name")
+    assert path.read_text(encoding="utf-8") == before
+
+
+def test_rename_non_current_keeps_current_pointer(tmp_path):
+    path = _config(tmp_path)
+    workspaces_mod.add_workspace(path, "myproject", str(tmp_path / "p" / "memory.jsonl"))
+    workspaces_mod.rename_workspace(path, "myproject", "renamed")
+    config = workspaces_mod.load_config(path)
+    assert config["current"] == "default"
+    assert list(config["workspaces"]) == ["renamed"]
+
+
+def test_cli_workspace_rename(tmp_path):
+    proj_store = tmp_path / "proj" / "memory.jsonl"
+    assert (
+        _run_ws(tmp_path, "workspace", "add", "myproject", "--store", str(proj_store)).returncode
+        == 0
+    )
+    assert _run_ws(tmp_path, "workspace", "use", "myproject").returncode == 0
+
+    renamed = _run_ws(tmp_path, "workspace", "rename", "myproject", "renamed")
+    assert renamed.returncode == 0, renamed.stderr
+    assert renamed.stdout == f"Renamed workspace 'myproject' to 'renamed' (store: {proj_store})\n"
+
+    current = _run_ws(tmp_path, "workspace", "current")
+    assert current.stdout == f"renamed (store: {proj_store})\n"
+    listed = _run_ws(tmp_path, "workspace", "list")
+    assert f"* renamed ({proj_store})" in listed.stdout
+    assert "myproject" not in listed.stdout
+
+
+def test_cli_workspace_rename_errors_change_nothing(tmp_path):
+    proj_store = tmp_path / "proj" / "memory.jsonl"
+    other_store = tmp_path / "other" / "memory.jsonl"
+    assert (
+        _run_ws(tmp_path, "workspace", "add", "myproject", "--store", str(proj_store)).returncode
+        == 0
+    )
+    assert (
+        _run_ws(tmp_path, "workspace", "add", "other", "--store", str(other_store)).returncode == 0
+    )
+    before = _config(tmp_path).read_text(encoding="utf-8")
+
+    unknown = _run_ws(tmp_path, "workspace", "rename", "missing", "new-name")
+    assert unknown.returncode == 2
+    assert "unknown workspace 'missing'" in unknown.stderr
+
+    taken = _run_ws(tmp_path, "workspace", "rename", "myproject", "other")
+    assert taken.returncode == 2
+    assert "already exists" in taken.stderr
+    assert "Traceback" not in taken.stderr
+    assert _config(tmp_path).read_text(encoding="utf-8") == before
+
+    _config(tmp_path).write_text("not json", encoding="utf-8")
+    corrupt = _run_ws(tmp_path, "workspace", "rename", "myproject", "renamed")
+    assert corrupt.returncode == 2
+    assert "not valid JSON" in corrupt.stderr
+    assert "Traceback" not in corrupt.stderr
