@@ -343,7 +343,7 @@ python -m agent_memory conflicts login.rate_limit
 
 ## Shell completion
 
-Tab-complete subcommands and flags in bash, zsh and Fish. Run the command for your shell.
+Tab-complete subcommands and flags in bash, zsh, Fish and PowerShell. Run the command for your shell.
 
 ```bash
 agent-memory completion bash > ~/.bash_completion.d/agent-memory
@@ -358,6 +358,17 @@ For Fish, run `agent-memory completion fish | source` for the current session. T
 mkdir -p ~/.config/fish/completions
 agent-memory completion fish > ~/.config/fish/completions/agent-memory.fish
 ```
+
+For PowerShell 7, save the script and dot-source it in the current session.
+
+```powershell
+agent-memory completion powershell | Set-Content -Encoding utf8 ./agent-memory-completion.ps1
+. ./agent-memory-completion.ps1
+```
+
+Press Tab after `agent-memory hooks sess` to complete a nested command, or after
+`--store`, `--out` or `--from-file` and a space to complete a path. To load the script
+in future sessions, dot-source its full path from your PowerShell profile.
 
 An unsupported shell name prints an error and exits with code 2.
 

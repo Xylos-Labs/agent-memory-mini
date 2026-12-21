@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - Expire a note after a relative span with `agent-memory remember "text" --expires 7d` (also `12h`, `30d`, `2w`): the computed `valid_until` is stored for plain notes and decision notes alike, so `resolve` and retention honour it exactly as with `--valid-until`; an invalid span (`7`, `d7`, `0d`, `-3d`) or combining `--expires` with `--valid-until` fails with exit code 2 (#250).
+- Generate PowerShell 7 completions for subcommands, flags and file paths with `agent-memory completion powershell` (#263).
 
 - Serve the store over local HTTP with `agent-memory serve`: stdlib server bound to 127.0.0.1:8765 by default (`--host`, `--port`), bearer token auth on every endpoint except `/health` (`--token`, `AGENT_MEMORY_TOKEN`, or generated and printed at startup), JSON endpoints `POST /remember`, `GET /recall` (with `semantic=true`), `/search`, `/list` and `/count` reusing the Python API, a warning on non-localhost binds, and clean Ctrl-C shutdown (#277).
 

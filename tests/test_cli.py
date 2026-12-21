@@ -3570,7 +3570,7 @@ def _parser_commands():
     return commands
 
 
-@pytest.mark.parametrize("shell", ["bash", "zsh"])
+@pytest.mark.parametrize("shell", ["bash", "zsh", "powershell"])
 def test_completion_script_contains_commands_and_flags(tmp_path, shell):
     result = _run(tmp_path, "completion", shell)
     assert result.returncode == 0, result.stderr
@@ -3597,7 +3597,55 @@ def test_completion_fish_script(tmp_path):
     assert r"session\'s notes" in result.stdout
 
 
-@pytest.mark.parametrize("shell", ["tcsh", "powershell", ""])
+def test_completion_powershell_script(tmp_path):
+    result = _run(tmp_path, "completion", "powershell")
+    assert result.returncode == 0, result.stderr
+    assert "Register-ArgumentCompleter -Native -CommandName agent-memory" in result.stdout
+    assert "CompleteFilename" in result.stdout
+    assert "session-start" in result.stdout
+
+
+@pytest.mark.skipif(not shutil.which("pwsh"), reason="requires PowerShell 7")
+def test_completion_powershell_completes(tmp_path):
+    script = tmp_path / "complete.ps1"
+    script.write_text(_run(tmp_path, "completion", "powershell").stdout, encoding="utf-8")
+    (tmp_path / "sample notes.txt").touch()
+    # Ask PowerShell itself for completions, without invoking the CLI or loading a profile.
+    check = """
+$ErrorActionPreference = 'Stop'
+. ./complete.ps1
+foreach ($suffix in @('rem', '--store "my notes" stats --to', 'hooks sess',
+    'sessions --sort name prune --old', 'remember list --from', 'completion pow',
+    '--store sam', 'recall --out sam', 'remember --from-file sam')) {
+    $line = "agent-memory $suffix"
+    $results = (TabExpansion2 $line $line.Length).CompletionMatches
+    ConvertTo-Json -Compress -InputObject @($results | ForEach-Object CompletionText)
+}
+"""
+    result = subprocess.run(
+        ["pwsh", "-NoProfile", "-NonInteractive", "-Command", check],
+        cwd=tmp_path,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    answers = [json.loads(line) for line in result.stdout.splitlines()]
+    assert answers[:6] == [
+        ["remember"],
+        ["--top"],
+        ["session-start", "session-end"],
+        ["--older-than"],
+        ["--from-file"],
+        ["powershell"],
+    ]
+    assert len(answers) == 9
+    for paths in answers[6:]:
+        assert any("sample notes.txt" in path for path in paths)
+
+
+@pytest.mark.parametrize("shell", ["tcsh", "cmd", ""])
 def test_completion_unsupported_shell(tmp_path, shell):
     result = _run(tmp_path, "completion", shell)
     assert result.returncode == 2
@@ -3606,6 +3654,7 @@ def test_completion_unsupported_shell(tmp_path, shell):
     assert "bash" in result.stderr
     assert "zsh" in result.stderr
     assert "fish" in result.stderr
+    assert "powershell" in result.stderr
 
 
 def test_completion_requires_shell_argument(tmp_path):
