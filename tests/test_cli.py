@@ -113,6 +113,29 @@ def test_cli_recall_markdown_out_and_empty(tmp_path, empty_store_dir):
     assert empty.stdout == "No matching notes.\n"
 
 
+def test_cli_recall_jsonl_matches_ranked_results(tmp_path):
+    for text in ("login café\nsecond line", "login cookie", "unrelated"):
+        saved = _run(tmp_path, "remember", text)
+        assert saved.returncode == 0, saved.stderr
+    expected = json.loads(_run(tmp_path, "recall", "login").stdout)
+    out = tmp_path / "nested" / "matches.jsonl"
+    result = _run(tmp_path, "recall", "login", "--format", "jsonl", "--out", str(out))
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.endswith("\n") and result.stdout.count("\n") == 2
+    assert [json.loads(line) for line in result.stdout.splitlines()] == expected
+    assert out.read_text(encoding="utf-8") == result.stdout
+
+
+def test_cli_recall_jsonl_no_matches(tmp_path):
+    _run(tmp_path, "remember", "unrelated")
+    out = tmp_path / "matches.jsonl"
+    out.write_text("stale\n", encoding="utf-8")
+    result = _run(tmp_path, "recall", "login", "--format", "jsonl", "--out", str(out))
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == ""
+    assert out.read_bytes() == b""
+
+
 def test_cli_recall_format_errors_and_json_unchanged(tmp_path):
     note = _run(tmp_path, "remember", "login check", "--tags", "auth")
     assert note.returncode == 0, note.stderr
@@ -123,9 +146,10 @@ def test_cli_recall_format_errors_and_json_unchanged(tmp_path):
     assert as_json.returncode == 0 and as_json.stdout == default.stdout
     one_line = _run(tmp_path, "recall", "login", "--json")
     assert one_line.returncode == 0 and one_line.stdout.count("\n") == 1
-    conflict = _run(tmp_path, "recall", "login", "--format", "markdown", "--json")
-    assert conflict.returncode == 2
-    assert "cannot be combined" in conflict.stderr and conflict.stdout == ""
+    for fmt in ("markdown", "jsonl"):
+        conflict = _run(tmp_path, "recall", "login", "--format", fmt, "--json")
+        assert conflict.returncode == 2
+        assert "cannot be combined" in conflict.stderr and conflict.stdout == ""
     invalid = _run(tmp_path, "recall", "login", "--format", "xml")
     assert invalid.returncode == 2 and "invalid choice" in invalid.stderr
 

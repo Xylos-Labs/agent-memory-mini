@@ -186,6 +186,10 @@ python -m agent_memory recall "login" --after 2026-11-01 --before 2026-11-30
 # Save the recall result as JSON as well as printing it
 python -m agent_memory recall "login" --out results.json
 
+# Print one JSON object per matching note in ranked order. No matches print nothing.
+python -m agent_memory recall "login" --format jsonl
+python -m agent_memory recall "login" --format jsonl --out results.jsonl
+
 # Print recall matches as Markdown sections instead of JSON
 python -m agent_memory recall "login" --format markdown
 python -m agent_memory recall "login" --format markdown --out results.md

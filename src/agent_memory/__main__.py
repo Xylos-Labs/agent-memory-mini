@@ -739,8 +739,8 @@ def cmd_recall(args) -> int:
     if args.days is not None:
         records = summary_mod.recent_records(records, args.days)
     records = summary_mod.filter_by_date(records, after, before)
-    if args.json and args.format == "markdown":
-        print("error: --json cannot be combined with --format markdown", file=sys.stderr)
+    if args.json and args.format != "json":
+        print(f"error: --json cannot be combined with --format {args.format}", file=sys.stderr)
         return 2
     try:
         results = search_mod.recall(
@@ -757,7 +757,10 @@ def cmd_recall(args) -> int:
         print(f"error: invalid regex {args.query!r}: {exc}", file=sys.stderr)
         return 2
     if args.format == "markdown":
-        return _print_recall_markdown(results, out=args.out)
+        return _print_recall_text(_render_recall_markdown(results), out=args.out)
+    if args.format == "jsonl":
+        text = "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in results)
+        return _print_recall_text(text, out=args.out)
     return _print_json_out(results, single_line=args.json, out=args.out)
 
 
@@ -779,8 +782,7 @@ def _render_recall_markdown(results: list) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _print_recall_markdown(results: list, out: str | None = None) -> int:
-    text = _render_recall_markdown(results)
+def _print_recall_text(text: str, out: str | None = None) -> int:
     if out is not None:
         try:
             target = Path(out)
@@ -2760,9 +2762,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument(
         "--format",
-        choices=("json", "markdown"),
+        choices=("json", "jsonl", "markdown"),
         default="json",
-        help="Output format: json (default) or markdown.",
+        help="Output format: json (default), jsonl (one object per match) or markdown.",
     )
     p.add_argument("--json", action="store_true", help="Print the JSON result on one line.")
     p.add_argument(
