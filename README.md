@@ -179,6 +179,10 @@ python -m agent_memory recall "login" --session auth
 python -m agent_memory recall "login" --tag bug
 python -m agent_memory recall "login" --days 7
 
+# Show why each match ranked where it did: every result gains an
+# _explain breakdown (mode, score components, total); order is unchanged
+python -m agent_memory recall "login bug" --explain
+
 # Sort recall by BM25 relevance (the default) or by recency,
 # or filter by an inclusive UTC date range
 python -m agent_memory recall "login rate limit" --sort relevance
