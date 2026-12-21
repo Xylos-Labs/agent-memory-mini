@@ -193,7 +193,8 @@ def append(
 
     `recorded_at` is always set to now: it is when the evidence was actually
     received, so `--date` (which only backdates `timestamp`) never changes
-    it. Decision fields are stored only when supplied; `effective_from`
+    it. Decision fields are stored only when supplied (`valid_until` is
+    stored on plain notes too); `effective_from`
     defaults to `recorded_at` and `scope` defaults to "all" for a decision
     note. Tags are normalized (see normalize_tags): lowercased, stripped,
     deduplicated and sorted, with empty tags dropped.
@@ -220,10 +221,11 @@ def append(
         record["policy_key"] = policy_key.strip()
         record["scope"] = (scope or "all").strip().lower()
         record["effective_from"] = effective_from or recorded_at
-        if valid_until:
-            record["valid_until"] = valid_until
         if supersedes:
             record["supersedes"] = supersedes
+    if valid_until:
+        # Stored on plain notes too (remember --expires), not only decisions.
+        record["valid_until"] = valid_until
     if extra:
         record.update(extra)
     store_path.parent.mkdir(parents=True, exist_ok=True)

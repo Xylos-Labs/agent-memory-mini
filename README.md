@@ -113,6 +113,13 @@ printf '%s\n' "login review notes" | python -m agent_memory remember --stdin --t
 python -m agent_memory remember --from-file notes.txt --tags auth --session auth
 python -m agent_memory remember "login rollout" --date 2026-11-25 --tags auth --session auth
 
+# Expire a short-lived note after a relative span instead of typing a full
+# --valid-until date: --expires takes hours, days or weeks (12h, 7d, 2w)
+# and stores the computed valid_until. It works on plain notes and on
+# decision notes alike; an invalid span, or combining it with
+# --valid-until, fails with exit code 2
+python -m agent_memory remember "freeze deploys during the launch" --expires 7d
+
 # Find it later by keyword (text + tags, best match first)
 python -m agent_memory recall "login bug"
 
@@ -336,7 +343,7 @@ python -m agent_memory conflicts login.rate_limit
 
 ## Shell completion
 
-Tab-complete subcommands and flags in bash, zsh and Fish. Run the command for your shell.
+Tab-complete subcommands and flags in bash, zsh, Fish and PowerShell. Run the command for your shell.
 
 ```bash
 agent-memory completion bash > ~/.bash_completion.d/agent-memory
@@ -351,6 +358,17 @@ For Fish, run `agent-memory completion fish | source` for the current session. T
 mkdir -p ~/.config/fish/completions
 agent-memory completion fish > ~/.config/fish/completions/agent-memory.fish
 ```
+
+For PowerShell 7, save the script and dot-source it in the current session.
+
+```powershell
+agent-memory completion powershell | Set-Content -Encoding utf8 ./agent-memory-completion.ps1
+. ./agent-memory-completion.ps1
+```
+
+Press Tab after `agent-memory hooks sess` to complete a nested command, or after
+`--store`, `--out` or `--from-file` and a space to complete a path. To load the script
+in future sessions, dot-source its full path from your PowerShell profile.
 
 An unsupported shell name prints an error and exits with code 2.
 

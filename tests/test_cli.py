@@ -3251,6 +3251,71 @@ def test_cli_remember_decision_flags_need_policy_key(tmp_path):
     assert "need --policy-key" in result.stderr
 
 
+@pytest.mark.parametrize(
+    ("expires", "span"),
+    [("12h", timedelta(hours=12)), ("7d", timedelta(days=7)), ("2w", timedelta(weeks=2))],
+)
+def test_cli_remember_expires_plain_note(tmp_path, expires, span):
+    before = datetime.now(timezone.utc)
+    result = _run(tmp_path, "remember", "short-lived note", "--expires", expires)
+    after = datetime.now(timezone.utc)
+    assert result.returncode == 0, result.stderr
+    record = json.loads(result.stdout)
+    assert "policy_key" not in record
+    valid_until = datetime.fromisoformat(record["valid_until"])
+    assert before + span <= valid_until <= after + span
+
+
+def test_cli_remember_expires_decision_note_and_resolve(tmp_path):
+    result = _run(
+        tmp_path,
+        "remember",
+        "3",
+        "--policy-key",
+        "login.rate_limit",
+        "--expires",
+        "1h",
+    )
+    assert result.returncode == 0, result.stderr
+    record = json.loads(result.stdout)
+    assert record["policy_key"] == "login.rate_limit"
+    assert record["valid_until"] > record["recorded_at"]
+
+    result = _run(tmp_path, "resolve", "login.rate_limit")
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["status"] == "resolved"
+
+    far_future = (datetime.now(timezone.utc) + timedelta(days=30)).date().isoformat()
+    result = _run(tmp_path, "resolve", "login.rate_limit", "--at", far_future)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["status"] == "insufficient_evidence"
+
+
+@pytest.mark.parametrize("expires", ["7", "d7", "0d", "-3d", "7m", ""])
+def test_cli_remember_expires_invalid_fails(tmp_path, expires):
+    result = _run(tmp_path, "remember", "note", f"--expires={expires}")
+    assert result.returncode == 2
+    assert "--expires must be a positive whole number" in result.stderr
+    assert not (tmp_path / "memory.jsonl").exists()
+
+
+def test_cli_remember_expires_and_valid_until_conflict(tmp_path):
+    result = _run(
+        tmp_path,
+        "remember",
+        "note",
+        "--policy-key",
+        "login.rate_limit",
+        "--expires",
+        "7d",
+        "--valid-until",
+        "2026-12-31",
+    )
+    assert result.returncode == 2
+    assert "--expires cannot be used with --valid-until" in result.stderr
+    assert not (tmp_path / "memory.jsonl").exists()
+
+
 def test_cli_remember_bad_effective_from_fails(tmp_path):
     result = _run(
         tmp_path,
@@ -3505,7 +3570,7 @@ def _parser_commands():
     return commands
 
 
-@pytest.mark.parametrize("shell", ["bash", "zsh"])
+@pytest.mark.parametrize("shell", ["bash", "zsh", "powershell"])
 def test_completion_script_contains_commands_and_flags(tmp_path, shell):
     result = _run(tmp_path, "completion", shell)
     assert result.returncode == 0, result.stderr
@@ -3532,7 +3597,55 @@ def test_completion_fish_script(tmp_path):
     assert r"session\'s notes" in result.stdout
 
 
-@pytest.mark.parametrize("shell", ["tcsh", "powershell", ""])
+def test_completion_powershell_script(tmp_path):
+    result = _run(tmp_path, "completion", "powershell")
+    assert result.returncode == 0, result.stderr
+    assert "Register-ArgumentCompleter -Native -CommandName agent-memory" in result.stdout
+    assert "CompleteFilename" in result.stdout
+    assert "session-start" in result.stdout
+
+
+@pytest.mark.skipif(not shutil.which("pwsh"), reason="requires PowerShell 7")
+def test_completion_powershell_completes(tmp_path):
+    script = tmp_path / "complete.ps1"
+    script.write_text(_run(tmp_path, "completion", "powershell").stdout, encoding="utf-8")
+    (tmp_path / "sample notes.txt").touch()
+    # Ask PowerShell itself for completions, without invoking the CLI or loading a profile.
+    check = """
+$ErrorActionPreference = 'Stop'
+. ./complete.ps1
+foreach ($suffix in @('rem', '--store "my notes" stats --to', 'hooks sess',
+    'sessions --sort name prune --old', 'remember list --from', 'completion pow',
+    '--store sam', 'recall --out sam', 'remember --from-file sam')) {
+    $line = "agent-memory $suffix"
+    $results = (TabExpansion2 $line $line.Length).CompletionMatches
+    ConvertTo-Json -Compress -InputObject @($results | ForEach-Object CompletionText)
+}
+"""
+    result = subprocess.run(
+        ["pwsh", "-NoProfile", "-NonInteractive", "-Command", check],
+        cwd=tmp_path,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    answers = [json.loads(line) for line in result.stdout.splitlines()]
+    assert answers[:6] == [
+        ["remember"],
+        ["--top"],
+        ["session-start", "session-end"],
+        ["--older-than"],
+        ["--from-file"],
+        ["powershell"],
+    ]
+    assert len(answers) == 9
+    for paths in answers[6:]:
+        assert any("sample notes.txt" in path for path in paths)
+
+
+@pytest.mark.parametrize("shell", ["tcsh", "cmd", ""])
 def test_completion_unsupported_shell(tmp_path, shell):
     result = _run(tmp_path, "completion", shell)
     assert result.returncode == 2
@@ -3541,6 +3654,7 @@ def test_completion_unsupported_shell(tmp_path, shell):
     assert "bash" in result.stderr
     assert "zsh" in result.stderr
     assert "fish" in result.stderr
+    assert "powershell" in result.stderr
 
 
 def test_completion_requires_shell_argument(tmp_path):
