@@ -137,9 +137,7 @@ def test_cli_recall_explain_adds_score_breakdown(tmp_path):
     assert [r["id"] for r in explained] == [r["id"] for r in plain]
     explain = explained[0]["_explain"]
     assert explain["mode"] == "keyword"
-    assert explain["bm25"] + explain["recency_bonus"] == pytest.approx(
-        explain["total"], abs=2e-6
-    )
+    assert explain["bm25"] + explain["recency_bonus"] == pytest.approx(explain["total"], abs=2e-6)
     markdown = _run(tmp_path, "recall", "login", "--explain", "--format", "markdown")
     assert markdown.returncode == 0, markdown.stderr
     assert "- Score: " in markdown.stdout and "[keyword]" in markdown.stdout

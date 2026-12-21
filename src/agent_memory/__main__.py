@@ -797,9 +797,7 @@ def _render_recall_markdown(results: list) -> str:
         explain = record.get("_explain")
         if explain:
             parts = ", ".join(
-                f"{key}={value}"
-                for key, value in explain.items()
-                if key not in ("mode", "total")
+                f"{key}={value}" for key, value in explain.items() if key not in ("mode", "total")
             )
             detail = f" ({parts})" if parts else ""
             lines.append(f"- Score: {explain.get('total')} [{explain.get('mode')}]{detail}")
