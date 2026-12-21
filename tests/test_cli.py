@@ -126,6 +126,25 @@ def test_cli_recall_jsonl_matches_ranked_results(tmp_path):
     assert out.read_text(encoding="utf-8") == result.stdout
 
 
+def test_cli_recall_explain_adds_score_breakdown(tmp_path):
+    _run(tmp_path, "remember", "login bug fixed", "--tags", "auth")
+    _run(tmp_path, "remember", "database migration")
+    plain = json.loads(_run(tmp_path, "recall", "login").stdout)
+    assert all("_explain" not in record for record in plain)
+    result = _run(tmp_path, "recall", "login", "--explain")
+    assert result.returncode == 0, result.stderr
+    explained = json.loads(result.stdout)
+    assert [r["id"] for r in explained] == [r["id"] for r in plain]
+    explain = explained[0]["_explain"]
+    assert explain["mode"] == "keyword"
+    assert explain["bm25"] + explain["recency_bonus"] == pytest.approx(
+        explain["total"], abs=2e-6
+    )
+    markdown = _run(tmp_path, "recall", "login", "--explain", "--format", "markdown")
+    assert markdown.returncode == 0, markdown.stderr
+    assert "- Score: " in markdown.stdout and "[keyword]" in markdown.stdout
+
+
 def test_cli_recall_jsonl_no_matches(tmp_path):
     _run(tmp_path, "remember", "unrelated")
     out = tmp_path / "matches.jsonl"

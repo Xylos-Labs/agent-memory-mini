@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `recall --explain` adds an `_explain` score breakdown to each result (ranking mode, the components behind the score such as BM25 and the recency bonus, and their total), in JSON, JSONL and Markdown output; ranking order is unchanged and the same input always explains the same way (#299).
+
 ## [0.9.0] - 2026-12-21
 
 ### Added

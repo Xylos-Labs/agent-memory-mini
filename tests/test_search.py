@@ -484,3 +484,45 @@ def test_score_record_is_bm25_plus_recency_bonus():
         assert search_mod.score_record(
             rec, ["login", "rate", "limit"], now, corpus=recs
         ) == pytest.approx(base + search_mod.recency_bonus(rec, now))
+
+
+def test_recall_explained_keyword_components_sum_to_total():
+    now = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    recs = [
+        _rec_at("login bug fixed", now),
+        _rec_at("login page style", now - timedelta(days=30)),
+        _rec_at("database migration", now),
+    ]
+    out = search_mod.recall_explained(recs, "login bug", now=now)
+    assert [r["text"] for r in out] == [
+        r["text"] for r in search_mod.recall(recs, "login bug", now=now)
+    ]
+    for result in out:
+        explain = result["_explain"]
+        assert explain["mode"] == "keyword"
+        assert explain["bm25"] + explain["recency_bonus"] == pytest.approx(
+            explain["total"], abs=2e-6
+        )
+        assert explain["exact_token_count"] >= 1
+    # Deterministic for the same input and data, and inputs stay clean.
+    assert search_mod.recall_explained(recs, "login bug", now=now) == out
+    assert all("_explain" not in rec for rec in recs)
+
+
+def test_recall_explained_other_modes():
+    recs = [_rec("login bug fixed"), _rec("database migration")]
+    exact = search_mod.recall_explained(recs, "login bug", exact=True)
+    assert exact[0]["_explain"] == {"mode": "exact", "matched": True, "total": 1.0}
+    regex = search_mod.recall_explained(recs, "log.n", regex=True)
+    assert regex[0]["_explain"]["mode"] == "regex"
+    fuzzy = search_mod.recall_explained(recs, "logni", fuzzy=True)
+    assert fuzzy[0]["_explain"]["mode"] == "fuzzy"
+    assert fuzzy[0]["_explain"]["fuzzy_matches"] == fuzzy[0]["_explain"]["total"]
+    semantic = search_mod.recall_explained(recs, "login bug", semantic=True)
+    assert semantic[0]["_explain"]["mode"] == "semantic"
+    explain = semantic[0]["_explain"]
+    assert explain["tfidf_cosine"] + explain["recency_bonus"] == pytest.approx(
+        explain["total"], abs=2e-6
+    )
+    empty = search_mod.recall_explained(recs, "")
+    assert empty[0]["_explain"] == {"mode": "none", "total": 0.0}

@@ -752,8 +752,10 @@ def cmd_recall(args) -> int:
     if args.json and args.format != "json":
         print(f"error: --json cannot be combined with --format {args.format}", file=sys.stderr)
         return 2
+    explain = getattr(args, "explain", False)
+    recall_fn = search_mod.recall_explained if explain else search_mod.recall
     try:
-        results = search_mod.recall(
+        results = recall_fn(
             records,
             args.query,
             limit=args.limit,
@@ -792,6 +794,15 @@ def _render_recall_markdown(results: list) -> str:
         lines.append(f"- Timestamp: {record.get('timestamp', '')}")
         lines.append(f"- Session: {record.get('session', '')}")
         lines.append(f"- Tags: {tags}")
+        explain = record.get("_explain")
+        if explain:
+            parts = ", ".join(
+                f"{key}={value}"
+                for key, value in explain.items()
+                if key not in ("mode", "total")
+            )
+            detail = f" ({parts})" if parts else ""
+            lines.append(f"- Score: {explain.get('total')} [{explain.get('mode')}]{detail}")
         lines.append("")
         lines.append(f"{record.get('text', '')}")
         lines.append("")
@@ -2829,6 +2840,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Also return memory graph neighbours of the matches (explicit "
         "links and shared tags), marked _graph_via, ranked below matches.",
+    )
+    p.add_argument(
+        "--explain",
+        action="store_true",
+        help="Add an _explain score breakdown (mode, components, total) to each result.",
     )
     p.add_argument("--json", action="store_true", help="Print the JSON result on one line.")
     p.add_argument(

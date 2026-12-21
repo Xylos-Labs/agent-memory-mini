@@ -327,7 +327,7 @@ def compile_regex(query: str) -> "re.Pattern":
     return re.compile(query, re.IGNORECASE)
 
 
-def recall(
+def _recall_ranked(
     records: list,
     query: str,
     limit: int = 5,
@@ -338,7 +338,11 @@ def recall(
     semantic: bool = False,
     now: datetime | None = None,
 ) -> list:
-    """Return up to `limit` records.
+    """Ranked ``(record, explanation)`` pairs; see `recall` for the modes.
+
+    The explanation names the mode and the score components that add up
+    to ``total`` (rounded to 6 decimals, so the same input and data
+    always explain the same way); ranking uses the unrounded score.
 
     sort="score" (alias "relevance"): best BM25 score plus recency bonus
     first, newest first on ties (default).
@@ -382,31 +386,55 @@ def recall(
     for i, r in enumerate(records):
         score: float = 0.0
         exact_count = 0
+        explanation: dict = {"mode": "none", "total": 0.0}
         if exact:
             score = int(phrase in r.get("text", "").casefold())
+            explanation = {"mode": "exact", "matched": bool(score), "total": round(float(score), 6)}
         elif regex:
             score = int(pattern is not None and pattern.search(r.get("text", "")) is not None)
+            explanation = {"mode": "regex", "matched": bool(score), "total": round(float(score), 6)}
         elif fuzzy:
             score = fuzzy_score_record(r, query_tokens) if query_tokens else 0
+            explanation = {
+                "mode": "fuzzy",
+                "fuzzy_matches": int(score),
+                "total": round(float(score), 6),
+            }
         elif semantic and query_tokens:
             # Cosine similarity is 0.0-1.0, so scale the recency bonus
             # down by the same factor BM25 scores roughly span; a note
             # sharing no stemmed term with the query never matches.
             if tfidf[i] == 0:
                 continue
-            score = tfidf[i] + recency_bonus(r, now) / 10
+            bonus = recency_bonus(r, now) / 10
+            score = tfidf[i] + bonus
             exact_count = exact_token_count(r, query_tokens)
+            explanation = {
+                "mode": "semantic",
+                "tfidf_cosine": round(tfidf[i], 6),
+                "recency_bonus": round(bonus, 6),
+                "exact_token_count": exact_count,
+                "total": round(score, 6),
+            }
         elif query_tokens:
             # A record only matches on keyword hits (BM25 above zero);
             # the recency bonus ranks matches, it never turns a
             # non-match into one.
             if bm25[i] == 0:
                 continue
-            score = bm25[i] + recency_bonus(r, now)
+            bonus = recency_bonus(r, now)
+            score = bm25[i] + bonus
             exact_count = exact_token_count(r, query_tokens)
+            explanation = {
+                "mode": "keyword",
+                "bm25": round(bm25[i], 6),
+                "recency_bonus": round(bonus, 6),
+                "exact_token_count": exact_count,
+                "total": round(score, 6),
+            }
         else:
             score = 0
-        scored.append((score, exact_count, i, r))
+        scored.append((score, exact_count, i, r, explanation))
     # Keep only matches when there is a query; empty query lists newest.
     if query_tokens or exact or regex:
         scored = [s for s in scored if s[0] > 0]
@@ -416,7 +444,69 @@ def recall(
         # Exact matches rank above prefix matches at an equal score; the
         # recency bonus still orders within each group.
         scored.sort(key=lambda s: (s[0], s[1], s[2]), reverse=True)
-    return [r for _, _, _, r in scored[:limit]]
+    return [(r, explanation) for _, _, _, r, explanation in scored[:limit]]
+
+
+def recall(
+    records: list,
+    query: str,
+    limit: int = 5,
+    sort: str = "score",
+    exact: bool = False,
+    fuzzy: bool = False,
+    regex: bool = False,
+    semantic: bool = False,
+    now: datetime | None = None,
+) -> list:
+    """Return up to `limit` records, best first; modes in `_recall_ranked`."""
+    return [
+        record
+        for record, _explanation in _recall_ranked(
+            records,
+            query,
+            limit=limit,
+            sort=sort,
+            exact=exact,
+            fuzzy=fuzzy,
+            regex=regex,
+            semantic=semantic,
+            now=now,
+        )
+    ]
+
+
+def recall_explained(
+    records: list,
+    query: str,
+    limit: int = 5,
+    sort: str = "score",
+    exact: bool = False,
+    fuzzy: bool = False,
+    regex: bool = False,
+    semantic: bool = False,
+    now: datetime | None = None,
+) -> list:
+    """Like `recall`, with an ``_explain`` score breakdown on each result.
+
+    Each result is a copy of the record (the stored records are never
+    mutated) carrying ``_explain``: the ranking mode, the components
+    behind the score and their ``total``. The order and membership are
+    exactly what `recall` returns for the same arguments.
+    """
+    return [
+        {**record, "_explain": explanation}
+        for record, explanation in _recall_ranked(
+            records,
+            query,
+            limit=limit,
+            sort=sort,
+            exact=exact,
+            fuzzy=fuzzy,
+            regex=regex,
+            semantic=semantic,
+            now=now,
+        )
+    ]
 
 
 def search_text(records: list, query: str, limit: int = 10) -> list:
