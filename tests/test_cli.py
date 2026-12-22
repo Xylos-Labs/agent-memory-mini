@@ -416,6 +416,49 @@ def test_cli_backup_missing_store_fails(tmp_path):
     assert list(tmp_path.glob("backup-*.jsonl")) == []
 
 
+def test_cli_backup_verify_newest_and_out_file(tmp_path):
+    assert _run(tmp_path, "remember", "keep this note").returncode == 0
+    made = _run(tmp_path, "backup")
+    assert made.returncode == 0, made.stderr
+    backup_path = Path(made.stdout.strip().removeprefix("Backed up to "))
+    store_before = (tmp_path / "memory.jsonl").read_bytes()
+
+    result = _run(tmp_path, "backup", "--verify")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == f"Backup OK: {backup_path} (1 note)"
+
+    result = _run(tmp_path, "backup", "--verify", "--out", str(backup_path))
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "memory.jsonl").read_bytes() == store_before
+
+
+def test_cli_backup_verify_detects_corrupt_archive(tmp_path):
+    assert _run(tmp_path, "remember", "keep this note").returncode == 0
+    corrupt = tmp_path / "backup-2026-01-01T000000.jsonl"
+    corrupt.write_text('{"text": "ok"}\nnot json at all\n', encoding="utf-8")
+    store_before = (tmp_path / "memory.jsonl").read_bytes()
+
+    result = _run(tmp_path, "backup", "--verify", "--out", str(corrupt))
+
+    assert result.returncode == 2
+    assert "corrupt" in result.stderr
+    assert (tmp_path / "memory.jsonl").read_bytes() == store_before
+
+
+def test_cli_backup_verify_missing_and_conflicting_flags(tmp_path):
+    result = _run(tmp_path, "backup", "--verify")
+    assert result.returncode == 2
+    assert "no backups found" in result.stderr
+
+    result = _run(tmp_path, "backup", "--verify", "--out", str(tmp_path / "nope.jsonl"))
+    assert result.returncode == 2
+    assert "not found" in result.stderr
+
+    result = _run(tmp_path, "backup", "--verify", "--keep", "2")
+    assert result.returncode == 2
+    assert "--verify" in result.stderr
+
+
 def test_cli_backups_lists_newest_first_with_dates_and_sizes(tmp_path):
     store = tmp_path / "memory.jsonl"
     saved = _run(tmp_path, "remember", "keep this note")
@@ -1742,6 +1785,25 @@ def test_cli_search_ranks_best_text_match_first(tmp_path):
     ]
 
 
+def test_cli_search_regex_ranks_by_match_count(tmp_path):
+    _run(tmp_path, "remember", "todo: fix the login flow", "--tags", "bug")
+    _run(tmp_path, "remember", "FIXME and TODO both listed", "--tags", "bug")
+    _run(tmp_path, "remember", "database migration", "--tags", "db")
+    r = _run(tmp_path, "search", "TODO|FIXME", "--regex", "--tag", "bug", "--json")
+    assert r.returncode == 0, r.stderr
+    assert [row["text"] for row in json.loads(r.stdout)] == [
+        "FIXME and TODO both listed",
+        "todo: fix the login flow",
+    ]
+
+
+def test_cli_search_regex_invalid_pattern_exits_two(tmp_path):
+    _run(tmp_path, "remember", "login bug")
+    r = _run(tmp_path, "search", "[unclosed", "--regex")
+    assert r.returncode == 2
+    assert "invalid regex" in r.stderr
+
+
 def test_cli_search_json_prints_single_line(tmp_path):
     best = _run(tmp_path, "remember", "fixed login bug", "--tags", "bug,auth")
     latest = _run(tmp_path, "remember", "login page")
@@ -2882,6 +2944,25 @@ def test_cli_tags_empty_store(empty_store_dir):
     result = _run(empty_store_dir, "tags")
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == {}
+
+    compact_empty = _run(empty_store_dir, "tags", "--json")
+    assert compact_empty.returncode == 0, compact_empty.stderr
+    assert compact_empty.stdout.strip() == "{}"
+
+
+def test_cli_tags_json_prints_single_line_json(tmp_path):
+    _run(tmp_path, "remember", "fixed login bug", "--tags", "bug,auth", "--session", "work")
+    _run(tmp_path, "remember", "login page copy", "--tags", "copy,auth", "--session", "work")
+
+    pretty = _run(tmp_path, "tags", "--session", "work", "--sort", "count")
+    compact = _run(tmp_path, "tags", "--session", "work", "--sort", "count", "--json")
+    assert pretty.returncode == 0, pretty.stderr
+    assert compact.returncode == 0, compact.stderr
+    assert len(pretty.stdout.splitlines()) > 1
+    assert len(compact.stdout.splitlines()) == 1
+    assert (
+        json.loads(compact.stdout) == json.loads(pretty.stdout) == {"auth": 2, "bug": 1, "copy": 1}
+    )
 
 
 def test_cli_tags_session_filter(tmp_path):

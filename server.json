@@ -1,0 +1,38 @@
+{
+    "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+    "description": "Local-first memory for AI agents. Remember, recall and resolve notes, no server or API key.",
+    "name": "io.github.Xylos-Labs/agent-memory-mini",
+    "packages": [
+        {
+            "environmentVariables": [
+                {
+                    "description": "Optional path to the memory store file",
+                    "isRequired": false,
+                    "name": "AGENT_MEMORY_STORE"
+                }
+            ],
+            "identifier": "agent-memory-mini",
+            "packageArguments": [
+                {
+                    "description": "Run the MCP server on stdio",
+                    "type": "positional",
+                    "value": "mcp"
+                }
+            ],
+            "registryBaseUrl": "https://pypi.org",
+            "registryType": "pypi",
+            "runtimeHint": "uvx",
+            "transport": {
+                "type": "stdio"
+            },
+            "version": "0.9.0"
+        }
+    ],
+    "repository": {
+        "source": "github",
+        "url": "https://github.com/Xylos-Labs/agent-memory-mini"
+    },
+    "title": "Agent Memory Mini",
+    "version": "0.9.0",
+    "websiteUrl": "https://github.com/Xylos-Labs/agent-memory-mini"
+}

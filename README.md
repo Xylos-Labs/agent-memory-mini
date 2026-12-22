@@ -1,5 +1,7 @@
 # agent-memory-mini
 
+<!-- mcp-name: io.github.Xylos-Labs/agent-memory-mini -->
+
 [![CI](https://github.com/Xylos-Labs/agent-memory-mini/actions/workflows/ci.yml/badge.svg)](https://github.com/Xylos-Labs/agent-memory-mini/actions/workflows/ci.yml)
 [![GitHub stars](https://img.shields.io/github/stars/Xylos-Labs/agent-memory-mini?style=flat)](https://github.com/Xylos-Labs/agent-memory-mini/stargazers)
 [![GitHub forks](https://img.shields.io/github/forks/Xylos-Labs/agent-memory-mini?style=flat)](https://github.com/Xylos-Labs/agent-memory-mini/network/members)
@@ -8,7 +10,7 @@
 
 Tiny file-based session memory for coding agents: remember, recall, list, summarise. No server, no API key, no GPU, no embeddings.
 
-Built by [Xylos Labs](https://github.com/Xylos-Labs) as an open-source, reproducible project. The store is one JSONL file, one record per line, so you can read it, grep it, and back it up like any other file.
+Created by Umesh Tharuka Malaviarachchi at [Xylos Labs](https://github.com/Xylos-Labs) as an open-source, reproducible project. The store is one JSONL file, one record per line, so you can read it, grep it, and back it up like any other file.
 
 ![agent-memory-mini terminal demo](docs/demo.gif)
 
@@ -47,6 +49,11 @@ python -m agent_memory backup --keep 5
 # Choose a path (parent directories are created); replace it only with --force
 python -m agent_memory backup --out snapshots/memory.jsonl
 python -m agent_memory backup --out snapshots/memory.jsonl --force
+
+# Verify a backup's integrity without restoring it (exit 0 valid, 2 corrupt):
+# the newest timestamped backup, or a chosen file with --out
+python -m agent_memory backup --verify
+python -m agent_memory backup --verify --out snapshots/memory.jsonl
 
 # List backups by modification time, newest first, with UTC dates and sizes
 python -m agent_memory backups
@@ -141,6 +148,45 @@ python -m agent_memory recall --regex "bug #[0-9]+"
 # Combines with --session, --tag, --days, --limit and --sort as usual
 python -m agent_memory recall --semantic "deploying database migration failure"
 
+# Hybrid: fuse keyword (BM25) and semantic (TF-IDF) rankings, so exact
+# matches and stemmed concept matches surface together. Plain stores
+# also get a persistent binary index sidecar (<store>.index.bin) so recall
+# scores candidate notes from postings instead of rescanning the store
+python -m agent_memory recall --hybrid "deploying database migration failure"
+
+# Embeddings (optional): rank by meaning with a small local model, so
+# "car" finds a note about a "vehicle" with no shared words. Needs the
+# optional extra - fastembed (ONNX, no torch), no API key, the model
+# (BAAI/bge-small-en-v1.5, override with AGENT_MEMORY_EMBED_MODEL)
+# downloads once and then works offline. Note vectors are cached in a
+# compact binary <store>.embed.bin sidecar for plain stores
+# (unit-normalised float32 vectors, scored by dot product). When the extra is
+# installed, --hybrid includes the embedding ranking automatically.
+pip install "agent-memory-mini[embeddings]"
+python -m agent_memory recall --embed "car"
+
+# Extract facts from a conversation instead of saving the whole chat:
+# each fact becomes its own note, tagged "extracted" with its source.
+# Uses a local Ollama model when reachable (no API key, nothing leaves
+# the machine; AGENT_MEMORY_OLLAMA_URL / AGENT_MEMORY_OLLAMA_MODEL
+# override the defaults) and falls back to a rule heuristic when it is
+# not. Preview first with --dry-run; --rules forces the heuristic and
+# --no-fallback fails instead of falling back
+python -m agent_memory extract --from-file chat.txt --dry-run
+python -m agent_memory extract --from-file chat.txt
+python -m agent_memory extract "I live in Colombo. We decided to use PostgreSQL." --rules
+
+# Conflict / update: when a fact changes, supersede the outdated note.
+# The old note stays in the store stamped superseded_by (resolve still
+# uses it for point-in-time questions about the past), but recall
+# excludes it by default. --supersedes is repeatable and works on
+# plain notes, no --policy-key needed. similar finds the active notes
+# a candidate fact overlaps, before you save it
+python -m agent_memory similar "User lives in Kandy with family"
+python -m agent_memory remember "User lives in Kandy" --supersedes a1b2c3d4
+python -m agent_memory recall "User lives"                        # current note only
+python -m agent_memory recall "User lives" --include-superseded   # outdated too
+
 # Newest notes, or filtered
 python -m agent_memory list --limit 10
 python -m agent_memory list --tag bug
@@ -202,12 +248,14 @@ python -m agent_memory search "login" --session auth --tag bug --limit 5
 python -m agent_memory search "login" --days 7
 python -m agent_memory search "login" --after 2026-11-01 --before 2026-11-30
 python -m agent_memory search "login" --json   # one line, for scripts
+python -m agent_memory search "TODO|FIXME" --regex   # pattern over note text
 # No match prints: No notes found matching 'zzz'. (exit code 0;
 # with --json it prints [] instead, so scripts always get JSON)
 
 # Count tags across all sessions or in one session
 python -m agent_memory tags
 python -m agent_memory tags --session auth
+python -m agent_memory tags --json   # one line, for scripts
 
 # Rename a tag on every note, for bulk tag cleanup; the changed count is
 # printed. Renaming into an existing tag merges them (a note carrying both
@@ -378,6 +426,33 @@ in future sessions, dot-source its full path from your PowerShell profile.
 
 An unsupported shell name prints an error and exits with code 2.
 
+## Memory graph
+
+Notes can link to each other, and recall can walk those links. Link a
+note to an earlier one when you save it (`--link` takes an id or unique
+prefix and is repeatable), then ask for a note's neighbours or expand
+recall results with related notes:
+
+```bash
+agent-memory remember "login rate limit is 5" --tags auth
+agent-memory remember "mobile login allows 3" --link a1b2c3d4
+agent-memory graph a1b2c3d4            # neighbours, with depth and weight
+agent-memory graph a1b2c3d4 --depth 2  # walk two hops
+agent-memory recall "rate limit" --graph
+```
+
+Edges come from explicit links (weight 1.0) and from shared tags,
+computed at query time - a shared tag weighs less the more notes carry
+it, and a tag on more than half the store is ignored so it cannot wire
+everything together. `recall --graph` returns the matches first, then
+their graph neighbours marked `_graph_via` (the match they came from)
+and `_graph_weight`, ranked by a decayed score so a neighbour of the
+top match beats a neighbour of a weak one. Old notes without links
+work unchanged, and everything is computed locally from the store - no
+embeddings, no model download. The Python API mirrors it:
+`memory.remember(text, links=[note_id])`, `memory.graph(note_id)` and
+`memory.recall(query, graph=True)`.
+
 ## Python API
 
 Embed the store in your own tool without shelling out to the CLI:
@@ -395,7 +470,7 @@ print(hits[0]["text"])
 falls back to the CLI rules (`AGENT_MEMORY_STORE`, current workspace,
 config file, then `.agent-memory/memory.jsonl`). Methods: `remember`
 (with tags, session and the decision fields), `recall`, `search`,
-`list`, `count` and `resolve` for point-in-time decisions. Notes
+`list`, `count`, `graph` and `resolve` for point-in-time decisions. Notes
 written through the API are visible to the CLI and the MCP server, and
 the other way round. No extra dependencies.
 
@@ -459,7 +534,7 @@ agent-memory mcp
 # prompts: handoff (optional session argument)
 ```
 
-Point the client at `agent-memory mcp` (or `python -m agent_memory mcp`). It uses the same store as the CLI: pass `--store PATH` before `mcp`, set `AGENT_MEMORY_STORE`, or switch workspace with `workspace use`. Each tool mirrors its CLI command and returns the same JSON. Stdlib only, no new dependency. MCP is an open standard, so any MCP client works, not just Claude:
+Point the client at `agent-memory mcp` (or `python -m agent_memory mcp`). It uses the same store as the CLI: pass `--store PATH` before `mcp`, set `AGENT_MEMORY_STORE`, or switch workspace with `workspace use`. Each tool mirrors its CLI command and returns the same JSON — including `recall` with `"semantic": true` for TF-IDF cosine ranking over stemmed terms alongside the existing `session`, `tag`, `tags`, `days`, `after`, `before`, `limit` and `sort` filters (mutually exclusive with `"exact": true`). Stdlib only, no new dependency. MCP is an open standard, so any MCP client works, not just Claude:
 
 The server also exposes resources and a prompt, for clients that prefer to attach context instead of calling a tool. `resources/list` offers `memory://notes` (all notes as a JSON array), `memory://sessions` and `memory://tags` (note counts by session and by tag, as JSON objects), plus one `memory://note/<id>` resource per note; `resources/templates/list` advertises the `memory://note/{id}` template, and reading a note id (or unique prefix) returns that one note as JSON. Reading an unknown note or resource URI returns an MCP error (code -32002) instead of an empty result. `prompts/list` offers one prompt, `handoff`, with an optional `session` argument; `prompts/get` for it returns the same markdown brief as `export --format handoff` (last 7 days), narrowed to that session when one is given.
 
@@ -656,7 +731,7 @@ It uses the same store as the CLI: pass `--store PATH` before `tui`, or set `AGE
 
 **Recall.** By default (`--sort score`, alias `--sort relevance`), notes rank by BM25 over the notes being searched (after any session, tag or date filters): repeated query words saturate instead of counting without limit, rare query words weigh more than common ones, and long notes are normalised down, so a note matching every query word beats one repeating a single word and a short matching note beats a long one with the same matches. A recency bonus stays on top of the BM25 score (2 points for a note from today, halving every 30 days), so a recent note can still outrank an older one; ties break newest first, and `--sort recency` ignores the score and sorts by time only. A query word of 3 or more letters also matches a word it starts, so `log` finds `login`, `logout` and `logs`, while a shorter word such as `lo` must match exactly; at an equal score an exact match ranks above a prefix match. With `--exact`, the whole query must appear in the note text, ignoring case but preserving punctuation and whitespace. Tags do not count as phrase matches. Exact matches have equal scores and appear newest first with every `--sort` mode; an empty query lists newest notes. With `--fuzzy`, each query word scores 1 when it matches a word in the text or tags exactly or with a small typo (one edit, or two edits for words of 6 or more letters, where an insert, delete, substitute or swapped pair of letters each count as one edit; words shorter than 3 letters must match exactly). With `--regex`, the query is a regular expression searched over note text only, ignoring case; tags do not count, matches have equal scores and appear newest first, and an invalid pattern fails with a clear error and exit code 2. `--exact`, `--fuzzy` and `--regex` cannot be combined. All existing filters and `--limit` still apply. With `--format markdown`, matches print as Markdown sections like `export --format markdown` (a heading per note with its timestamp, session, tags and full text); when nothing matches it prints `No matching notes.` and exits 0. `--json` keeps single-line JSON and cannot be combined with `--format markdown`. `--out` writes the chosen format (JSON or Markdown) to a file as well as printing it. No embeddings, no LLM, so results are explainable and offline.
 
-**Search.** `search <query>` searches note text only, ignoring case. Tags never make a note match, so use `--tag` to narrow by tag. The query is split into words and matched as substrings, so `log` finds `login`, and a note needs only one query word to appear. Results rank by the number of distinct query words found, then the whole query as a phrase, then total occurrences, then newest stored first.
+**Search.** `search <query>` searches note text only, ignoring case. Tags never make a note match, so use `--tag` to narrow by tag. The query is split into words and matched as substrings, so `log` finds `login`, and a note needs only one query word to appear. Results rank by the number of distinct query words found, then the whole query as a phrase, then total occurrences, then newest stored first. With `--regex`, the query is a regular expression searched over note text only, ignoring case, ranked by match count then newest stored first; an invalid pattern fails with a clear error and exit code 2, and the `--session`, `--tag`, `--days`, `--after`, `--before`, `--limit` and `--json` filters keep working.
 
 Like `recall` and `list`, `--days N` keeps notes timestamped at or after the current UTC time minus N days. A note exactly N days old qualifies. Future-dated notes also qualify and can take a place in the top `--limit` matches (default 10).
 
