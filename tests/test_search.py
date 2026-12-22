@@ -364,6 +364,33 @@ def test_search_text_is_case_insensitive_substring_of_text_only():
     assert search_mod.search_text(recs, "LOGIN") == [recs[0]]
 
 
+def test_search_text_regex_matches_pattern_case_insensitively():
+    recs = [
+        _rec("todo: fix the login flow"),
+        _rec("FIXME and TODO both listed"),
+        _rec("unrelated note", tags=["TODO"]),
+    ]
+    out = search_mod.search_text(recs, "TODO|FIXME", regex=True)
+    # More matches rank first; the tag-only note never matches.
+    assert [r["text"] for r in out] == [
+        "FIXME and TODO both listed",
+        "todo: fix the login flow",
+    ]
+
+
+def test_search_text_regex_ties_break_newest_first_and_limit():
+    recs = [_rec("error 500"), _rec("error 404"), _rec("error 503")]
+    out = search_mod.search_text(recs, r"error \d+", regex=True, limit=2)
+    assert [r["text"] for r in out] == ["error 503", "error 404"]
+    assert search_mod.search_text(recs, "zzz", regex=True) == []
+    assert search_mod.search_text(recs, "  ", regex=True) == []
+
+
+def test_search_text_regex_invalid_pattern_raises():
+    with pytest.raises(re.error):
+        search_mod.search_text([_rec("login")], "[unclosed", regex=True)
+
+
 def test_search_text_limit_and_no_match():
     recs = [_rec("login one"), _rec("login two"), _rec("login three")]
     assert len(search_mod.search_text(recs, "login", limit=2)) == 2
