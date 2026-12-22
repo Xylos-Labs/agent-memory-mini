@@ -66,9 +66,13 @@ from pathlib import Path
 
 from . import __version__
 from . import compact as compact_mod
+from . import conflict as conflict_mod
 from . import consolidate as consolidate_mod
 from . import crypto as crypto_mod
+from . import embeddings as embeddings_mod
+from . import extract as extract_mod
 from . import gitsync as gitsync_mod
+from . import graph as graph_mod
 from . import handoff as handoff_mod
 from . import hooks as hooks_mod
 from . import mcp as mcp_mod
@@ -444,12 +448,10 @@ def cmd_remember(args) -> int:
         if parsed.tzinfo is None:
             parsed = parsed.replace(tzinfo=timezone.utc)
         timestamp = parsed.isoformat()
-    decision = any(
-        [args.policy_key, args.scope, args.effective_from, args.valid_until, args.supersedes]
-    )
+    decision = any([args.policy_key, args.scope, args.effective_from, args.valid_until])
     if decision and not args.policy_key:
         print(
-            "error: --scope, --effective-from, --valid-until and --supersedes need --policy-key",
+            "error: --scope, --effective-from and --valid-until need --policy-key",
             file=sys.stderr,
         )
         return 2
@@ -469,13 +471,22 @@ def cmd_remember(args) -> int:
         valid_until = _parse_expires(args.expires)
         if valid_until is None:
             return 2
-    supersedes = None
-    if args.supersedes:
-        target = store_mod.find(store_path, args.supersedes, passphrase=passphrase)
+    links = []
+    for link in getattr(args, "link", None) or []:
+        target = store_mod.find(store_path, link, passphrase=passphrase)
         if target is None:
-            print(f"error: no unique note with id {args.supersedes!r}", file=sys.stderr)
+            print(f"error: no unique note with id {link!r}", file=sys.stderr)
             return 2
-        supersedes = target["id"]
+        if target["id"] not in links:
+            links.append(target["id"])
+    supersedes = []
+    for item in getattr(args, "supersedes", None) or []:
+        target = store_mod.find(store_path, item, passphrase=passphrase)
+        if target is None:
+            print(f"error: no unique note with id {item!r}", file=sys.stderr)
+            return 2
+        if target["id"] not in supersedes:
+            supersedes.append(target["id"])
     if not text.strip():
         print("error: note text must not be empty", file=sys.stderr)
         return 2
@@ -509,6 +520,7 @@ def cmd_remember(args) -> int:
             effective_from=effective_from,
             valid_until=valid_until,
             supersedes=supersedes,
+            links=links,
             passphrase=passphrase,
         )
     except ValueError as exc:
@@ -516,6 +528,86 @@ def cmd_remember(args) -> int:
         return 2
     _maybe_commit_store(_store_path(args), f"remember {record['id']}: {_short_text(text)}")
     _print_json(record)
+    return 0
+
+
+def cmd_extract(args) -> int:
+    sources = [bool(args.text), bool(args.from_file), bool(args.stdin)]
+    if sum(sources) != 1:
+        print(
+            "error: give the conversation as a text argument, --from-file FILE or --stdin",
+            file=sys.stderr,
+        )
+        return 2
+    if args.from_file:
+        path = Path(args.from_file).expanduser()
+        try:
+            text = path.read_text(encoding="utf-8-sig")
+        except FileNotFoundError:
+            print(f"error: no such file: {path}", file=sys.stderr)
+            return 2
+        except (OSError, UnicodeDecodeError) as exc:
+            print(f"error: cannot read {path}: {exc}", file=sys.stderr)
+            return 2
+        source = args.source or str(path)
+    elif args.stdin:
+        text = sys.stdin.read()
+        source = args.source or "stdin"
+    else:
+        text = args.text
+        source = args.source or "extract"
+    if not text.strip():
+        print("error: nothing to extract from: input is empty", file=sys.stderr)
+        return 2
+    try:
+        result = extract_mod.extract_facts(
+            text,
+            use_ollama=not args.rules,
+            fallback=not args.no_fallback,
+            url=args.ollama_url,
+            model=args.model,
+            timeout=args.timeout,
+        )
+    except extract_mod.ExtractionUnavailable as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    saved = []
+    if not args.dry_run:
+        store_path = _store_path(args)
+        passphrase = _passphrase_for(store_path)
+        extra_tags = [t for t in (args.tags or "").split(",") if t.strip()]
+        for fact in result["facts"]:
+            saved.append(
+                store_mod.append(
+                    store_path,
+                    fact["text"],
+                    tags=["extracted", *extra_tags, *fact["tags"]],
+                    session=_default_session(args, default="default"),
+                    passphrase=passphrase,
+                    extra={"source": source, "extract_method": result["method"]},
+                )
+            )
+    payload = {
+        "method": result["method"],
+        "model": result["model"],
+        "dry_run": bool(args.dry_run),
+        "facts": result["facts"],
+        "saved": saved,
+    }
+    if args.json:
+        _print_json(payload, single_line=True)
+    else:
+        label = result["method"] + (f" ({result['model']})" if result["model"] else "")
+        verb = "would save" if args.dry_run else "saved"
+        print(f"Extracted {len(result['facts'])} fact(s) via {label}; {verb}:")
+        for fact in result["facts"]:
+            tags = f" [{', '.join(fact['tags'])}]" if fact["tags"] else ""
+            print(f"- {fact['text']}{tags}")
+        if not result["facts"]:
+            print("- (none found)")
     return 0
 
 
@@ -551,6 +643,47 @@ def cmd_conflicts(args) -> int:
             "conflicts": found,
             "count": len(found),
         }
+    )
+    return 0
+
+
+def cmd_similar(args) -> int:
+    if not _validate_limit(args.limit):
+        print("error: --limit must be a positive integer", file=sys.stderr)
+        return 2
+    if not 0 < args.threshold <= 1:
+        print("error: --threshold must be above 0 and at most 1", file=sys.stderr)
+        return 2
+    if not args.text.strip():
+        print("error: similar text must not be empty", file=sys.stderr)
+        return 2
+    store_path = _store_path(args)
+    records = store_mod.load_all(store_path, passphrase=_passphrase_for(store_path))
+    tags = args.tags.split(",") if args.tags else None
+    found = conflict_mod.similar_notes(
+        records,
+        args.text,
+        limit=args.limit,
+        threshold=args.threshold,
+        tags=tags,
+        include_superseded=args.include_superseded,
+    )
+    _print_json(
+        {
+            "text": args.text,
+            "similar": [
+                {
+                    "id": item["note"].get("id", ""),
+                    "text": item["note"].get("text", ""),
+                    "tags": item["note"].get("tags", []),
+                    "similarity": item["similarity"],
+                    "shared_tokens": item["shared_tokens"],
+                }
+                for item in found
+            ],
+            "count": len(found),
+        },
+        single_line=args.json,
     )
     return 0
 
@@ -728,8 +861,18 @@ def cmd_recall(args) -> int:
         before = _parse_date(args.before, "--before")
         if before is None:
             return 2
-    records = store_mod.load_all(_store_path(args), passphrase=_passphrase_for(_store_path(args)))
+    passphrase = _passphrase_for(_store_path(args))
+    records = store_mod.load_all(_store_path(args), passphrase=passphrase)
     session = _default_session(args)
+    filtered = bool(
+        session or args.tag or args.tags or args.days is not None or args.after or args.before
+    )
+    if filtered and not getattr(args, "include_superseded", False):
+        # Outdated state comes from the whole store: a successor
+        # outside the filters still replaces its note. Unfiltered
+        # recall lets search exclude, keeping index positions aligned.
+        outdated = conflict_mod.superseded_ids(records)
+        records = [r for r in records if str(r.get("id", "")).strip().lower() not in outdated]
     if session:
         records = [r for r in records if r.get("session") == session]
     if args.tag:
@@ -739,8 +882,8 @@ def cmd_recall(args) -> int:
     if args.days is not None:
         records = summary_mod.recent_records(records, args.days)
     records = summary_mod.filter_by_date(records, after, before)
-    if args.json and args.format == "markdown":
-        print("error: --json cannot be combined with --format markdown", file=sys.stderr)
+    if args.json and args.format != "json":
+        print(f"error: --json cannot be combined with --format {args.format}", file=sys.stderr)
         return 2
     try:
         results = search_mod.recall(
@@ -752,12 +895,42 @@ def cmd_recall(args) -> int:
             fuzzy=args.fuzzy,
             regex=args.regex,
             semantic=args.semantic,
+            hybrid=getattr(args, "hybrid", False),
+            embed=getattr(args, "embed", False),
+            include_superseded=getattr(args, "include_superseded", False),
+            store_path=(
+                _store_path(args)
+                if not (
+                    session
+                    or args.tag
+                    or args.tags
+                    or args.days is not None
+                    or args.after
+                    or args.before
+                    or passphrase
+                )
+                else None
+            ),
         )
     except re.error as exc:
         print(f"error: invalid regex {args.query!r}: {exc}", file=sys.stderr)
         return 2
+    except embeddings_mod.EmbeddingsUnavailable as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if getattr(args, "graph", False):
+        all_records = store_mod.load_all(
+            _store_path(args), passphrase=_passphrase_for(_store_path(args))
+        )
+        results = graph_mod.expand(all_records, results)
+        if not getattr(args, "include_superseded", False):
+            outdated = conflict_mod.superseded_ids(all_records)
+            results = [r for r in results if str(r.get("id", "")).strip().lower() not in outdated]
     if args.format == "markdown":
-        return _print_recall_markdown(results, out=args.out)
+        return _print_recall_text(_render_recall_markdown(results), out=args.out)
+    if args.format == "jsonl":
+        text = "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in results)
+        return _print_recall_text(text, out=args.out)
     return _print_json_out(results, single_line=args.json, out=args.out)
 
 
@@ -768,7 +941,8 @@ def _render_recall_markdown(results: list) -> str:
     lines: list[str] = []
     for record in results:
         tags = ", ".join(record.get("tags", [])) or "none"
-        lines.append(f"## Note {record.get('id', '')}")
+        marker = " (via graph)" if record.get("_graph_via") else ""
+        lines.append(f"## Note {record.get('id', '')}{marker}")
         lines.append("")
         lines.append(f"- Timestamp: {record.get('timestamp', '')}")
         lines.append(f"- Session: {record.get('session', '')}")
@@ -779,8 +953,7 @@ def _render_recall_markdown(results: list) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _print_recall_markdown(results: list, out: str | None = None) -> int:
-    text = _render_recall_markdown(results)
+def _print_recall_text(text: str, out: str | None = None) -> int:
     if out is not None:
         try:
             target = Path(out)
@@ -790,6 +963,40 @@ def _print_recall_markdown(results: list, out: str | None = None) -> int:
             print(f"error: cannot write {out}: {exc}", file=sys.stderr)
             return 2
     sys.stdout.write(text)
+    return 0
+
+
+def cmd_graph(args) -> int:
+    if args.depth < 1:
+        print("error: --depth must be a positive integer", file=sys.stderr)
+        return 2
+    records = store_mod.load_all(_store_path(args), passphrase=_passphrase_for(_store_path(args)))
+    try:
+        found = graph_mod.neighbours(records, args.record_id, depth=args.depth)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    note = store_mod.find(
+        _store_path(args), args.record_id, passphrase=_passphrase_for(_store_path(args))
+    )
+    _print_json(
+        {
+            "note": note,
+            "depth": args.depth,
+            "neighbours": [
+                {
+                    "id": item["note"].get("id", ""),
+                    "text": item["note"].get("text", ""),
+                    "tags": item["note"].get("tags", []),
+                    "depth": item["depth"],
+                    "weight": item["weight"],
+                    "via": item["via"],
+                }
+                for item in found
+            ],
+        },
+        single_line=args.json,
+    )
     return 0
 
 
@@ -822,7 +1029,11 @@ def cmd_search(args) -> int:
     if args.days is not None:
         records = summary_mod.recent_records(records, args.days)
     records = summary_mod.filter_by_date(records, after, before)
-    results = search_mod.search_text(records, args.query, limit=args.limit)
+    try:
+        results = search_mod.search_text(records, args.query, limit=args.limit, regex=args.regex)
+    except re.error as exc:
+        print(f"error: invalid regex {args.query!r}: {exc}", file=sys.stderr)
+        return 2
     if not results and not args.json:
         print(f"No notes found matching {args.query!r}.")
         return 0
@@ -1016,7 +1227,7 @@ def cmd_tags(args) -> int:
         counts = dict(sorted(counts.items(), key=lambda item: (-item[1], item[0])))
     elif args.sort == "name":
         counts = dict(sorted(counts.items(), key=lambda item: item[0]))
-    _print_json(counts)
+    _print_json(counts, single_line=args.json)
     return 0
 
 
@@ -1048,11 +1259,16 @@ def cmd_sessions_rename(args) -> int:
 
 
 def cmd_tags_rename(args) -> int:
-    # --session and --sort belong to listing tags; a rename always covers
+    # --session, --sort, and --json belong to listing tags; a rename always covers
     # every note in the store, so refuse them instead of ignoring them.
-    if getattr(args, "session", None) or getattr(args, "sort", None):
+    if (
+        getattr(args, "session", None)
+        or getattr(args, "sort", None)
+        or getattr(args, "json", False)
+    ):
         print(
-            "error: --session and --sort only apply to listing tags; tags rename covers every note",
+            "error: --session, --sort, and --json only apply to listing tags; "
+            "tags rename covers every note",
             file=sys.stderr,
         )
         return 2
@@ -2151,6 +2367,8 @@ def cmd_tui(args) -> int:
 
 def cmd_backup(args) -> int:
     store_path = _store_path(args)
+    if getattr(args, "verify", False):
+        return _verify_backup(store_path, args)
     keep = getattr(args, "keep", None)
     if keep is not None and keep < 1:
         print("error: --keep must be a positive integer", file=sys.stderr)
@@ -2182,6 +2400,42 @@ def cmd_backup(args) -> int:
             print(f"Pruned {len(pruned)} old backup{'s' if len(pruned) != 1 else ''}:")
             for path in pruned:
                 print(f"  {path.name}")
+    return 0
+
+
+def _verify_backup(store_path: Path, args) -> int:
+    """Verify a backup's integrity without restoring or modifying anything.
+
+    With --out, that file is checked; otherwise the newest timestamped
+    backup beside the store. Exit 0 when valid, 2 when missing/corrupt.
+    """
+    if args.force or getattr(args, "keep", None) is not None:
+        print("error: --verify cannot be combined with --force or --keep", file=sys.stderr)
+        return 2
+    if args.out is not None:
+        backup_path = Path(args.out)
+    else:
+        backups = store_mod.list_backups(store_path)
+        if not backups:
+            print(f"error: no backups found beside {store_path}", file=sys.stderr)
+            return 2
+        backup_path = backups[0]
+    try:
+        passphrase = _passphrase_for(backup_path) if backup_path.is_file() else None
+        count = store_mod.verify_backup(backup_path, passphrase=passphrase)
+    except FileNotFoundError:
+        print(f"error: backup file not found: {backup_path}", file=sys.stderr)
+        return 2
+    except (store_mod.EncryptedStoreError, crypto_mod.DecryptionError):
+        raise
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except OSError as exc:
+        print(f"error: cannot read {backup_path}: {exc}", file=sys.stderr)
+        return 2
+    noun = "note" if count == 1 else "notes"
+    print(f"Backup OK: {backup_path} ({count} {noun})")
     return 0
 
 
@@ -2702,9 +2956,81 @@ def build_parser() -> argparse.ArgumentParser:
         "too, and cannot be combined with --valid-until.",
     )
     p.add_argument(
-        "--supersedes", default=None, help="ID or unique prefix of the note this decision replaces."
+        "--supersedes",
+        action="append",
+        default=None,
+        metavar="NOTE_ID",
+        help="ID or unique prefix of an outdated note this note replaces. "
+        "Repeatable. Works on plain notes too; replaced notes are stamped "
+        "superseded_by and excluded from recall by default.",
+    )
+    p.add_argument(
+        "--link",
+        action="append",
+        default=None,
+        metavar="NOTE_ID",
+        help="Link this note to another note (id or unique prefix) in the "
+        "memory graph. Repeatable.",
     )
     p.set_defaults(func=cmd_remember)
+
+    p = sub.add_parser(
+        "extract",
+        help="Extract facts from conversation text and save each as a note "
+        "(local Ollama when reachable, rule fallback otherwise).",
+    )
+    p.add_argument("text", nargs="?", default=None, help="Conversation text to extract from.")
+    p.add_argument(
+        "--from-file",
+        default=None,
+        metavar="FILE",
+        help="Read the conversation from FILE (UTF-8) instead of an argument.",
+    )
+    p.add_argument("--stdin", action="store_true", help="Read the conversation from stdin.")
+    p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Preview the extracted facts without saving anything.",
+    )
+    p.add_argument(
+        "--rules",
+        action="store_true",
+        help="Skip Ollama and use the rule-based heuristic only.",
+    )
+    p.add_argument(
+        "--no-fallback",
+        action="store_true",
+        help="Fail instead of falling back to rules when Ollama is unreachable.",
+    )
+    p.add_argument(
+        "--model",
+        default=None,
+        help="Ollama model (default: AGENT_MEMORY_OLLAMA_MODEL or llama3.2).",
+    )
+    p.add_argument(
+        "--ollama-url",
+        default=None,
+        help="Ollama base URL (default: AGENT_MEMORY_OLLAMA_URL or http://127.0.0.1:11434).",
+    )
+    p.add_argument(
+        "--timeout",
+        type=float,
+        default=60.0,
+        help="Ollama request timeout in seconds (default: 60).",
+    )
+    p.add_argument("--tags", default=None, help="Extra tags for saved facts, comma-separated.")
+    p.add_argument(
+        "--session",
+        default=None,
+        help="Session for saved facts (default: the config file session, else 'default').",
+    )
+    p.add_argument(
+        "--source",
+        default=None,
+        help="Provenance label stored on saved facts (default: the file path, stdin or extract).",
+    )
+    p.add_argument("--json", action="store_true", help="Print the result as single-line JSON.")
+    p.set_defaults(func=cmd_extract)
 
     p = sub.add_parser("resolve", help="Look up one decision at a point in time.")
     p.add_argument("policy_key", help="Decision to look up, e.g. login.rate_limit.")
@@ -2730,6 +3056,28 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.set_defaults(func=cmd_conflicts)
 
+    p = sub.add_parser(
+        "similar",
+        help="Find active notes similar to a text (conflict candidates "
+        "a new note may need to supersede).",
+    )
+    p.add_argument("text", help="Candidate note text to compare against stored notes.")
+    p.add_argument("--limit", type=int, default=5)
+    p.add_argument(
+        "--threshold",
+        type=float,
+        default=0.3,
+        help="Minimum token-overlap similarity, above 0 and at most 1 (default: 0.3).",
+    )
+    p.add_argument("--tags", default=None, help="Tags the candidate would carry, comma-separated.")
+    p.add_argument(
+        "--include-superseded",
+        action="store_true",
+        help="Also compare against outdated notes (skipped by default).",
+    )
+    p.add_argument("--json", action="store_true", help="Print the JSON result on one line.")
+    p.set_defaults(func=cmd_similar)
+
     p = sub.add_parser("recall", help="Search notes by keyword, fuzzy match, regex.")
     p.add_argument("query")
     mode = p.add_mutually_exclusive_group()
@@ -2747,6 +3095,17 @@ def build_parser() -> argparse.ArgumentParser:
         "--regex",
         action="store_true",
         help="Match the query as a regular expression over note text, ignoring case.",
+    )
+    mode.add_argument(
+        "--hybrid",
+        action="store_true",
+        help="Fuse BM25, TF-IDF and (when installed) embedding rankings (reciprocal rank fusion).",
+    )
+    mode.add_argument(
+        "--embed",
+        action="store_true",
+        help="Rank by local embedding similarity (needs the optional "
+        "agent-memory-mini[embeddings] extra, no API key).",
     )
     mode.add_argument(
         "--semantic",
@@ -2772,9 +3131,20 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument(
         "--format",
-        choices=("json", "markdown"),
+        choices=("json", "jsonl", "markdown"),
         default="json",
-        help="Output format: json (default) or markdown.",
+        help="Output format: json (default), jsonl (one object per match) or markdown.",
+    )
+    p.add_argument(
+        "--graph",
+        action="store_true",
+        help="Also return memory graph neighbours of the matches (explicit "
+        "links and shared tags), marked _graph_via, ranked below matches.",
+    )
+    p.add_argument(
+        "--include-superseded",
+        action="store_true",
+        help="Also return outdated notes replaced via remember --supersedes (excluded by default).",
     )
     p.add_argument("--json", action="store_true", help="Print the JSON result on one line.")
     p.add_argument(
@@ -2783,6 +3153,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Also write the printed output to this file (parent directories are created).",
     )
     p.set_defaults(func=cmd_recall)
+
+    p = sub.add_parser("graph", help="Show memory graph neighbours of one note.")
+    p.add_argument("record_id", help="Note id or unique prefix.")
+    p.add_argument("--depth", type=int, default=1, help="Hops to walk from the note (default: 1).")
+    p.add_argument("--json", action="store_true", help="Print the JSON result on one line.")
+    p.set_defaults(func=cmd_graph)
 
     p = sub.add_parser("search", help="Search note text, best match first.")
     p.add_argument("query", help="Words to search for in note text, ignoring case.")
@@ -2800,6 +3176,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--after", default=None, help="Only search notes on or after YYYY-MM-DD.")
     p.add_argument("--before", default=None, help="Only search notes on or before YYYY-MM-DD.")
+    p.add_argument(
+        "--regex",
+        action="store_true",
+        help="Treat the query as a regular expression over note text, ignoring case.",
+    )
     p.add_argument("--json", action="store_true", help="Print the JSON result on one line.")
     p.set_defaults(func=cmd_search)
 
@@ -2933,6 +3314,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Order tags by count (highest first) or name.",
     )
+    p.add_argument("--json", action="store_true", help="Print the JSON result on one line.")
     p.set_defaults(func=cmd_tags)
     tag_sub = p.add_subparsers(dest="tags_command")
     tp = tag_sub.add_parser(
@@ -3224,6 +3606,12 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("backup", help="Copy the store file to a backup.")
     p.add_argument("--out", metavar="FILE", help="Write to FILE instead of a timestamped path.")
     p.add_argument("--force", action="store_true", help="Allow replacing an existing --out file.")
+    p.add_argument(
+        "--verify",
+        action="store_true",
+        help="Check a backup's integrity without restoring it: the --out file, "
+        "or the newest timestamped backup beside the store.",
+    )
     p.add_argument(
         "--keep",
         type=int,

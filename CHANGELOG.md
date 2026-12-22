@@ -9,12 +9,40 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - Rename a workspace with `agent-memory workspace rename <old> <new>`: the store path is kept, renaming the current workspace updates the current pointer, and an unknown old name or an already-used new name (including the implicit `default`) fails with exit code 2 and changes nothing (#259).
+- Edit a note in place in the TUI: pressing `e` on the selected note opens its text prefilled, Enter saves through the same store write path as CLI `edit` (id, timestamp, tags and session kept), Esc cancels with no change, and empty text is refused with a visible message; it works on the searched/tag-filtered list and keeps the selection on the edited note (#261).
+
+- Check a backup's integrity without restoring it with `agent-memory backup --verify` (the newest timestamped backup beside the store, or a chosen file with `--out FILE`): prints the note count and exits 0 when valid, exits 2 for a missing or corrupt archive, and never modifies the store or the backup (#300).
+### Changed
+
+- Recall latency: the index and embedding sidecars are now compact binary files (`<store>.index.bin`, `<store>.embed.bin`) instead of JSON, so a cold start parses arrays instead of a multi-megabyte JSON document; old `.index.json` / `.embed.json` sidecars are read once and migrated automatically. Embedding vectors are stored unit-normalised as float32 in one contiguous block and scored by dot product (through numpy when it is already imported, as fastembed brings it in; the core still imports nothing new), the embedding cache is trusted by store fingerprint like the index instead of re-hashing every note per query, exact-token tie-breaks are only computed for tied scores, and recency timestamps are parsed once and cached. On the LoCoMo retrieval benchmark (1,536 questions, hit@10 unchanged at 0.7194 for hybrid with embeddings) warm hybrid recall is now dominated by embedding the query itself, about 14 ms median on the largest conversation locally, down from about 260 ms mean before.
+
+### Added
+
+- MCP `recall` tool accepts a `semantic` boolean argument to rank matches with TF-IDF cosine similarity over stemmed terms (mirroring `recall --semantic`), combining with existing filters while leaving default BM25 recall unchanged and rejecting non-boolean values or `exact: true` with an MCP tool error (#279).
+
+- Conflict/update handling: `remember --supersedes <id>` (repeatable) now works on plain notes too, not only decisions, so a changed fact replaces the outdated note instead of competing with it. Replaced notes stay in the store stamped `superseded_by`/`superseded_at`, `recall` excludes them by default in every mode (`--include-superseded` brings them back), and point-in-time `resolve` still uses them as evidence for the past. New `similar "<text>"` command finds the active notes a candidate fact overlaps (token-overlap similarity, `--threshold`/`--tags`), so conflicts can be detected before saving. Python API: `Memory.remember(supersedes=...)` (one id or a list), `Memory.recall(include_superseded=...)`, `Memory.similar(...)` / `Memory.conflicts(...)`. MCP `remember` accepts `supersedes` as a string or list without a policy key, and MCP `recall` gains `include_superseded`.
+
+- Fact extraction: `agent-memory extract` pulls short standalone facts out of conversation text (argument, `--from-file` or `--stdin`) and saves each as its own note tagged `extracted`, with `source` and `extract_method` fields for provenance; `--dry-run` previews without saving and `--json` prints the full result. A local Ollama model is used when reachable (no API key, nothing leaves the machine; `AGENT_MEMORY_OLLAMA_URL` / `AGENT_MEMORY_OLLAMA_MODEL` or `--ollama-url` / `--model` override the `http://127.0.0.1:11434` / `llama3.2` defaults), with an honest rule-based heuristic as fallback when Ollama is down; `--rules` forces the heuristic and `--no-fallback` fails instead. Python API: `Memory.extract(text, dry_run=..., extractor=...)`, where an extractor callable can be injected. The core stays dependency-free.
+- Optional local embeddings: `pip install "agent-memory-mini[embeddings]"` adds fastembed (ONNX, no torch, no API key, model `BAAI/bge-small-en-v1.5` by default, override with `AGENT_MEMORY_EMBED_MODEL`), then `agent-memory recall --embed "car"` ranks notes by embedding cosine similarity so a note about a vehicle matches with no shared words, and `Memory.recall(embed=True)` does the same from Python (an embedder callable can also be injected). Note vectors cache in a `<store>.embed.bin` sidecar for plain unfiltered stores, keyed by note id and text hash; encrypted and filtered recall never write it. Without the extra, `--embed` fails with the install hint and `--hybrid` keeps its BM25 plus TF-IDF fusion; with the extra, `--hybrid` includes the embedding ranking automatically. The core install stays dependency-free.
+
+- Hybrid recall: `agent-memory recall --hybrid` and `Memory.recall(hybrid=True)` fuse the BM25 keyword ranking and the TF-IDF semantic ranking with reciprocal rank fusion, so exact keyword matches and stemmed concept matches surface together. Default, semantic, fuzzy, regex and exact recall are unchanged.
+- Persistent inverted index sidecar (`<store>.index.bin`) for plain unfiltered stores: BM25 and TF-IDF scores come from token postings instead of retokenising every note per query, keyed by store size and modification time with silent fallback to the full scan on any mismatch or corruption. Encrypted and filtered recall never use it. The Python API also caches parsed records while the store file is unchanged.
+
+## [0.9.0] - 2026-12-21
+
+### Added
+
+- Memory graph v1: link notes with `remember --link <note-id>` (repeatable, stored as a `links` list), walk neighbours with `agent-memory graph <note-id> [--depth N]`, and expand recall with `recall --graph`, which appends graph neighbours marked `_graph_via`/`_graph_weight` ranked by a decayed score below the matches. Edges also come from shared tags computed at query time, weighted down as a tag gets common and ignored past half the store. Python API: `Memory.remember(links=[...])`, `Memory.graph(note_id)` and `Memory.recall(graph=True)`. Old notes without links work unchanged; no new dependencies.
+- `tags --json` prints single-line JSON output for the `tags` listing command (#295).
+- `recall --format jsonl` prints one JSON object per match and writes the same lines to `--out`. No matches produce an empty stream (#293).
 - Self-hosted Docker deployment: a `Dockerfile` (python slim, non-root user, `/data` volume for the store, `/health` healthcheck, `agent-memory serve` on port 8765 with the token from `AGENT_MEMORY_TOKEN`) and a `docker-compose.yml` binding the port to `127.0.0.1` on the host, plus a README section with the security warning to set a real token and use a TLS reverse proxy before any public exposure.
+- Search note text by pattern with `agent-memory search --regex "TODO|FIXME"`: the query is a case-insensitive regular expression over note text only, ranked by match count then newest stored first; the existing session, tag, date, limit and `--json` filters keep working, an invalid pattern fails with exit code 2, and plain `search` is unchanged (#257).
+
+- MCP registry listing support: `server.json` for the official MCP registry, an `agent-memory-mini` console-script alias so `uvx agent-memory-mini mcp` works, and a publish workflow using GitHub OIDC.
 
 ### Changed
 
 - Git sync conflict handling: when both sides diverged, notes merge by id as a union and the same note edited on both sides now resolves to the newest version (`updated_at`, stamped by `edit`, falling back to `recorded_at` then `timestamp`; a tie keeps the local version) instead of aborting the sync - the resolved ids are named in the sync summary and the older version stays in git history. A note deleted on one side but edited on the other is kept in its edited form. `sync --status` also reports the last fetch time (`last_fetch` in `--json`), and fetch/push failures name the likely cause (authentication, missing remote repository, or network) with the fix to try.
-
 
 ## [0.8.0] - 2026-12-21
 
@@ -194,7 +222,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Validate that `recall --limit` and `list --limit` are positive integers (#21).
 - Run the test suite in CI on Python 3.10, 3.11, and 3.12 (#22).
 
-[Unreleased]: https://github.com/Xylos-Labs/agent-memory-mini/compare/v0.8.0...main
+[Unreleased]: https://github.com/Xylos-Labs/agent-memory-mini/compare/v0.9.0...main
+[0.9.0]: https://github.com/Xylos-Labs/agent-memory-mini/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/Xylos-Labs/agent-memory-mini/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/Xylos-Labs/agent-memory-mini/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/Xylos-Labs/agent-memory-mini/compare/v0.5.0...v0.6.0

@@ -180,6 +180,9 @@ def test_cli_tags_listing_still_works_and_rename_rejects_listing_flags(tmp_path)
     rejected = _run(tmp_path, "tags", "--session", "work", "rename", "logins", "login")
     assert rejected.returncode == 2
     assert "only apply to listing tags" in rejected.stderr
+    rejected_json = _run(tmp_path, "tags", "--json", "rename", "logins", "login")
+    assert rejected_json.returncode == 2
+    assert "only apply to listing tags" in rejected_json.stderr
     assert store_file.read_bytes() == before
 
 
