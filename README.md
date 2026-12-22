@@ -1,5 +1,7 @@
 # agent-memory-mini
 
+<!-- mcp-name: io.github.Xylos-Labs/agent-memory-mini -->
+
 [![CI](https://github.com/Xylos-Labs/agent-memory-mini/actions/workflows/ci.yml/badge.svg)](https://github.com/Xylos-Labs/agent-memory-mini/actions/workflows/ci.yml)
 [![GitHub stars](https://img.shields.io/github/stars/Xylos-Labs/agent-memory-mini?style=flat)](https://github.com/Xylos-Labs/agent-memory-mini/stargazers)
 [![GitHub forks](https://img.shields.io/github/forks/Xylos-Labs/agent-memory-mini?style=flat)](https://github.com/Xylos-Labs/agent-memory-mini/network/members)
@@ -8,7 +10,7 @@
 
 Tiny file-based session memory for coding agents: remember, recall, list, summarise. No server, no API key, no GPU, no embeddings.
 
-Built by [Xylos Labs](https://github.com/Xylos-Labs) as an open-source, reproducible project. The store is one JSONL file, one record per line, so you can read it, grep it, and back it up like any other file.
+Created by Umesh Tharuka Malaviarachchi at [Xylos Labs](https://github.com/Xylos-Labs) as an open-source, reproducible project. The store is one JSONL file, one record per line, so you can read it, grep it, and back it up like any other file.
 
 ![agent-memory-mini terminal demo](docs/demo.gif)
 
@@ -141,6 +143,45 @@ python -m agent_memory recall --regex "bug #[0-9]+"
 # Combines with --session, --tag, --days, --limit and --sort as usual
 python -m agent_memory recall --semantic "deploying database migration failure"
 
+# Hybrid: fuse keyword (BM25) and semantic (TF-IDF) rankings, so exact
+# matches and stemmed concept matches surface together. Plain stores
+# also get a persistent binary index sidecar (<store>.index.bin) so recall
+# scores candidate notes from postings instead of rescanning the store
+python -m agent_memory recall --hybrid "deploying database migration failure"
+
+# Embeddings (optional): rank by meaning with a small local model, so
+# "car" finds a note about a "vehicle" with no shared words. Needs the
+# optional extra - fastembed (ONNX, no torch), no API key, the model
+# (BAAI/bge-small-en-v1.5, override with AGENT_MEMORY_EMBED_MODEL)
+# downloads once and then works offline. Note vectors are cached in a
+# compact binary <store>.embed.bin sidecar for plain stores
+# (unit-normalised float32 vectors, scored by dot product). When the extra is
+# installed, --hybrid includes the embedding ranking automatically.
+pip install "agent-memory-mini[embeddings]"
+python -m agent_memory recall --embed "car"
+
+# Extract facts from a conversation instead of saving the whole chat:
+# each fact becomes its own note, tagged "extracted" with its source.
+# Uses a local Ollama model when reachable (no API key, nothing leaves
+# the machine; AGENT_MEMORY_OLLAMA_URL / AGENT_MEMORY_OLLAMA_MODEL
+# override the defaults) and falls back to a rule heuristic when it is
+# not. Preview first with --dry-run; --rules forces the heuristic and
+# --no-fallback fails instead of falling back
+python -m agent_memory extract --from-file chat.txt --dry-run
+python -m agent_memory extract --from-file chat.txt
+python -m agent_memory extract "I live in Colombo. We decided to use PostgreSQL." --rules
+
+# Conflict / update: when a fact changes, supersede the outdated note.
+# The old note stays in the store stamped superseded_by (resolve still
+# uses it for point-in-time questions about the past), but recall
+# excludes it by default. --supersedes is repeatable and works on
+# plain notes, no --policy-key needed. similar finds the active notes
+# a candidate fact overlaps, before you save it
+python -m agent_memory similar "User lives in Kandy with family"
+python -m agent_memory remember "User lives in Kandy" --supersedes a1b2c3d4
+python -m agent_memory recall "User lives"                        # current note only
+python -m agent_memory recall "User lives" --include-superseded   # outdated too
+
 # Newest notes, or filtered
 python -m agent_memory list --limit 10
 python -m agent_memory list --tag bug
@@ -186,6 +227,10 @@ python -m agent_memory recall "login" --after 2026-11-01 --before 2026-11-30
 # Save the recall result as JSON as well as printing it
 python -m agent_memory recall "login" --out results.json
 
+# Print one JSON object per matching note in ranked order. No matches print nothing.
+python -m agent_memory recall "login" --format jsonl
+python -m agent_memory recall "login" --format jsonl --out results.jsonl
+
 # Print recall matches as Markdown sections instead of JSON
 python -m agent_memory recall "login" --format markdown
 python -m agent_memory recall "login" --format markdown --out results.md
@@ -205,6 +250,7 @@ python -m agent_memory search "TODO|FIXME" --regex   # pattern over note text
 # Count tags across all sessions or in one session
 python -m agent_memory tags
 python -m agent_memory tags --session auth
+python -m agent_memory tags --json   # one line, for scripts
 
 # Rename a tag on every note, for bulk tag cleanup; the changed count is
 # printed. Renaming into an existing tag merges them (a note carrying both
@@ -375,6 +421,33 @@ in future sessions, dot-source its full path from your PowerShell profile.
 
 An unsupported shell name prints an error and exits with code 2.
 
+## Memory graph
+
+Notes can link to each other, and recall can walk those links. Link a
+note to an earlier one when you save it (`--link` takes an id or unique
+prefix and is repeatable), then ask for a note's neighbours or expand
+recall results with related notes:
+
+```bash
+agent-memory remember "login rate limit is 5" --tags auth
+agent-memory remember "mobile login allows 3" --link a1b2c3d4
+agent-memory graph a1b2c3d4            # neighbours, with depth and weight
+agent-memory graph a1b2c3d4 --depth 2  # walk two hops
+agent-memory recall "rate limit" --graph
+```
+
+Edges come from explicit links (weight 1.0) and from shared tags,
+computed at query time - a shared tag weighs less the more notes carry
+it, and a tag on more than half the store is ignored so it cannot wire
+everything together. `recall --graph` returns the matches first, then
+their graph neighbours marked `_graph_via` (the match they came from)
+and `_graph_weight`, ranked by a decayed score so a neighbour of the
+top match beats a neighbour of a weak one. Old notes without links
+work unchanged, and everything is computed locally from the store - no
+embeddings, no model download. The Python API mirrors it:
+`memory.remember(text, links=[note_id])`, `memory.graph(note_id)` and
+`memory.recall(query, graph=True)`.
+
 ## Python API
 
 Embed the store in your own tool without shelling out to the CLI:
@@ -392,7 +465,7 @@ print(hits[0]["text"])
 falls back to the CLI rules (`AGENT_MEMORY_STORE`, current workspace,
 config file, then `.agent-memory/memory.jsonl`). Methods: `remember`
 (with tags, session and the decision fields), `recall`, `search`,
-`list`, `count` and `resolve` for point-in-time decisions. Notes
+`list`, `count`, `graph` and `resolve` for point-in-time decisions. Notes
 written through the API are visible to the CLI and the MCP server, and
 the other way round. No extra dependencies.
 
@@ -456,7 +529,7 @@ agent-memory mcp
 # prompts: handoff (optional session argument)
 ```
 
-Point the client at `agent-memory mcp` (or `python -m agent_memory mcp`). It uses the same store as the CLI: pass `--store PATH` before `mcp`, set `AGENT_MEMORY_STORE`, or switch workspace with `workspace use`. Each tool mirrors its CLI command and returns the same JSON. Stdlib only, no new dependency. MCP is an open standard, so any MCP client works, not just Claude:
+Point the client at `agent-memory mcp` (or `python -m agent_memory mcp`). It uses the same store as the CLI: pass `--store PATH` before `mcp`, set `AGENT_MEMORY_STORE`, or switch workspace with `workspace use`. Each tool mirrors its CLI command and returns the same JSON — including `recall` with `"semantic": true` for TF-IDF cosine ranking over stemmed terms alongside the existing `session`, `tag`, `tags`, `days`, `after`, `before`, `limit` and `sort` filters (mutually exclusive with `"exact": true`). Stdlib only, no new dependency. MCP is an open standard, so any MCP client works, not just Claude:
 
 The server also exposes resources and a prompt, for clients that prefer to attach context instead of calling a tool. `resources/list` offers `memory://notes` (all notes as a JSON array), `memory://sessions` and `memory://tags` (note counts by session and by tag, as JSON objects), plus one `memory://note/<id>` resource per note; `resources/templates/list` advertises the `memory://note/{id}` template, and reading a note id (or unique prefix) returns that one note as JSON. Reading an unknown note or resource URI returns an MCP error (code -32002) instead of an empty result. `prompts/list` offers one prompt, `handoff`, with an optional `session` argument; `prompts/get` for it returns the same markdown brief as `export --format handoff` (last 7 days), narrowed to that session when one is given.
 

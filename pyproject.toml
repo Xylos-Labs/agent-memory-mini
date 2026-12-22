@@ -21,6 +21,9 @@ classifiers = [
 dependencies = []
 
 [project.optional-dependencies]
+embeddings = [
+  "fastembed>=0.3",
+]
 dev = [
   "pytest>=7.0",
   "pytest-cov>=4.0",
@@ -30,6 +33,7 @@ dev = [
 
 [project.scripts]
 agent-memory = "agent_memory.__main__:main"
+agent-memory-mini = "agent_memory.__main__:main"
 
 [tool.setuptools.dynamic]
 version = { attr = "agent_memory.__version__" }

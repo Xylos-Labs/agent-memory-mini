@@ -2,5 +2,5 @@
 
 from .api import Memory
 
-__version__ = "0.8.0"
+__version__ = "0.9.0"
 __all__ = ["Memory", "__version__"]
