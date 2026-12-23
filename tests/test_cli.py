@@ -599,6 +599,21 @@ def test_cli_doctor_missing_store_reports_zero_and_exits_zero(tmp_path):
     assert not (tmp_path / "memory.jsonl").exists()
 
 
+def test_cli_doctor_store_size(tmp_path):
+    store = tmp_path / "memory.jsonl"
+    for content, expected in (
+        (None, "missing"),
+        (b"", "0 B (empty)"),
+        (b"x" * 1536, "1.5 KiB"),
+    ):
+        if content is not None:
+            store.write_bytes(content)
+        result = _run(tmp_path, "doctor", "--store-size")
+        assert result.returncode == 0, result.stderr
+        assert str(store) in result.stdout
+        assert expected in result.stdout
+
+
 def test_cli_doctor_valid_store_exits_zero(tmp_path):
     _run(tmp_path, "remember", "first note")
     _run(tmp_path, "remember", "second note")

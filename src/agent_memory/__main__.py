@@ -2592,7 +2592,34 @@ def _print_doctor_summary(checked, valid, errors, warnings) -> None:
     print(summary)
 
 
+def _print_store_size(path: Path) -> int:
+    try:
+        size = path.stat().st_size
+    except FileNotFoundError:
+        print(f"Store size: {path} — missing")
+        return 0
+    except OSError as exc:
+        print(f"error: cannot measure store {path}: {exc}", file=sys.stderr)
+        return 2
+
+    if size == 0:
+        display = "0 B (empty)"
+    elif size < 1024:
+        display = f"{size} B"
+    else:
+        value = size / 1024
+        for unit in ("KiB", "MiB", "GiB", "TiB"):
+            if value < 1024 or unit == "TiB":
+                break
+            value /= 1024
+        display = f"{value:.1f} {unit}"
+    print(f"Store size: {path} — {display}")
+    return 0
+
+
 def cmd_doctor(args) -> int:
+    if getattr(args, "store_size", False):
+        return _print_store_size(_store_path(args))
     if getattr(args, "fix", False):
         try:
             fixes, remaining, backup_path = store_mod.fix_store(_store_path(args))
@@ -3649,11 +3676,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_restore)
 
     p = sub.add_parser("doctor", help="Validate the JSONL store line by line.")
-    p.add_argument(
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument(
         "--fix",
         action="store_true",
         help="Fix safe problems (missing trailing newline, duplicate ids,"
         " unparseable timestamps), backing up the store first.",
+    )
+    mode.add_argument(
+        "--store-size", action="store_true", help="Report the size of the store file."
     )
     p.set_defaults(func=cmd_doctor)
 

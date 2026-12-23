@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Add `doctor --store-size` to show the selected store path and its size on disk.
+
 ### Changed
 
 - README refresh: benchmark table updated with the current-main LoCoMo result (hit@10 0.8066 vs Mem0 OSS infer=False 0.7331 in the same test, with the link caveat stated), framework plugin list added, embeddings install shown in Quick start, contributors welcome section expanded, and the demo GIF regenerated for the current version.
