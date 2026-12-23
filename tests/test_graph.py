@@ -1,0 +1,167 @@
+"""Memory graph: explicit links, shared-tag edges, depth, recall expansion."""
+
+import json
+
+import pytest
+
+from agent_memory import __main__ as main_mod
+from agent_memory import graph as graph_mod
+from agent_memory.api import Memory
+
+
+def _rec(rid, text, tags=None, links=None):
+    record = {
+        "id": rid,
+        "timestamp": "2026-01-01T00:00:00+00:00",
+        "session": "default",
+        "text": text,
+        "tags": tags or [],
+    }
+    if links is not None:
+        record["links"] = links
+    return record
+
+
+def _store(tmp_path):
+    return str(tmp_path / "memory.jsonl")
+
+
+def _run(capsys, *argv):
+    code = main_mod.main(list(argv))
+    out = capsys.readouterr()
+    return code, out.out, out.err
+
+
+def test_explicit_link_neighbours_both_directions():
+    recs = [
+        _rec("aaaa1111", "login rate limit is 5"),
+        _rec("bbbb2222", "mobile login allows 3", links=["aaaa1111"]),
+        _rec("cccc3333", "grocery list"),
+    ]
+    found = graph_mod.neighbours(recs, "aaaa1111")
+    assert [item["note"]["id"] for item in found] == ["bbbb2222"]
+    assert found[0]["via"] == ["link"]
+    assert found[0]["weight"] == 1.0
+    back = graph_mod.neighbours(recs, "bbbb2222")
+    assert [item["note"]["id"] for item in back] == ["aaaa1111"]
+
+
+def test_shared_tag_edge_and_common_tag_ignored():
+    recs = [
+        _rec("aaaa1111", "auth token refresh", tags=["auth", "note"]),
+        _rec("bbbb2222", "auth session expiry", tags=["auth", "note"]),
+        _rec("cccc3333", "deploy checklist", tags=["note"]),
+        _rec("dddd4444", "weekly review", tags=["note"]),
+    ]
+    # auth is on 2 of 4 notes: an edge. note is on all 4: ignored.
+    found = graph_mod.neighbours(recs, "aaaa1111")
+    assert [item["note"]["id"] for item in found] == ["bbbb2222"]
+    assert found[0]["via"] == ["tag:auth"]
+    assert found[0]["weight"] == 0.5
+    assert graph_mod.neighbours(recs, "cccc3333") == []
+
+
+def test_old_notes_without_links_and_dangling_links():
+    recs = [
+        _rec("aaaa1111", "old note, no links field"),
+        _rec("bbbb2222", "links to a deleted note", links=["zzzz9999", "bbbb2222"]),
+    ]
+    assert graph_mod.neighbours(recs, "aaaa1111") == []
+    assert graph_mod.neighbours(recs, "bbbb2222") == []
+
+
+def test_depth_walks_hops_with_decay():
+    recs = [
+        _rec("aaaa1111", "first"),
+        _rec("bbbb2222", "second", links=["aaaa1111"]),
+        _rec("cccc3333", "third", links=["bbbb2222"]),
+    ]
+    one = graph_mod.neighbours(recs, "aaaa1111", depth=1)
+    assert [item["note"]["id"] for item in one] == ["bbbb2222"]
+    two = graph_mod.neighbours(recs, "aaaa", depth=2)
+    assert [(item["note"]["id"], item["depth"]) for item in two] == [
+        ("bbbb2222", 1),
+        ("cccc3333", 2),
+    ]
+
+
+def test_missing_id_and_bad_depth_raise():
+    recs = [_rec("aaaa1111", "only note")]
+    with pytest.raises(ValueError):
+        graph_mod.neighbours(recs, "nope")
+    with pytest.raises(ValueError):
+        graph_mod.neighbours(recs, "aaaa1111", depth=0)
+
+
+def test_recall_expansion_ranking_and_markers():
+    recs = [
+        _rec("aaaa1111", "login login login bug fixed in auth"),
+        _rec("bbbb2222", "login page redesign notes from the design review meeting"),
+        _rec("cccc3333", "session cookie lifetime", links=["aaaa1111"]),
+        _rec("dddd4444", "password reset email", links=["bbbb2222"]),
+    ]
+    out = graph_mod.related(recs, "login", limit=2)
+    ids = [r["id"] for r in out]
+    assert ids[:2] == ["aaaa1111", "bbbb2222"]
+    # Neighbour of the top seed ranks above neighbour of the second seed.
+    assert ids[2:] == ["cccc3333", "dddd4444"]
+    assert out[2]["_graph_via"] == "aaaa1111"
+    assert out[2]["_graph_weight"] > out[3]["_graph_weight"]
+    assert "_graph_via" not in out[0]
+
+
+def test_cli_remember_link_graph_and_recall_graph(tmp_path, capsys):
+    store = _store(tmp_path)
+    code, out, _ = _run(capsys, "--store", store, "remember", "login rate limit is 5")
+    assert code == 0
+    first = json.loads(out)
+    code, out, _ = _run(
+        capsys,
+        "--store",
+        store,
+        "remember",
+        "mobile login allows 3",
+        "--link",
+        first["id"][:6],
+    )
+    assert code == 0
+    second = json.loads(out)
+    assert second["links"] == [first["id"]]
+
+    code, out, _ = _run(capsys, "--store", store, "graph", first["id"])
+    assert code == 0
+    payload = json.loads(out)
+    assert [n["id"] for n in payload["neighbours"]] == [second["id"]]
+    assert payload["neighbours"][0]["via"] == ["link"]
+
+    code, out, _ = _run(capsys, "--store", store, "recall", "rate limit", "--graph")
+    assert code == 0
+    results = json.loads(out)
+    assert results[0]["id"] == first["id"]
+    assert results[1]["id"] == second["id"]
+    assert results[1]["_graph_via"] == first["id"]
+
+
+def test_cli_link_unknown_id_and_graph_missing_id(tmp_path, capsys):
+    store = _store(tmp_path)
+    code, _, err = _run(capsys, "--store", store, "remember", "orphan", "--link", "nope1234")
+    assert code == 2
+    assert "no unique note" in err
+    code, _, err = _run(capsys, "--store", store, "graph", "nope1234")
+    assert code == 2
+    assert "no unique note" in err
+
+
+def test_python_api_graph(tmp_path):
+    memory = Memory(store=_store(tmp_path))
+    first = memory.remember("deploy gate is staging first", tags=["ops"])
+    second = memory.remember("staging database is shared", links=[first["id"]])
+    neighbours = memory.graph(first["id"])
+    assert [item["note"]["id"] for item in neighbours] == [second["id"]]
+    hits = memory.recall("deploy gate", graph=True)
+    assert hits[0]["id"] == first["id"]
+    assert hits[1]["_graph_via"] == first["id"]
+    with pytest.raises(ValueError):
+        memory.remember("bad link", links=["nope1234"])
+    with pytest.raises(ValueError):
+        memory.graph("nope1234")

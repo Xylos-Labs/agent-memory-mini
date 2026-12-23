@@ -6,6 +6,7 @@ Run as a subprocess exactly as a user would.
 import json
 import subprocess
 import sys
+from pathlib import Path
 
 
 def _run(tmp_path, *args, store_path=None):
@@ -225,3 +226,113 @@ def test_import_csv_requires_text_column(tmp_path):
         assert result.returncode == 2
         assert "'text' column" in result.stderr
         assert not (tmp_path / "memory.jsonl").exists()
+
+
+def test_import_markdown_round_trips_an_export(tmp_path):
+    export = [
+        "## Note aaaa1111",
+        "",
+        "- Timestamp: 2026-01-01T00:00:00+00:00",
+        "- Session: work",
+        "- Tags: auth, bug",
+        "",
+        "first note",
+        "",
+        "## Note bbbb2222",
+        "",
+        "- Timestamp: 2026-01-02T00:00:00+00:00",
+        "- Session: default",
+        "- Tags: none",
+        "",
+        "second note",
+        "with a second line",
+        "",
+    ]
+    source = tmp_path / "export.md"
+    source.write_text("\n".join(export), encoding="utf-8")
+    result = _run(tmp_path, "import", str(source), "--format", "markdown")
+    assert result.returncode == 0, result.stderr
+    assert "Imported 2 notes" in result.stdout
+    records = _store_records(tmp_path)
+    assert [r["text"] for r in records] == ["first note", "second note\nwith a second line"]
+    assert records[0]["tags"] == ["auth", "bug"]
+    assert records[0]["session"] == "work"
+    assert records[1]["tags"] == []
+
+
+def test_import_markdown_is_auto_detected_by_suffix_and_dry_run_writes_nothing(tmp_path):
+    source = tmp_path / "notes.md"
+    source.write_text(
+        "## Note x\n\n- Timestamp: 2026-01-01T00:00:00+00:00\n- Session: s\n- Tags: t\n\nhello\n",
+        encoding="utf-8",
+    )
+    preview = _run(tmp_path, "import", str(source), "--dry-run")
+    assert preview.returncode == 0, preview.stderr
+    assert "Would import 1 notes" in preview.stdout
+    assert not (tmp_path / "memory.jsonl").exists()
+    result = _run(tmp_path, "import", str(source))
+    assert result.returncode == 0, result.stderr
+    assert _store_records(tmp_path)[0]["text"] == "hello"
+
+
+def test_import_markdown_reports_malformed_sections_and_imports_the_rest(tmp_path):
+    source = tmp_path / "mixed.md"
+    source.write_text(
+        "## Note good\n\n- Timestamp: 2026-01-01T00:00:00+00:00\n- Session: s\n- Tags: t\n\n"
+        "valid text\n\n## Note broken\n- Bogus: x\n\nbody\n\n",
+        encoding="utf-8",
+    )
+    result = _run(tmp_path, "import", str(source), "--format", "markdown")
+    assert result.returncode == 0, result.stderr
+    assert "skipped line 10" in result.stderr
+    assert [r["text"] for r in _store_records(tmp_path)] == ["valid text"]
+
+
+def test_import_markdown_keeps_multiple_paragraphs_in_one_note(tmp_path):
+    source = tmp_path / "paragraphs.md"
+    source.write_text(
+        "## Note a\n\n"
+        "- Timestamp: 2026-01-01T00:00:00+00:00\n- Session: s\n- Tags: t\n\n"
+        "first paragraph\n\nsecond paragraph\nthird line\n\n"
+        "## Note b\n\n"
+        "- Timestamp: 2026-01-02T00:00:00+00:00\n- Session: s\n- Tags: t\n\n"
+        "next note\n",
+        encoding="utf-8",
+    )
+    result = _run(tmp_path, "import", str(source), "--format", "markdown")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "Imported 2 notes, skipped 0 lines."
+    assert [r["text"] for r in _store_records(tmp_path)] == [
+        "first paragraph\n\nsecond paragraph\nthird line",
+        "next note",
+    ]
+
+
+def test_import_notion_csv(tmp_path):
+    source = Path(__file__).parent / "fixtures" / "notion.csv"
+    args = ("import", str(source), "--format", "notion-csv")
+    preview = _run(tmp_path, *args, "--dry-run")
+    assert preview.returncode == 0, preview.stderr
+    assert preview.stdout.strip() == "Would import 2 notes, skip 1 lines (4)."
+    assert not (tmp_path / "memory.jsonl").exists()
+    result = _run(tmp_path, *args)
+    assert result.returncode == 0, result.stderr
+    first, second = _store_records(tmp_path)
+    assert first["text"] == "Plan, Q1\n\nFirst line\nSecond line"
+    assert first["tags"] == ["data", "work"]
+    assert first["session"] == "team"
+    assert second["text"] == "Reading"
+    assert second["session"] == "default"
+
+
+def test_notion_title_headers_and_no_implicit_conversion(tmp_path):
+    source = tmp_path / "notes.csv"
+    source.write_bytes(b"\xef\xbb\xbf TITLE ,Status\nExample,Open\n")
+    assert _run(tmp_path, "import", str(source)).returncode == 2
+    args = ("import", str(source), "--format", "notion-csv")
+    assert _run(tmp_path, *args).returncode == 0
+    assert _store_records(tmp_path)[0]["text"] == "Example"
+    for header in ("Status", "Name, NAME"):
+        source.write_text(header + "\n", encoding="utf-8")
+        assert _run(tmp_path, *args).returncode == 2
+    assert len(_store_records(tmp_path)) == 1

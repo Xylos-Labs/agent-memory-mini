@@ -20,9 +20,14 @@ Model, kept deliberately small:
 - `sync` commits any uncommitted store change, fetches `origin`,
   fast-forwards when one side is ahead, and when both sides diverged it
   merges with a three-way union of the store lines (see
-  `merge_store_lines`). The same note edited differently on both sides
-  is a conflict: sync aborts the merge, reports it, and leaves the local
-  notes untouched. Nothing is ever silently overwritten.
+  `merge_store_lines`). Notes are matched by id, so a note added on
+  either side is kept. The same note edited differently on both sides
+  resolves to the newest version (by `updated_at`, falling back to
+  `recorded_at` then `timestamp`; a tie keeps the local version), and
+  the resolved ids are named in the sync summary - the older version
+  stays in git history. A note deleted on one side but edited on the
+  other is kept in its edited form, so an edit is never lost to a
+  delete. Only a conflict outside the store file aborts the merge.
 
 Commits need an identity. If `user.name` / `user.email` are not set at
 any level, the repo-local config is set to `agent-memory` /
@@ -34,6 +39,7 @@ Stdlib only, no new dependency. Git itself must be installed.
 import json
 import shutil
 import subprocess
+from datetime import datetime, timezone
 from pathlib import Path
 
 DEFAULT_USER_NAME = "agent-memory"
@@ -45,7 +51,11 @@ class GitError(Exception):
 
 
 class StoreConflictError(GitError):
-    """The same note was changed differently on both sides of a sync."""
+    """Kept for backwards compatibility.
+
+    Same-note edits on both sides now resolve to the newest version
+    instead of raising; see `merge_store_lines`.
+    """
 
 
 def _require_git() -> str:
@@ -198,21 +208,55 @@ def _parse_store_lines(text: str) -> tuple[dict[str, str], list[str]]:
     return by_key, order
 
 
-def merge_store_lines(base_text: str, local_text: str, remote_text: str) -> str:
+def _note_time(line: str) -> datetime | None:
+    """When a note version was last touched, or None when unknowable.
+
+    `updated_at` (set by edit) wins, then `recorded_at`, then
+    `timestamp`. Naive values are read as UTC so versions from
+    different machines compare cleanly.
+    """
+    try:
+        record = json.loads(line)
+    except ValueError:
+        return None
+    if not isinstance(record, dict):
+        return None
+    for field in ("updated_at", "recorded_at", "timestamp"):
+        value = record.get(field)
+        if not isinstance(value, str) or not value.strip():
+            continue
+        try:
+            parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed
+    return None
+
+
+def merge_store_lines_report(
+    base_text: str, local_text: str, remote_text: str
+) -> tuple[str, list[str]]:
     """Three-way union merge of store lines, keyed by note id.
 
-    A note added on either side is kept; a note deleted on one side
-    (present in base, absent there) stays deleted; a note changed on one
-    side takes that side's version. Changing the same note differently
-    on both sides raises StoreConflictError with the conflicting ids.
-    Local order is kept, remote-only notes are appended in remote order.
+    A note added on either side is kept. A note deleted on one side
+    stays deleted only when the other side left it unchanged; a note
+    deleted on one side but edited on the other is kept in its edited
+    form. A note changed on one side takes that side's version. The
+    same note changed differently on both sides resolves to the newest
+    version by `_note_time` (a tie, or no usable time on either side,
+    keeps the local version); the resolved ids are returned alongside
+    the merged text so callers can report them instead of resolving
+    silently. Local order is kept, remote-only notes are appended in
+    remote order.
     """
     base, _ = _parse_store_lines(base_text)
     local, local_order = _parse_store_lines(local_text)
     remote, remote_order = _parse_store_lines(remote_text)
     merged: dict[str, str] = {}
     order: list[str] = []
-    conflicts: list[str] = []
+    resolved: list[str] = []
     for key in local_order + [k for k in remote_order if k not in local_order]:
         local_line = local.get(key)
         remote_line = remote.get(key)
@@ -225,28 +269,86 @@ def merge_store_lines(base_text: str, local_text: str, remote_text: str) -> str:
             elif remote_line == base_line:
                 chosen = local_line
             else:
-                conflicts.append(key)
-                continue
+                local_time = _note_time(local_line)
+                remote_time = _note_time(remote_line)
+                if remote_time is not None and (local_time is None or remote_time > local_time):
+                    chosen = remote_line
+                else:
+                    chosen = local_line
+                resolved.append(key)
         elif local_line is not None:
-            if base_line is not None and remote_line is None:
-                continue  # deleted on the remote side
+            if base_line is not None and local_line == base_line:
+                continue  # deleted on the remote side, unchanged here
             chosen = local_line
         elif remote_line is not None:
-            if base_line is not None and local_line is None:
-                continue  # deleted on the local side
+            if base_line is not None and remote_line == base_line:
+                continue  # deleted on the local side, unchanged there
             chosen = remote_line
         else:  # pragma: no cover - key comes from local or remote by construction
             continue
         merged[key] = chosen
         order.append(key)
-    if conflicts:
-        raise StoreConflictError(
-            "sync conflict: note(s) changed differently on both sides: "
-            + ", ".join(conflicts)
-            + "; resolve it by hand with git, keeping one version of each note"
-        )
     lines = [merged[key] for key in order]
-    return "".join(line + "\n" for line in lines)
+    return "".join(line + "\n" for line in lines), resolved
+
+
+def merge_store_lines(base_text: str, local_text: str, remote_text: str) -> str:
+    """Merged store text only; see `merge_store_lines_report`."""
+    merged, _resolved = merge_store_lines_report(base_text, local_text, remote_text)
+    return merged
+
+
+def _remote_error(action: str, detail: str) -> GitError:
+    """Turn raw git fetch/push output into a clear, actionable error."""
+    lowered = detail.lower()
+    if any(
+        marker in lowered
+        for marker in (
+            "permission denied",
+            "authentication failed",
+            "could not read username",
+            "invalid username or password",
+            "403",
+            "401",
+        )
+    ):
+        hint = (
+            "authentication failed - check your git credentials or SSH key "
+            "for the remote, then run `agent-memory sync` again"
+        )
+    elif any(
+        marker in lowered
+        for marker in (
+            "repository not found",
+            "does not exist",
+            "not found",
+            "no such file or directory",
+            "could not read from remote repository",
+            "repository exists",
+        )
+    ):
+        hint = (
+            "the remote repository was not found - check the origin URL "
+            "(`git remote -v` in the store directory) and that you have "
+            "access to it"
+        )
+    elif any(
+        marker in lowered
+        for marker in (
+            "could not resolve host",
+            "connection refused",
+            "connection timed out",
+            "network is unreachable",
+            "failed to connect",
+        )
+    ):
+        hint = "could not reach the remote - check your network connection and try again"
+    else:
+        hint = "run `agent-memory sync` again, or sync by hand with git in the store directory"
+    message = f"could not {action} origin: {hint}"
+    if detail:
+        message += f" (git said: {detail})"
+    return GitError(message)
 
 
 def _require_git_backed(store_path: Path) -> None:
@@ -264,7 +366,9 @@ def sync_status(store_path: Path) -> dict:
     (for example ``origin/main``, or None when there is no remote or no
     remote branch yet), ``has_remote``, ``ahead`` and ``behind`` counts
     versus the last fetched remote branch (None when they cannot be
-    known without a remote), ``clean``, and ``changed_files``. When a
+    known without a remote), ``clean``, ``changed_files``, and
+    ``last_fetch`` (ISO time of the last fetch from origin, or None
+    when this repo has never fetched). When a
     remote exists but its branch has never been pushed, every local
     commit counts as ahead. Raises GitError with the same message as
     `sync_store` when the store is not git-backed.
@@ -307,6 +411,19 @@ def sync_status(store_path: Path) -> dict:
         else:
             ahead = int(_git(repo, "rev-list", "--count", "HEAD").stdout.strip())
             behind = 0
+    last_fetch = None
+    git_entry = repo / ".git"
+    git_dir = git_entry
+    if git_entry.is_file():
+        # A linked worktree or submodule: .git is a file pointing at the
+        # real git directory.
+        pointer = git_entry.read_text(encoding="utf-8", errors="replace").strip()
+        if pointer.startswith("gitdir:"):
+            target = Path(pointer.split(":", 1)[1].strip())
+            git_dir = target if target.is_absolute() else (repo / target).resolve()
+    fetch_head = git_dir / "FETCH_HEAD"
+    if fetch_head.exists():
+        last_fetch = datetime.fromtimestamp(fetch_head.stat().st_mtime, tz=timezone.utc).isoformat()
     return {
         "branch": branch,
         "remote": remote,
@@ -315,14 +432,17 @@ def sync_status(store_path: Path) -> dict:
         "behind": behind,
         "clean": changed_files == 0,
         "changed_files": changed_files,
+        "last_fetch": last_fetch,
     }
 
 
 def sync_store(store_path: Path) -> str:
     """Pull then push a git-backed store; returns a short summary.
 
-    Raises GitError on any failure. A conflict aborts the merge and
-    leaves the local store exactly as it was, so no note is lost.
+    Raises GitError on any failure. Same-note edits on both sides
+    resolve to the newest version and are named in the summary; only
+    a conflict outside the store file aborts the merge, leaving the
+    local store exactly as it was.
     """
     _require_git()
     _require_git_backed(store_path)
@@ -339,18 +459,24 @@ def sync_store(store_path: Path) -> str:
     fetch = _git(repo, "fetch", "origin", check=False)
     if fetch.returncode != 0:
         detail = (fetch.stderr or fetch.stdout or "").strip()
-        raise GitError(f"could not fetch from origin: {detail}" if detail else "fetch failed")
+        raise _remote_error("fetch from", detail)
     branch = _current_branch(repo)
     remote_ref = f"refs/remotes/origin/{branch}"
     if not _ref_exists(repo, remote_ref):
-        _git(repo, "push", "-u", "origin", branch)
+        push = _git(repo, "push", "-u", "origin", branch, check=False)
+        if push.returncode != 0:
+            detail = (push.stderr or push.stdout or "").strip()
+            raise _remote_error("push to", detail)
         return f"Pushed {branch} to origin (no remote branch existed yet)."
     local = _git(repo, "rev-parse", "HEAD").stdout.strip()
     remote = _git(repo, "rev-parse", remote_ref).stdout.strip()
     if local == remote:
         return f"Already up to date on {branch}."
     if _is_ancestor(repo, remote, local):
-        _git(repo, "push", "origin", branch)
+        push = _git(repo, "push", "origin", branch, check=False)
+        if push.returncode != 0:
+            detail = (push.stderr or push.stdout or "").strip()
+            raise _remote_error("push to", detail)
         return f"Pushed local commits on {branch} to origin."
     if _is_ancestor(repo, local, remote):
         _git(repo, "merge", "--ff-only", f"origin/{branch}")
@@ -368,6 +494,7 @@ def sync_store(store_path: Path) -> str:
         f"origin/{branch}",
         check=False,
     )
+    resolved: list[str] = []
     if merge.returncode == 0:
         _git(repo, "commit", "--no-edit")
     else:
@@ -375,11 +502,7 @@ def sync_store(store_path: Path) -> str:
         if conflicted == [name]:
             local_text = _show_file(repo, "HEAD", name)
             remote_text = _show_file(repo, f"origin/{branch}", name)
-            try:
-                merged = merge_store_lines(base, local_text, remote_text)
-            except StoreConflictError:
-                _git(repo, "merge", "--abort", check=False)
-                raise
+            merged, resolved = merge_store_lines_report(base, local_text, remote_text)
             store_path.write_text(merged, encoding="utf-8")
             _git(repo, "add", "--", name)
             _git(repo, "commit", "-m", "Merge remote memory changes")
@@ -395,9 +518,12 @@ def sync_store(store_path: Path) -> str:
     push = _git(repo, "push", "origin", branch, check=False)
     if push.returncode != 0:
         detail = (push.stderr or push.stdout or "").strip()
-        raise GitError(
-            "could not push to origin: " + detail
-            if detail
-            else "could not push to origin; run `agent-memory sync` again"
+        raise _remote_error("push to", detail)
+    summary = f"Merged remote changes on {branch} and pushed to origin."
+    if resolved:
+        summary += (
+            " Note(s) edited on both sides kept the newest version: "
+            + ", ".join(resolved)
+            + " (older versions stay in git history)."
         )
-    return f"Merged remote changes on {branch} and pushed to origin."
+    return summary

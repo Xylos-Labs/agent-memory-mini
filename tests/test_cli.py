@@ -113,6 +113,29 @@ def test_cli_recall_markdown_out_and_empty(tmp_path, empty_store_dir):
     assert empty.stdout == "No matching notes.\n"
 
 
+def test_cli_recall_jsonl_matches_ranked_results(tmp_path):
+    for text in ("login café\nsecond line", "login cookie", "unrelated"):
+        saved = _run(tmp_path, "remember", text)
+        assert saved.returncode == 0, saved.stderr
+    expected = json.loads(_run(tmp_path, "recall", "login").stdout)
+    out = tmp_path / "nested" / "matches.jsonl"
+    result = _run(tmp_path, "recall", "login", "--format", "jsonl", "--out", str(out))
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.endswith("\n") and result.stdout.count("\n") == 2
+    assert [json.loads(line) for line in result.stdout.splitlines()] == expected
+    assert out.read_text(encoding="utf-8") == result.stdout
+
+
+def test_cli_recall_jsonl_no_matches(tmp_path):
+    _run(tmp_path, "remember", "unrelated")
+    out = tmp_path / "matches.jsonl"
+    out.write_text("stale\n", encoding="utf-8")
+    result = _run(tmp_path, "recall", "login", "--format", "jsonl", "--out", str(out))
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == ""
+    assert out.read_bytes() == b""
+
+
 def test_cli_recall_format_errors_and_json_unchanged(tmp_path):
     note = _run(tmp_path, "remember", "login check", "--tags", "auth")
     assert note.returncode == 0, note.stderr
@@ -123,9 +146,10 @@ def test_cli_recall_format_errors_and_json_unchanged(tmp_path):
     assert as_json.returncode == 0 and as_json.stdout == default.stdout
     one_line = _run(tmp_path, "recall", "login", "--json")
     assert one_line.returncode == 0 and one_line.stdout.count("\n") == 1
-    conflict = _run(tmp_path, "recall", "login", "--format", "markdown", "--json")
-    assert conflict.returncode == 2
-    assert "cannot be combined" in conflict.stderr and conflict.stdout == ""
+    for fmt in ("markdown", "jsonl"):
+        conflict = _run(tmp_path, "recall", "login", "--format", fmt, "--json")
+        assert conflict.returncode == 2
+        assert "cannot be combined" in conflict.stderr and conflict.stdout == ""
     invalid = _run(tmp_path, "recall", "login", "--format", "xml")
     assert invalid.returncode == 2 and "invalid choice" in invalid.stderr
 
@@ -390,6 +414,49 @@ def test_cli_backup_missing_store_fails(tmp_path):
     assert result.stdout == ""
     assert "store file not found" in result.stderr
     assert list(tmp_path.glob("backup-*.jsonl")) == []
+
+
+def test_cli_backup_verify_newest_and_out_file(tmp_path):
+    assert _run(tmp_path, "remember", "keep this note").returncode == 0
+    made = _run(tmp_path, "backup")
+    assert made.returncode == 0, made.stderr
+    backup_path = Path(made.stdout.strip().removeprefix("Backed up to "))
+    store_before = (tmp_path / "memory.jsonl").read_bytes()
+
+    result = _run(tmp_path, "backup", "--verify")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == f"Backup OK: {backup_path} (1 note)"
+
+    result = _run(tmp_path, "backup", "--verify", "--out", str(backup_path))
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "memory.jsonl").read_bytes() == store_before
+
+
+def test_cli_backup_verify_detects_corrupt_archive(tmp_path):
+    assert _run(tmp_path, "remember", "keep this note").returncode == 0
+    corrupt = tmp_path / "backup-2026-01-01T000000.jsonl"
+    corrupt.write_text('{"text": "ok"}\nnot json at all\n', encoding="utf-8")
+    store_before = (tmp_path / "memory.jsonl").read_bytes()
+
+    result = _run(tmp_path, "backup", "--verify", "--out", str(corrupt))
+
+    assert result.returncode == 2
+    assert "corrupt" in result.stderr
+    assert (tmp_path / "memory.jsonl").read_bytes() == store_before
+
+
+def test_cli_backup_verify_missing_and_conflicting_flags(tmp_path):
+    result = _run(tmp_path, "backup", "--verify")
+    assert result.returncode == 2
+    assert "no backups found" in result.stderr
+
+    result = _run(tmp_path, "backup", "--verify", "--out", str(tmp_path / "nope.jsonl"))
+    assert result.returncode == 2
+    assert "not found" in result.stderr
+
+    result = _run(tmp_path, "backup", "--verify", "--keep", "2")
+    assert result.returncode == 2
+    assert "--verify" in result.stderr
 
 
 def test_cli_backups_lists_newest_first_with_dates_and_sizes(tmp_path):
@@ -1432,7 +1499,7 @@ def test_cli_remember_date_backdates_note(tmp_path):
     r = _run(tmp_path, "remember", "met the client", "--date", "2026-11-20T10:00:00+00:00")
     assert r.returncode == 0, r.stderr
     assert json.loads(r.stdout)["timestamp"] == "2026-11-20T10:00:00+00:00"
-    r = _run(tmp_path, "list", "--days", "30")
+    r = _run(tmp_path, "list", "--days", "365")
     assert r.returncode == 0, r.stderr
     out = json.loads(r.stdout)
     assert [note["text"] for note in out] == ["met the client"]
@@ -1782,6 +1849,25 @@ def test_cli_search_ranks_best_text_match_first(tmp_path):
         "login bug fixed",
         "login page style",
     ]
+
+
+def test_cli_search_regex_ranks_by_match_count(tmp_path):
+    _run(tmp_path, "remember", "todo: fix the login flow", "--tags", "bug")
+    _run(tmp_path, "remember", "FIXME and TODO both listed", "--tags", "bug")
+    _run(tmp_path, "remember", "database migration", "--tags", "db")
+    r = _run(tmp_path, "search", "TODO|FIXME", "--regex", "--tag", "bug", "--json")
+    assert r.returncode == 0, r.stderr
+    assert [row["text"] for row in json.loads(r.stdout)] == [
+        "FIXME and TODO both listed",
+        "todo: fix the login flow",
+    ]
+
+
+def test_cli_search_regex_invalid_pattern_exits_two(tmp_path):
+    _run(tmp_path, "remember", "login bug")
+    r = _run(tmp_path, "search", "[unclosed", "--regex")
+    assert r.returncode == 2
+    assert "invalid regex" in r.stderr
 
 
 def test_cli_search_json_prints_single_line(tmp_path):
@@ -2925,6 +3011,25 @@ def test_cli_tags_empty_store(empty_store_dir):
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == {}
 
+    compact_empty = _run(empty_store_dir, "tags", "--json")
+    assert compact_empty.returncode == 0, compact_empty.stderr
+    assert compact_empty.stdout.strip() == "{}"
+
+
+def test_cli_tags_json_prints_single_line_json(tmp_path):
+    _run(tmp_path, "remember", "fixed login bug", "--tags", "bug,auth", "--session", "work")
+    _run(tmp_path, "remember", "login page copy", "--tags", "copy,auth", "--session", "work")
+
+    pretty = _run(tmp_path, "tags", "--session", "work", "--sort", "count")
+    compact = _run(tmp_path, "tags", "--session", "work", "--sort", "count", "--json")
+    assert pretty.returncode == 0, pretty.stderr
+    assert compact.returncode == 0, compact.stderr
+    assert len(pretty.stdout.splitlines()) > 1
+    assert len(compact.stdout.splitlines()) == 1
+    assert (
+        json.loads(compact.stdout) == json.loads(pretty.stdout) == {"auth": 2, "bug": 1, "copy": 1}
+    )
+
 
 def test_cli_tags_session_filter(tmp_path):
     _run(tmp_path, "remember", "fixed login bug", "--tags", "bug,auth", "--session", "work")
@@ -3317,6 +3422,71 @@ def test_cli_remember_decision_flags_need_policy_key(tmp_path):
     assert "need --policy-key" in result.stderr
 
 
+@pytest.mark.parametrize(
+    ("expires", "span"),
+    [("12h", timedelta(hours=12)), ("7d", timedelta(days=7)), ("2w", timedelta(weeks=2))],
+)
+def test_cli_remember_expires_plain_note(tmp_path, expires, span):
+    before = datetime.now(timezone.utc)
+    result = _run(tmp_path, "remember", "short-lived note", "--expires", expires)
+    after = datetime.now(timezone.utc)
+    assert result.returncode == 0, result.stderr
+    record = json.loads(result.stdout)
+    assert "policy_key" not in record
+    valid_until = datetime.fromisoformat(record["valid_until"])
+    assert before + span <= valid_until <= after + span
+
+
+def test_cli_remember_expires_decision_note_and_resolve(tmp_path):
+    result = _run(
+        tmp_path,
+        "remember",
+        "3",
+        "--policy-key",
+        "login.rate_limit",
+        "--expires",
+        "1h",
+    )
+    assert result.returncode == 0, result.stderr
+    record = json.loads(result.stdout)
+    assert record["policy_key"] == "login.rate_limit"
+    assert record["valid_until"] > record["recorded_at"]
+
+    result = _run(tmp_path, "resolve", "login.rate_limit")
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["status"] == "resolved"
+
+    far_future = (datetime.now(timezone.utc) + timedelta(days=30)).date().isoformat()
+    result = _run(tmp_path, "resolve", "login.rate_limit", "--at", far_future)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["status"] == "insufficient_evidence"
+
+
+@pytest.mark.parametrize("expires", ["7", "d7", "0d", "-3d", "7m", ""])
+def test_cli_remember_expires_invalid_fails(tmp_path, expires):
+    result = _run(tmp_path, "remember", "note", f"--expires={expires}")
+    assert result.returncode == 2
+    assert "--expires must be a positive whole number" in result.stderr
+    assert not (tmp_path / "memory.jsonl").exists()
+
+
+def test_cli_remember_expires_and_valid_until_conflict(tmp_path):
+    result = _run(
+        tmp_path,
+        "remember",
+        "note",
+        "--policy-key",
+        "login.rate_limit",
+        "--expires",
+        "7d",
+        "--valid-until",
+        "2026-12-31",
+    )
+    assert result.returncode == 2
+    assert "--expires cannot be used with --valid-until" in result.stderr
+    assert not (tmp_path / "memory.jsonl").exists()
+
+
 def test_cli_remember_bad_effective_from_fails(tmp_path):
     result = _run(
         tmp_path,
@@ -3571,7 +3741,7 @@ def _parser_commands():
     return commands
 
 
-@pytest.mark.parametrize("shell", ["bash", "zsh"])
+@pytest.mark.parametrize("shell", ["bash", "zsh", "powershell"])
 def test_completion_script_contains_commands_and_flags(tmp_path, shell):
     result = _run(tmp_path, "completion", shell)
     assert result.returncode == 0, result.stderr
@@ -3598,7 +3768,55 @@ def test_completion_fish_script(tmp_path):
     assert r"session\'s notes" in result.stdout
 
 
-@pytest.mark.parametrize("shell", ["tcsh", "powershell", ""])
+def test_completion_powershell_script(tmp_path):
+    result = _run(tmp_path, "completion", "powershell")
+    assert result.returncode == 0, result.stderr
+    assert "Register-ArgumentCompleter -Native -CommandName agent-memory" in result.stdout
+    assert "CompleteFilename" in result.stdout
+    assert "session-start" in result.stdout
+
+
+@pytest.mark.skipif(not shutil.which("pwsh"), reason="requires PowerShell 7")
+def test_completion_powershell_completes(tmp_path):
+    script = tmp_path / "complete.ps1"
+    script.write_text(_run(tmp_path, "completion", "powershell").stdout, encoding="utf-8")
+    (tmp_path / "sample notes.txt").touch()
+    # Ask PowerShell itself for completions, without invoking the CLI or loading a profile.
+    check = """
+$ErrorActionPreference = 'Stop'
+. ./complete.ps1
+foreach ($suffix in @('rem', '--store "my notes" stats --to', 'hooks sess',
+    'sessions --sort name prune --old', 'remember list --from', 'completion pow',
+    '--store sam', 'recall --out sam', 'remember --from-file sam')) {
+    $line = "agent-memory $suffix"
+    $results = (TabExpansion2 $line $line.Length).CompletionMatches
+    ConvertTo-Json -Compress -InputObject @($results | ForEach-Object CompletionText)
+}
+"""
+    result = subprocess.run(
+        ["pwsh", "-NoProfile", "-NonInteractive", "-Command", check],
+        cwd=tmp_path,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    answers = [json.loads(line) for line in result.stdout.splitlines()]
+    assert answers[:6] == [
+        ["remember"],
+        ["--top"],
+        ["session-start", "session-end"],
+        ["--older-than"],
+        ["--from-file"],
+        ["powershell"],
+    ]
+    assert len(answers) == 9
+    for paths in answers[6:]:
+        assert any("sample notes.txt" in path for path in paths)
+
+
+@pytest.mark.parametrize("shell", ["tcsh", "cmd", ""])
 def test_completion_unsupported_shell(tmp_path, shell):
     result = _run(tmp_path, "completion", shell)
     assert result.returncode == 2
@@ -3607,6 +3825,7 @@ def test_completion_unsupported_shell(tmp_path, shell):
     assert "bash" in result.stderr
     assert "zsh" in result.stderr
     assert "fish" in result.stderr
+    assert "powershell" in result.stderr
 
 
 def test_completion_requires_shell_argument(tmp_path):
@@ -4190,3 +4409,101 @@ def test_resolve_explain_insufficient_evidence(tmp_path, notes, skipped):
         "Insufficient evidence: no applicable notes.",
         *skipped,
     ]
+
+
+def test_cli_backup_keep_prunes_older_timestamped_backups(tmp_path):
+    assert _run(tmp_path, "remember", "keep this note").returncode == 0
+    for _ in range(4):
+        assert _run(tmp_path, "backup").returncode == 0
+    other = tmp_path / "notes.txt"
+    other.write_text("unrelated", encoding="utf-8")
+    result = _run(tmp_path, "backup", "--keep", "2")
+    assert result.returncode == 0, result.stderr
+    assert "Pruned 3 old backups" in result.stdout
+    left = sorted(p.name for p in tmp_path.glob("backup-*.jsonl"))
+    assert len(left) == 2
+    assert other.exists(), "only timestamped backups are pruned"
+
+
+def test_cli_backup_keep_rejects_zero_and_negative_without_writing(tmp_path):
+    assert _run(tmp_path, "remember", "keep this note").returncode == 0
+    for bad in ("0", "-1"):
+        result = _run(tmp_path, "backup", "--keep", bad)
+        assert result.returncode == 2
+    assert not list(tmp_path.glob("backup-*.jsonl"))
+
+
+def test_cli_sessions_rename_moves_every_note_and_reports_the_count(tmp_path):
+    _run(tmp_path, "remember", "a", "--session", "work")
+    _run(tmp_path, "remember", "b", "--session", "work")
+    _run(tmp_path, "remember", "c", "--session", "home")
+    result = _run(tmp_path, "sessions", "rename", "work", "office")
+    assert result.returncode == 0, result.stderr
+    assert "Renamed session 'work' to 'office' on 2 notes." in result.stdout
+    rows = json.loads(_run(tmp_path, "export", "--format", "json").stdout)
+    assert [(r["text"], r["session"]) for r in rows] == [
+        ("a", "office"),
+        ("b", "office"),
+        ("c", "home"),
+    ]
+
+
+def test_cli_sessions_rename_dry_run_and_missing_session(tmp_path):
+    _run(tmp_path, "remember", "a", "--session", "work")
+    preview = _run(tmp_path, "sessions", "rename", "work", "office", "--dry-run")
+    assert preview.returncode == 0, preview.stderr
+    assert "Would rename session 'work' to 'office' on 1 note." in preview.stdout
+    rows = json.loads(_run(tmp_path, "export", "--format", "json").stdout)
+    assert rows[0]["session"] == "work"
+    missing = _run(tmp_path, "sessions", "rename", "nope", "x")
+    assert missing.returncode == 0
+    assert "No notes in session 'nope'; nothing renamed." in missing.stdout
+    same = _run(tmp_path, "sessions", "rename", "work", "work")
+    assert same.returncode == 0
+    blank = _run(tmp_path, "sessions", "rename", " ", "x")
+    assert blank.returncode == 2
+
+
+def test_cli_list_tags_any_matches_at_least_one_tag(tmp_path):
+    _run(tmp_path, "remember", "fixed login bug", "--tags", "bug,auth")
+    _run(tmp_path, "remember", "login page copy", "--tags", "copy,auth")
+    _run(tmp_path, "remember", "fixed logout bug", "--tags", "bug")
+    _run(tmp_path, "remember", "unrelated note", "--tags", "docs")
+    r = _run(tmp_path, "list", "--tags-any", "bug,copy")
+    assert r.returncode == 0, r.stderr
+    texts = [row["text"] for row in json.loads(r.stdout)]
+    assert sorted(texts) == sorted(["fixed login bug", "login page copy", "fixed logout bug"])
+    # normalization matches --tag / --tags: case-insensitive, trimmed
+    r = _run(tmp_path, "list", "--tags-any", " BUG , Copy ")
+    assert r.returncode == 0, r.stderr
+    assert len(json.loads(r.stdout)) == 3
+    # each note appears once even when it matches several of the requested tags
+    r = _run(tmp_path, "list", "--tags-any", "bug,auth")
+    rows = json.loads(r.stdout)
+    assert len(rows) == len({row["id"] for row in rows})
+
+
+def test_cli_list_tags_and_tags_any_apply_both_filters(tmp_path):
+    _run(tmp_path, "remember", "fixed login bug", "--tags", "bug,auth")
+    _run(tmp_path, "remember", "login page copy", "--tags", "copy,auth")
+    _run(tmp_path, "remember", "fixed logout bug", "--tags", "bug")
+    r = _run(tmp_path, "list", "--tags", "auth", "--tags-any", "bug,copy")
+    assert r.returncode == 0, r.stderr
+    assert sorted(row["text"] for row in json.loads(r.stdout)) == sorted(
+        ["fixed login bug", "login page copy"]
+    )
+    r = _run(tmp_path, "list", "--tags", "bug", "--tags-any", "copy")
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout) == []
+
+
+def test_cli_list_tags_any_combines_with_days_reverse_limit_and_json(tmp_path):
+    _run(tmp_path, "remember", "new note", "--tags", "bug", "--date", "2026-12-10")
+    _run(tmp_path, "remember", "old note", "--tags", "copy", "--date", "2026-11-01")
+    r = _run(tmp_path, "list", "--tags-any", "bug,copy", "--days", "30")
+    assert r.returncode == 0, r.stderr
+    assert [row["text"] for row in json.loads(r.stdout)] == ["new note"]
+    r = _run(tmp_path, "list", "--tags-any", "bug,copy", "--reverse", "--limit", "1", "--json")
+    assert r.returncode == 0, r.stderr
+    rows = json.loads(r.stdout)
+    assert len(rows) == 1 and rows[0]["text"] == "old note"

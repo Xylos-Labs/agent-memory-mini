@@ -2,16 +2,20 @@ name: CI
 on:
   push:
   pull_request:
+  # Weekly full run (Mondays 06:00 UTC). The Windows job below only runs
+  # on this schedule or a manual dispatch: Windows runners queue for hours
+  # on push/PR runs and get cancelled without ever running a test, so
+  # gating it here keeps PR checks fast while still testing Windows weekly.
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
 jobs:
   test:
-    runs-on: ${{ matrix.os }}
+    name: test (ubuntu-latest, ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
     strategy:
       matrix:
-        os: [ubuntu-latest]
         python-version: ["3.10", "3.11", "3.12", "3.13"]
-        include:
-          - os: windows-latest
-            python-version: "3.12"
     steps:
       - uses: actions/checkout@v4
       - name: Set up Python
@@ -25,6 +29,22 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends fish
+      - name: Test with coverage
+        run: python -m pytest -q --cov=agent_memory --cov-report=term-missing --cov-fail-under=90
+  test-windows:
+    name: test (windows-latest, 3.12)
+    # Matrix context is not available in a job-level if, so the Windows
+    # leg lives in its own job gated to the weekly schedule / manual runs.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install -e ".[dev]"
       - name: Test with coverage
         run: python -m pytest -q --cov=agent_memory --cov-report=term-missing --cov-fail-under=90
   ruff:

@@ -44,3 +44,5 @@ No server, API key, or GPU is needed.
 ## Code of conduct
 
 Be kind and direct.
+
+If agent-memory-mini is useful to you, starring the repo helps other developers discover it - thank you.

@@ -146,3 +146,28 @@ def remove_workspace(path: Path, name: str) -> None:
         raise KeyError(name)
     del config["workspaces"][name]
     save_config(path, config)
+
+
+def rename_workspace(path: Path, old: str, new: str) -> str:
+    """Rename a workspace, keeping its store path. Returns the store path.
+
+    The current-workspace pointer follows when the renamed workspace is
+    current. Raises KeyError for an unknown old name and ValueError when
+    the new name is already used (the implicit ``default`` counts as
+    used, so a rename can never silently take over the default store);
+    nothing is written in either case.
+    """
+    old = validate_name(old)
+    new = validate_name(new)
+    config = load_config(path)
+    if old not in config["workspaces"]:
+        raise KeyError(old)
+    if new in config["workspaces"] or new == DEFAULT_WORKSPACE:
+        raise ValueError(f"workspace {new!r} already exists")
+    config["workspaces"] = {
+        (new if name == old else name): entry for name, entry in config["workspaces"].items()
+    }
+    if config["current"] == old:
+        config["current"] = new
+    save_config(path, config)
+    return config["workspaces"][new]["store"]

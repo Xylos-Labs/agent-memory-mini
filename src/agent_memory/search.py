@@ -1,4 +1,4 @@
-"""Keyword, fuzzy, regex and exact phrase recall: simple, explainable, no embeddings.
+"""Keyword, fuzzy, regex, exact, semantic, hybrid and embedding recall.
 
 Keyword recall ranks by BM25 over the notes being searched (text + tags):
 term frequency saturates instead of counting without limit, rare query
@@ -24,6 +24,33 @@ match still ranks above a prefix match at an equal score.
 
 The `search` command is a plain text search over note text only (tags do
 not count as matches): see `search_text` for its ranking.
+
+Hybrid mode (`recall --hybrid`) fuses rankings with reciprocal rank
+fusion: BM25 plus TF-IDF, or BM25 plus embeddings when the optional
+embeddings extra is installed (see `embeddings.py`) - TF-IDF and BM25
+are both keyword signals, so fusing all three double-counts keywords
+against the one meaning-based ranking. A name boost rewards notes
+mentioning the capitalised names in the query, and a share of a
+strong match propagates along explicit note links, so a linked
+neighbour can surface beside the note that matched. When a plain
+store path is passed, BM25 and TF-IDF scores come from the
+persistent inverted index sidecar in `index.py`, with a silent
+full-scan fallback.
+
+Embedding mode (`recall --embed`) ranks by cosine similarity to a
+local embedding model, so a note about a vehicle matches a query
+about a car even with no shared words. It needs the optional
+``agent-memory-mini[embeddings]`` extra; without it, recall raises
+``embeddings.EmbeddingsUnavailable`` with the install hint.
+
+Semantic mode (`recall --semantic`) ranks by TF-IDF cosine similarity
+over the whole note vocabulary instead of BM25: every term in a note
+contributes to its vector, rare terms weigh more, repeated terms count
+with diminishing returns, and a light stemmer folds word forms together
+(`deploying`, `deployed` and `deployment` all match). Cosine similarity
+rewards notes whose overall term mix resembles the query, so a note
+covering every query concept outranks one repeating a single keyword.
+It is still pure standard library: no embeddings, no model download.
 """
 
 import math
@@ -45,11 +72,53 @@ def tokens(text: str) -> list:
     return _TOKEN.findall((text or "").lower())
 
 
+_time_cache: dict = {}
+
+
 def _record_time(record: dict) -> datetime | None:
     """Note time from `timestamp`, falling back to `recorded_at`.
 
     Naive timestamps are read as UTC. Returns None when neither field parses.
+    Parsed values are cached by their raw strings: recall computes a
+    recency bonus for every match, and re-parsing the same ISO strings
+    on every query was a measurable slice of warm latency.
     """
+    cache_key: tuple | None = (record.get("timestamp"), record.get("recorded_at"))
+    try:
+        return _time_cache[cache_key]
+    except KeyError:
+        pass
+    except TypeError:  # unhashable field values in a hand-edited store
+        cache_key = None
+    parsed_time = _parse_record_time(record)
+    if cache_key is not None:
+        if len(_time_cache) > 20000:
+            _time_cache.clear()
+        _time_cache[cache_key] = parsed_time
+    return parsed_time
+
+
+_epoch_cache: dict = {}
+
+
+def _record_epoch(record: dict) -> float | None:
+    cache_key: tuple | None = (record.get("timestamp"), record.get("recorded_at"))
+    try:
+        return _epoch_cache[cache_key]
+    except KeyError:
+        pass
+    except TypeError:
+        cache_key = None
+    noted_at = _parse_record_time(record)
+    epoch = noted_at.timestamp() if noted_at is not None else None
+    if cache_key is not None:
+        if len(_epoch_cache) > 20000:
+            _epoch_cache.clear()
+        _epoch_cache[cache_key] = epoch
+    return epoch
+
+
+def _parse_record_time(record: dict) -> datetime | None:
     for field in ("timestamp", "recorded_at"):
         raw = record.get(field)
         if not raw:
@@ -70,11 +139,11 @@ def recency_bonus(record: dict, now: datetime | None = None) -> float:
     A note dated in the future counts as new. A record without a usable
     timestamp gets no bonus, so it ranks on keyword hits alone.
     """
-    noted_at = _record_time(record)
-    if noted_at is None:
+    epoch = _record_epoch(record)
+    if epoch is None:
         return 0.0
     now = now or datetime.now(timezone.utc)
-    age_days = max(0.0, (now - noted_at).total_seconds() / 86400)
+    age_days = max(0.0, (now.timestamp() - epoch) / 86400)
     return RECENCY_MAX_BONUS * 0.5 ** (age_days / RECENCY_HALF_LIFE_DAYS)
 
 
@@ -105,8 +174,7 @@ def keyword_score(record: dict, query_tokens: list) -> int:
 def exact_token_count(record: dict, query_tokens: list) -> int:
     """Number of query tokens that appear exactly in the record text or tags."""
     haystack = " ".join([record.get("text", ""), " ".join(record.get("tags", []))])
-    hay = set(tokens(haystack))
-    return sum(1 for t in query_tokens if t in hay)
+    return len(set(query_tokens) & set(tokens(haystack)))
 
 
 def _record_tokens(record: dict) -> list:
@@ -158,6 +226,216 @@ def bm25_scores(records: list, query_tokens: list) -> list:
                 score += weight * tf * (BM25_K1 + 1) / (tf + BM25_K1 * length_norm)
         scores.append(score)
     return scores
+
+
+_STEM_SUFFIXES = ("ing", "edly", "ed", "ment", "ness", "ure", "ion", "es", "s")
+
+
+def _stem(token: str) -> str:
+    """Fold a token to a rough stem for semantic matching.
+
+    Strips one common suffix (`deploying`/`deployed`/`deployment` all
+    become `deploy`, `migration` and `migrating` become `migrat`,
+    `failure` and `failed` become `fail`, `notes` becomes `note`) and
+    undoes a doubled final consonant left by `-ing`/`-ed` (`stopping`
+    becomes `stop`). Short tokens are left alone, `-es` only strips
+    after a sibilant and `-s` never strips from a double `s`, so
+    distinct words like `class` never merge into another stem.
+    """
+    if len(token) <= 4:
+        return token
+    for suffix in _STEM_SUFFIXES:
+        if not token.endswith(suffix) or len(token) - len(suffix) < 3:
+            continue
+        stem = token[: -len(suffix)]
+        if suffix == "ion" and not stem.endswith("t"):
+            continue
+        if suffix == "es" and not stem.endswith(("s", "x", "z", "ch", "sh")):
+            continue
+        if suffix == "s" and token.endswith("ss"):
+            continue
+        if suffix in ("ing", "ed") and len(stem) >= 2 and stem[-1] == stem[-2]:
+            stem = stem[:-1]
+        return stem
+    return token
+
+
+def tfidf_scores(records: list, query_tokens: list) -> list:
+    """TF-IDF cosine similarity of every record to the query, 0.0 to 1.0.
+
+    Aligned with `records`. Document vectors cover the full stemmed
+    vocabulary of each note (text plus tags); term frequency is
+    sublinear (1 + ln tf) and inverse document frequency is the
+    smoothed ln(1 + N / df) over `records`, so callers that filter
+    first rank within the filtered set, exactly like BM25. The query
+    is weighted the same way. Notes with no usable tokens (empty text
+    and no tags) and queries with no tokens score 0.0. No recency
+    bonus is included here.
+    """
+    query_terms = [_stem(t) for t in query_tokens]
+    if not records or not query_terms:
+        return [0.0] * len(records)
+    docs = [[_stem(t) for t in _record_tokens(r)] for r in records]
+    doc_freq: dict = {}
+    for doc in docs:
+        for term in set(doc):
+            doc_freq[term] = doc_freq.get(term, 0) + 1
+
+    def idf(term: str) -> float:
+        return math.log(1 + len(records) / doc_freq.get(term, len(records)))
+
+    def vector(terms: list) -> dict:
+        counts: dict = {}
+        for term in terms:
+            counts[term] = counts.get(term, 0) + 1
+        return {term: (1 + math.log(count)) * idf(term) for term, count in counts.items()}
+
+    query_vec = vector(query_terms)
+    query_norm = math.sqrt(sum(w * w for w in query_vec.values()))
+    if query_norm == 0:
+        return [0.0] * len(records)
+    scores = []
+    for doc in docs:
+        if not doc:
+            scores.append(0.0)
+            continue
+        doc_vec = vector(doc)
+        doc_norm = math.sqrt(sum(w * w for w in doc_vec.values()))
+        if doc_norm == 0:
+            scores.append(0.0)
+            continue
+        dot = sum(weight * doc_vec.get(term, 0.0) for term, weight in query_vec.items())
+        scores.append(dot / (query_norm * doc_norm))
+    return scores
+
+
+# Reciprocal rank fusion constant. The textbook 60 flattens the top
+# ranks so much that a note ranked first by one signal barely beats a
+# note ranked tenth by both; 10 keeps the head of each ranking
+# decisive, which measured better on the LoCoMo retrieval benchmark
+# (see the agent-memory-benchmark repo) across every conversation.
+RRF_K = 10
+
+# Hybrid name boost: fraction of the query's capitalised names found
+# in a note, times this weight, added to the fused score (which spans
+# roughly 0.02-0.18 at RRF_K = 10). Names are the strongest exact
+# signal in a question - "What did Alice say about the move?" - and
+# keyword ranking alone dilutes them among the other query words.
+ENTITY_BOOST = 0.04
+
+# Hybrid link propagation: a note inherits this share of the best
+# fused score among its explicitly linked neighbours, so context
+# stored beside a strong match (the previous turn, a follow-up note)
+# can surface with it. Explicit links only, never shared tags: tags
+# are too broad to carry relevance.
+LINK_PROPAGATION = 0.3
+
+_ENTITY = re.compile(r"\b[A-Z][a-zA-Z]+\b")
+_ENTITY_STOP = {
+    "the",
+    "a",
+    "an",
+    "and",
+    "or",
+    "of",
+    "to",
+    "in",
+    "on",
+    "at",
+    "for",
+    "with",
+    "from",
+    "is",
+    "was",
+    "were",
+    "did",
+    "do",
+    "does",
+    "when",
+    "what",
+    "who",
+    "where",
+    "why",
+    "how",
+    "which",
+    "whom",
+    "whose",
+    "i",
+}
+
+
+def entity_terms(query: str) -> set:
+    """Capitalised name-like terms in the query, lowercased.
+
+    Sentence-starting question words are excluded; everything else
+    capitalised (Alice, Berlin, Acme) counts as a name a matching
+    note should mention.
+    """
+    return {w.lower() for w in _ENTITY.findall(query or "")} - _ENTITY_STOP
+
+
+def _hybrid_boosts(
+    records: list, fused: list, query: str, entity_counts: list | None = None
+) -> list:
+    """Add the name boost and link propagation to fused hybrid scores.
+
+    `entity_counts`, when given, is the per-record count of matched
+    query names from the inverted index postings, so the boost does
+    not retokenise every note per query.
+    """
+    names = entity_terms(query)
+    scores = list(fused)
+    if names and entity_counts is not None:
+        for i, matched in enumerate(entity_counts):
+            if matched:
+                scores[i] += ENTITY_BOOST * matched / len(names)
+    elif names:
+        pattern = re.compile(
+            r"\b(?:" + "|".join(re.escape(name) for name in sorted(names)) + r")\b"
+        )
+        for i, record in enumerate(records):
+            haystack = " ".join(
+                [record.get("text") or "", " ".join(record.get("tags") or [])]
+            ).lower()
+            matched = len(set(pattern.findall(haystack)))
+            if matched:
+                scores[i] += ENTITY_BOOST * matched / len(names)
+    by_id = {}
+    for i, record in enumerate(records):
+        note_id = str(record.get("id") or "").strip().lower()
+        if note_id:
+            by_id[note_id] = i
+    neighbours: dict = {}
+    for i, record in enumerate(records):
+        for link in record.get("links") or []:
+            j = by_id.get(str(link).strip().lower())
+            if j is not None and j != i:
+                neighbours.setdefault(i, set()).add(j)
+                neighbours.setdefault(j, set()).add(i)
+    if neighbours:
+        base = list(scores)
+        for i, linked in neighbours.items():
+            best = max(base[j] for j in linked)
+            if best > 0:
+                scores[i] += LINK_PROPAGATION * best
+    return scores
+
+
+def hybrid_scores(*score_lists: list) -> list:
+    """Reciprocal rank fusion of two or more rankings.
+
+    Only positive scores rank; a note found by several rankings beats
+    a note found by one. Ranks are 1-based, ties share file order.
+    """
+    fused = [0.0] * max((len(scores) for scores in score_lists), default=0)
+    for scores in score_lists:
+        ranked = sorted(
+            ((score, i) for i, score in enumerate(scores) if score > 0),
+            reverse=True,
+        )
+        for rank, (_score, i) in enumerate(ranked, 1):
+            fused[i] += 1.0 / (RRF_K + rank)
+    return fused
 
 
 def score_record(
@@ -245,6 +523,12 @@ def recall(
     exact: bool = False,
     fuzzy: bool = False,
     regex: bool = False,
+    semantic: bool = False,
+    hybrid: bool = False,
+    embed: bool = False,
+    embedder=None,
+    store_path=None,
+    include_superseded: bool = False,
     now: datetime | None = None,
 ) -> list:
     """Return up to `limit` records.
@@ -265,28 +549,120 @@ def recall(
     regex=True: treat the query as a regular expression over note text only,
     ignoring case. All matches have equal scores, so both sort modes return
     newest first. Raises re.error for an invalid pattern.
+    hybrid=True: fuse rankings with reciprocal rank fusion - BM25
+    plus TF-IDF, or BM25 plus the embedding ranking when the optional
+    embeddings extra is installed or an `embedder` callable is
+    injected (TF-IDF would double-count the keyword signal). Notes
+    mentioning the query's capitalised names get a boost, and a share
+    of a strong match propagates along explicit note links.
+    store_path enables the
+    persistent index sidecar for plain (unfiltered, unencrypted)
+    stores, with silent fallback to the full scan.
+    embed=True: rank by local embedding cosine similarity (see
+    `embeddings.py`); notes with no positive similarity do not match.
+    Raises embeddings.EmbeddingsUnavailable when the optional extra
+    is missing and no `embedder` callable is injected.
+    semantic=True: rank by TF-IDF cosine similarity over stemmed note
+    terms (see `tfidf_scores`), with the same recency bonus on top
+    scaled to the 0.0-1.0 cosine range. Notes sharing no stemmed term
+    with the query do not match. An empty query lists newest first,
+    exactly like keyword mode.
+    Outdated notes (superseded by another note, see conflict.py) are
+    excluded in every mode unless include_superseded=True.
     """
+    outdated = set()
+    if not include_superseded:
+        from . import conflict as conflict_mod
+
+        outdated = conflict_mod.superseded_ids(records)
     query_tokens = tokens(query)
     phrase = query.casefold() if exact else ""
     pattern = compile_regex(query) if regex else None
     now = now or datetime.now(timezone.utc)
     # BM25 statistics cover every record handed in, matched or not; the
     # other modes keep their equal-score behaviour and skip it.
-    bm25 = (
-        bm25_scores(records, query_tokens)
-        if query_tokens and not (exact or regex or fuzzy)
-        else [0.0] * len(records)
-    )
+    plain = not (exact or regex or fuzzy)
+    index = None
+    if query_tokens and plain and store_path is not None:
+        try:
+            from . import index as index_mod
+
+            index = index_mod.load_or_build(store_path, records)
+        except Exception:
+            index = None
+    if query_tokens and plain and (hybrid or not (semantic or embed)):
+        if index is not None:
+            from . import index as index_mod
+
+            bm25 = index_mod.bm25_scores(index, len(records), query_tokens)
+        else:
+            bm25 = bm25_scores(records, query_tokens)
+    else:
+        bm25 = [0.0] * len(records)
+    if query_tokens and plain and (hybrid or semantic):
+        if index is not None:
+            from . import index as index_mod
+
+            tfidf = index_mod.tfidf_scores(index, len(records), query_tokens)
+        else:
+            tfidf = tfidf_scores(records, query_tokens)
+    else:
+        tfidf = [0.0] * len(records)
+    embed_scores = [0.0] * len(records)
+    if plain and query.strip() and (embed or hybrid):
+        from . import embeddings as embeddings_mod
+
+        if embed:
+            embed_scores = embeddings_mod.embedding_scores(
+                records, query, embedder=embedder, store_path=store_path
+            )
+        elif embedder is not None or embeddings_mod.available():
+            try:
+                embed_scores = embeddings_mod.embedding_scores(
+                    records, query, embedder=embedder, store_path=store_path
+                )
+            except embeddings_mod.EmbeddingsUnavailable:
+                embed_scores = [0.0] * len(records)
+    fused = None
+    if hybrid and query_tokens and plain:
+        if any(score > 0 for score in embed_scores):
+            fused = hybrid_scores(bm25, embed_scores)
+        else:
+            fused = hybrid_scores(bm25, tfidf)
+        entity_counts = None
+        names = entity_terms(query)
+        if names and index is not None:
+            from . import index as index_mod
+
+            entity_counts = index_mod.exact_counts(index, len(records), sorted(names))
+        fused = _hybrid_boosts(records, fused, query, entity_counts)
     scored = []
     for i, r in enumerate(records):
+        if outdated and str(r.get("id", "")).strip().lower() in outdated:
+            continue
         score: float = 0.0
-        exact_count = 0
         if exact:
             score = int(phrase in r.get("text", "").casefold())
         elif regex:
             score = int(pattern is not None and pattern.search(r.get("text", "")) is not None)
         elif fuzzy:
             score = fuzzy_score_record(r, query_tokens) if query_tokens else 0
+        elif hybrid and query_tokens and plain:
+            if fused is None or fused[i] == 0:
+                continue
+            # RRF scores span roughly 0.02-0.18; scale recency to match.
+            score = fused[i] + recency_bonus(r, now) / 100
+        elif embed and query.strip():
+            if embed_scores[i] == 0:
+                continue
+            score = embed_scores[i] + recency_bonus(r, now) / 10
+        elif semantic and query_tokens:
+            # Cosine similarity is 0.0-1.0, so scale the recency bonus
+            # down by the same factor BM25 scores roughly span; a note
+            # sharing no stemmed term with the query never matches.
+            if tfidf[i] == 0:
+                continue
+            score = tfidf[i] + recency_bonus(r, now) / 10
         elif query_tokens:
             # A record only matches on keyword hits (BM25 above zero);
             # the recency bonus ranks matches, it never turns a
@@ -294,23 +670,50 @@ def recall(
             if bm25[i] == 0:
                 continue
             score = bm25[i] + recency_bonus(r, now)
-            exact_count = exact_token_count(r, query_tokens)
         else:
             score = 0
-        scored.append((score, exact_count, i, r))
+        scored.append((score, i, r))
     # Keep only matches when there is a query; empty query lists newest.
-    if query_tokens or exact or regex:
+    if query_tokens or exact or regex or (embed and query.strip()):
         scored = [s for s in scored if s[0] > 0]
     if sort == "recency":
-        scored.sort(key=lambda s: s[2], reverse=True)
+        scored.sort(key=lambda s: s[1], reverse=True)
     else:
-        # Exact matches rank above prefix matches at an equal score; the
-        # recency bonus still orders within each group.
-        scored.sort(key=lambda s: (s[0], s[1], s[2]), reverse=True)
-    return [r for _, _, _, r in scored[:limit]]
+        scored.sort(key=lambda s: (s[0], s[1]), reverse=True)
+        if plain and query_tokens:
+            # Exact matches rank above prefix matches at an equal
+            # score. Scores are floats with a recency bonus, so exact
+            # ties are rare; only tied groups pay for the exact-token
+            # count instead of every match tokenising its text again.
+            exact_counts_list = None
+            start = 0
+            while start < min(len(scored), limit):
+                end = start + 1
+                while end < len(scored) and scored[end][0] == scored[start][0]:
+                    end += 1
+                if end - start > 1:
+                    if index is not None and exact_counts_list is None:
+                        from . import index as index_mod
+
+                        exact_counts_list = index_mod.exact_counts(
+                            index, len(records), query_tokens
+                        )
+                    group = scored[start:end]
+                    group.sort(
+                        key=lambda s: (
+                            exact_counts_list[s[1]]
+                            if exact_counts_list is not None
+                            else exact_token_count(s[2], query_tokens),
+                            s[1],
+                        ),
+                        reverse=True,
+                    )
+                    scored[start:end] = group
+                start = end
+    return [r for _, _, r in scored[:limit]]
 
 
-def search_text(records: list, query: str, limit: int = 10) -> list:
+def search_text(records: list, query: str, limit: int = 10, regex: bool = False) -> list:
     """Return up to `limit` records whose text matches *query*, best first.
 
     Matching is a case-insensitive substring search over note text only;
@@ -323,9 +726,25 @@ def search_text(records: list, query: str, limit: int = 10) -> list:
     3. more total occurrences of the query words;
     4. newest stored first, so ties break the same way as `recall`.
 
+    With `regex=True` the query is a regular expression searched over
+    note text only, ignoring case (tags still never match), ranked by
+    match count, then newest stored first. An invalid pattern raises
+    `re.error`; callers turn that into a user-facing error.
+
     A blank query matches nothing and returns an empty list; the CLI
     rejects a blank query before calling this.
     """
+    if regex:
+        if not query.strip():
+            return []
+        pattern = compile_regex(query)
+        regex_scored: list[tuple[tuple[int, int], dict]] = []
+        for i, record in enumerate(records):
+            count = sum(1 for match in pattern.finditer(record.get("text") or "") if match.group())
+            if count:
+                regex_scored.append(((count, i), record))
+        regex_scored.sort(key=lambda item: item[0], reverse=True)
+        return [record for _score, record in regex_scored[:limit]]
     terms = list(dict.fromkeys(query.casefold().split()))
     if not terms:
         return []

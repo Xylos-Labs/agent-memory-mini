@@ -1,0 +1,21 @@
+# Self-hosted agent-memory-mini.
+# Set a real token first:  AGENT_MEMORY_TOKEN=... docker compose up -d
+services:
+  agent-memory:
+    build: .
+    image: agent-memory-mini
+    container_name: agent-memory
+    restart: unless-stopped
+    environment:
+      # Required in practice: replace with a long random value.
+      # Without it, serve generates a token and prints it to the log.
+      AGENT_MEMORY_TOKEN: "${AGENT_MEMORY_TOKEN:-change-me}"
+    ports:
+      # Bound to localhost on the host only. Put a reverse proxy with
+      # TLS in front before exposing this beyond your own machine.
+      - "127.0.0.1:8765:8765"
+    volumes:
+      - agent-memory-data:/data
+
+volumes:
+  agent-memory-data:

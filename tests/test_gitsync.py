@@ -101,8 +101,8 @@ def _remember(tmp_path, text, store_path=None):
 # --- merge_store_lines unit tests ---
 
 
-def _line(note_id, text):
-    return json.dumps({"id": note_id, "text": text})
+def _line(note_id, text, **extra):
+    return json.dumps({"id": note_id, "text": text, **extra})
 
 
 def test_merge_union_of_appends_from_both_sides():
@@ -142,12 +142,40 @@ def test_merge_remote_sided_edit_wins():
     assert json.loads(merged)["text"] == "new text"
 
 
-def test_merge_same_note_edited_both_sides_conflicts():
+def test_merge_same_note_edited_both_sides_newest_wins():
+    base = _line("a1", "old", recorded_at="2026-12-01T10:00:00+00:00") + "\n"
+    local = _line("a1", "edited locally", updated_at="2026-12-02T10:00:00+00:00") + "\n"
+    remote = _line("a1", "edited remotely", updated_at="2026-12-03T10:00:00+00:00") + "\n"
+    merged, resolved = gitsync_mod.merge_store_lines_report(base, local, remote)
+    assert json.loads(merged)["text"] == "edited remotely"
+    assert resolved == ["a1"]
+    # And the other way round: the newer local edit wins.
+    merged, resolved = gitsync_mod.merge_store_lines_report(base, remote, local)
+    assert json.loads(merged)["text"] == "edited remotely"
+    assert resolved == ["a1"]
+
+
+def test_merge_same_note_edited_both_sides_tie_keeps_local():
     base = _line("a1", "old") + "\n"
     local = _line("a1", "edited locally") + "\n"
     remote = _line("a1", "edited remotely") + "\n"
-    with pytest.raises(gitsync_mod.StoreConflictError, match="a1"):
-        gitsync_mod.merge_store_lines(base, local, remote)
+    merged, resolved = gitsync_mod.merge_store_lines_report(base, local, remote)
+    assert json.loads(merged)["text"] == "edited locally"
+    assert resolved == ["a1"]
+
+
+def test_merge_delete_on_one_side_edit_on_other_keeps_the_edit():
+    base = _line("a1", "old") + "\n" + _line("b2", "keep") + "\n"
+    local = _line("b2", "keep") + "\n"  # a1 deleted locally
+    remote = _line("a1", "edited remotely") + "\n" + _line("b2", "keep") + "\n"
+    merged = gitsync_mod.merge_store_lines(base, local, remote)
+    assert [json.loads(line)["text"] for line in merged.splitlines()] == [
+        "keep",
+        "edited remotely",
+    ]
+    # Mirror image: deleted remotely, edited locally.
+    merged = gitsync_mod.merge_store_lines(base, remote, local)
+    assert "edited remotely" in merged
 
 
 def test_merge_without_a_common_base_unions_both_sides():
@@ -378,7 +406,7 @@ def _edit_first_note(store_path, new_text):
     return lines[0]["id"]
 
 
-def test_sync_conflict_is_reported_and_local_notes_are_unchanged(tmp_path):
+def test_sync_same_note_edited_both_sides_keeps_newest_and_reports_it(tmp_path):
     remote = _bare_remote(tmp_path)
     _run(tmp_path, "init", "--git", "--remote", str(remote))
     _remember(tmp_path, "base note")
@@ -391,14 +419,18 @@ def test_sync_conflict_is_reported_and_local_notes_are_unchanged(tmp_path):
     _git_commit(tmp_path / ".agent-memory", "edit on A")
     assert _run(tmp_path, "sync").returncode == 0
     _edit_first_note(clone_store, "edited on B")
+    lines = [json.loads(line) for line in clone_store.read_text(encoding="utf-8").splitlines()]
+    lines[0]["updated_at"] = "2999-01-01T00:00:00+00:00"  # B edited last
+    clone_store.write_text("".join(json.dumps(r) + "\n" for r in lines), encoding="utf-8")
     _git_commit(clone, "edit on B")
-    before = clone_store.read_bytes()
     result = _run(tmp_path, "sync", store_path=clone_store)
-    assert result.returncode == 1
-    assert "conflict" in result.stderr
-    assert note_id in result.stderr
-    assert clone_store.read_bytes() == before  # nothing overwritten, no markers
-    assert "edited on B" in _notes(clone_store)
+    assert result.returncode == 0, result.stderr
+    assert "newest version" in result.stdout
+    assert note_id in result.stdout
+    assert _notes(clone_store) == ["edited on B"]  # newest wins, note kept
+    # The merge was pushed: syncing A pulls the winning version.
+    assert _run(tmp_path, "sync").returncode == 0
+    assert _notes(local_store) == ["edited on B"]
 
 
 def test_sync_conflict_in_another_file_aborts(tmp_path):
@@ -863,7 +895,7 @@ def test_sync_store_direct_unrelated_histories_union(tmp_path):
     assert sorted(_notes(other_store)) == ["from A", "from B"]
 
 
-def test_sync_store_direct_conflicts_leave_local_notes_unchanged(tmp_path):
+def test_sync_store_direct_same_note_both_sides_resolves_newest(tmp_path):
     remote = _bare_remote(tmp_path)
     store = _direct_store(tmp_path, remote=remote)
     _append_note(store, "a1", "base")
@@ -876,11 +908,14 @@ def test_sync_store_direct_conflicts_leave_local_notes_unchanged(tmp_path):
     gitsync_mod.commit_store(store, "edit on A")
     gitsync_mod.sync_store(store)
     _edit_first_note(clone_store, "edited on B")
+    lines = [json.loads(line) for line in clone_store.read_text(encoding="utf-8").splitlines()]
+    lines[0]["updated_at"] = "2999-01-01T00:00:00+00:00"
+    clone_store.write_text("".join(json.dumps(r) + "\n" for r in lines), encoding="utf-8")
     gitsync_mod.commit_store(clone_store, "edit on B")
-    before = clone_store.read_bytes()
-    with pytest.raises(gitsync_mod.StoreConflictError, match="a1"):
-        gitsync_mod.sync_store(clone_store)
-    assert clone_store.read_bytes() == before
+    summary = gitsync_mod.sync_store(clone_store)
+    assert "newest version" in summary
+    assert "a1" in summary
+    assert _notes(clone_store) == ["edited on B"]
 
 
 def test_sync_store_direct_conflict_in_another_file_aborts(tmp_path):
@@ -915,3 +950,41 @@ def test_sync_store_direct_push_failure_is_reported(tmp_path):
         gitsync_mod.sync_store(store)
     with pytest.raises(gitsync_mod.GitError, match="push"):
         gitsync_mod.sync_store(store)
+
+
+def test_sync_status_reports_last_fetch(tmp_path):
+    remote = _bare_remote(tmp_path)
+    _run(tmp_path, "init", "--git", "--remote", str(remote))
+    result = _run(tmp_path, "sync", "--status", "--json")
+    assert json.loads(result.stdout)["last_fetch"] is None
+    human = _run(tmp_path, "sync", "--status")
+    assert "Last fetch: never" in human.stdout
+    _remember(tmp_path, "synced note")
+    assert _run(tmp_path, "sync").returncode == 0
+    result = _run(tmp_path, "sync", "--status", "--json")
+    last_fetch = json.loads(result.stdout)["last_fetch"]
+    assert last_fetch is not None and "T" in last_fetch
+    human = _run(tmp_path, "sync", "--status")
+    assert f"Last fetch: {last_fetch}" in human.stdout
+
+
+def test_remote_error_messages_are_actionable():
+    auth = gitsync_mod._remote_error("fetch from", "git@github.com: Permission denied (publickey).")
+    assert "authentication failed" in str(auth)
+    assert "SSH key" in str(auth)
+    missing = gitsync_mod._remote_error("fetch from", "fatal: repository 'x' does not exist")
+    assert "not found" in str(missing)
+    assert "origin URL" in str(missing)
+    network = gitsync_mod._remote_error(
+        "push to", "fatal: unable to access: Could not resolve host: example.invalid"
+    )
+    assert "network" in str(network)
+
+
+def test_sync_missing_remote_repo_gives_clear_error(tmp_path):
+    _run(tmp_path, "init", "--git", "--remote", str(tmp_path / "no-such-repo.git"))
+    _remember(tmp_path, "a note")
+    result = _run(tmp_path, "sync")
+    assert result.returncode == 1
+    assert "could not fetch from origin" in result.stderr
+    assert "not found" in result.stderr

@@ -153,6 +153,70 @@ def test_stats_json_prints_same_data_on_one_line(tmp_path):
     assert json.loads(compact.stdout) == json.loads(pretty.stdout)
 
 
+def test_stats_top_limits_ranked_breakdowns_without_changing_totals(tmp_path):
+    stamp = datetime.now(timezone.utc).isoformat()
+    _write_store(
+        tmp_path,
+        [
+            _record("a", stamp, session="z", tags=["z", "other"]),
+            _record("b", stamp, session="a", tags=["a", "Other"]),
+            _record("c", stamp, session="other", tags=["z", "a", "other"]),
+            _record("d", stamp, session="other", tags=["b"], policy_key="test.key"),
+        ],
+    )
+    full = _run(tmp_path, "stats")
+    limited = _run(tmp_path, "stats", "--top", "2")
+    assert full.returncode == 0, full.stderr
+    assert limited.returncode == 0, limited.stderr
+    expected = json.loads(full.stdout)
+    assert "other" not in expected
+    expected["by_session"] = {"other": 2, "a": 1}
+    expected["by_tag"] = {"other": 3, "a": 2}
+    expected["other"] = {"by_session": 1, "by_tag": 3}
+    stats = json.loads(limited.stdout)
+    assert stats == expected
+    assert list(stats["by_session"]) == ["other", "a"]
+    assert list(stats["by_tag"]) == ["other", "a"]
+
+
+def test_stats_top_applies_after_days_and_preserves_compact_json(tmp_path):
+    now = datetime.now(timezone.utc)
+    old = (now - timedelta(days=30)).isoformat()
+    _write_store(
+        tmp_path,
+        [
+            _record("a", old, session="old", tags=["old"]),
+            _record("b", old, session="old", tags=["old"]),
+            _record("c", now.isoformat(), session="web", tags=["ui"]),
+            _record("d", now.isoformat(), session="api", tags=["ui"]),
+        ],
+    )
+    result = _run(tmp_path, "stats", "--days", "7", "--top", "1", "--json")
+    assert result.returncode == 0, result.stderr
+    assert len(result.stdout.splitlines()) == 1
+    stats = json.loads(result.stdout)
+    assert stats["total_notes"] == 2
+    assert stats["by_session"] == {"api": 1}
+    assert stats["by_tag"] == {"ui": 2}
+    assert stats["other"] == {"by_session": 1, "by_tag": 0}
+
+
+def test_stats_top_reports_zero_remainders_for_an_empty_store(tmp_path):
+    result = _run(tmp_path, "stats", "--top", "5")
+    assert result.returncode == 0, result.stderr
+    stats = json.loads(result.stdout)
+    assert stats["by_tag"] == stats["by_session"] == {}
+    assert stats["other"] == {"by_session": 0, "by_tag": 0}
+
+
+@pytest.mark.parametrize("top", ["0", "-1"])
+def test_stats_rejects_non_positive_top(tmp_path, top):
+    result = _run(tmp_path, "stats", "--top", top)
+    assert result.returncode == 2
+    assert "--top must be a positive integer" in result.stderr
+    assert not result.stdout
+
+
 @pytest.mark.parametrize("days", ["0", "-1"])
 def test_stats_rejects_non_positive_days(tmp_path, days):
     result = _run(tmp_path, "stats", "--days", days)

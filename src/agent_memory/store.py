@@ -185,7 +185,8 @@ def append(
     scope: str | None = None,
     effective_from: str | None = None,
     valid_until: str | None = None,
-    supersedes: str | None = None,
+    supersedes=None,
+    links=None,
     passphrase: str | None = None,
     extra: dict | None = None,
 ) -> dict:
@@ -193,7 +194,8 @@ def append(
 
     `recorded_at` is always set to now: it is when the evidence was actually
     received, so `--date` (which only backdates `timestamp`) never changes
-    it. Decision fields are stored only when supplied; `effective_from`
+    it. Decision fields are stored only when supplied (`valid_until` is
+    stored on plain notes too); `effective_from`
     defaults to `recorded_at` and `scope` defaults to "all" for a decision
     note. Tags are normalized (see normalize_tags): lowercased, stripped,
     deduplicated and sorted, with empty tags dropped.
@@ -220,10 +222,28 @@ def append(
         record["policy_key"] = policy_key.strip()
         record["scope"] = (scope or "all").strip().lower()
         record["effective_from"] = effective_from or recorded_at
-        if valid_until:
-            record["valid_until"] = valid_until
-        if supersedes:
-            record["supersedes"] = supersedes
+    # `supersedes` works on plain notes too, not only decisions: the
+    # replaced notes are outdated (see conflict.py). One id stays a
+    # plain string, several become a list, as resolve expects.
+    superseded = []
+    raw_supersedes = supersedes if isinstance(supersedes, (list, tuple)) else [supersedes]
+    for target in raw_supersedes:
+        cleaned = str(target or "").strip().lower()
+        if cleaned and cleaned not in superseded:
+            superseded.append(cleaned)
+    if superseded:
+        record["supersedes"] = superseded[0] if len(superseded) == 1 else superseded
+    if valid_until:
+        # Stored on plain notes too (remember --expires), not only decisions.
+        record["valid_until"] = valid_until
+    cleaned_links = []
+    for link in links or []:
+        cleaned = str(link).strip().lower()
+        if cleaned and cleaned not in cleaned_links:
+            cleaned_links.append(cleaned)
+    if cleaned_links:
+        # Explicit memory-graph edges to other notes, by full id.
+        record["links"] = cleaned_links
     if extra:
         record.update(extra)
     store_path.parent.mkdir(parents=True, exist_ok=True)
@@ -233,11 +253,35 @@ def append(
                 raise EncryptedStoreError("store is encrypted; a passphrase is required")
             records = load_all(store_path, passphrase=passphrase)
             records.append(record)
+            _stamp_superseded(records, superseded, record)
+            _write_all(store_path, records, passphrase=passphrase)
+            return record
+        if superseded:
+            # Stamp the replaced notes as outdated, so the whole store
+            # is rewritten instead of appending one line.
+            records = load_all(store_path, passphrase=passphrase)
+            records.append(record)
+            _stamp_superseded(records, superseded, record)
             _write_all(store_path, records, passphrase=passphrase)
             return record
         with store_path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(record, ensure_ascii=False) + "\n")
     return record
+
+
+def _stamp_superseded(records: list, superseded: list, successor: dict) -> None:
+    """Mark replaced notes outdated in place (see conflict.py).
+
+    The stamp is informational: recall exclusion and resolve derive
+    outdated state from the `supersedes` reference itself, so a note
+    stamped here still counts as evidence for point-in-time queries
+    about the past.
+    """
+    wanted = set(superseded)
+    for existing in records:
+        if str(existing.get("id", "")).strip().lower() in wanted:
+            existing["superseded_by"] = successor["id"]
+            existing["superseded_at"] = successor["recorded_at"]
 
 
 def _find_record_index(records: list, record_id: str) -> int | None:
@@ -270,8 +314,11 @@ def update(
     """Update a note by id or unique id prefix. Returns the updated record.
 
     Only the supplied fields change: `text` and/or `tags` are replaced,
-    while the id, timestamp and every other field are kept. Returns None
-    when no unique note matches. Raises ValueError on empty text.
+    while the id, timestamp and every other field are kept. The edit
+    stamps `updated_at` with the current time, which git sync uses to
+    pick the newest version when the same note was edited on two
+    machines. Returns None when no unique note matches. Raises
+    ValueError on empty text.
     """
     if not (record_id or "").strip():
         return None
@@ -286,6 +333,7 @@ def update(
         record["text"] = text.strip()
     if tags is not None:
         record["tags"] = sorted({t.strip().lower() for t in tags if t.strip()})
+    record["updated_at"] = _now_iso()
     records[index] = record
     write_all(store_path, records, passphrase=passphrase)
     return record
@@ -371,6 +419,48 @@ def rename_tag(
             if not isinstance(tags, list) or old not in tags:
                 continue
             record["tags"] = normalize_tags([new if tag == old else tag for tag in tags])
+            changed += 1
+        return changed
+
+    if dry_run:
+        return apply(load_all(store_path, passphrase=passphrase))
+    with locking_mod.acquire(store_path):
+        records = load_all(store_path, passphrase=passphrase)
+        changed = apply(records)
+        if changed:
+            _write_all(store_path, records, passphrase=passphrase)
+    return changed
+
+
+def rename_session(
+    store_path: Path,
+    old_name: str,
+    new_name: str,
+    passphrase: str | None = None,
+    dry_run: bool = False,
+) -> int:
+    """Rename *old_name* to *new_name* on every record. Returns the changed count.
+
+    Unlike tags, session names are not normalised: matching is exact and the
+    new name is stored as given (whitespace stripped). A missing session or a
+    rename to the same name returns 0 without rewriting the file. With
+    *dry_run* the count is returned and nothing is written. Raises ValueError
+    when either name is empty after stripping. An encrypted store keeps its
+    encryption; a missing or wrong passphrase raises before anything is written.
+    """
+    old = (old_name or "").strip()
+    new = (new_name or "").strip()
+    if not old or not new:
+        raise ValueError("session names must not be empty")
+    if old == new:
+        return 0
+
+    def apply(records: list) -> int:
+        changed = 0
+        for record in records:
+            if record.get("session") != old:
+                continue
+            record["session"] = new
             changed += 1
         return changed
 
@@ -667,6 +757,19 @@ def _check_restore_target(store_path: Path, backup_path: Path, backup_encrypted:
             "replace it with plain text (decrypt the store first, or restore "
             "an encrypted backup)"
         )
+
+
+def verify_backup(backup_path: Path, passphrase: str | None = None) -> int:
+    """Check a backup file's integrity without restoring it.
+
+    Returns how many notes the backup holds. Raises the same errors
+    as _read_backup (missing, encrypted without a passphrase, wrong
+    passphrase, or corrupt contents). Unlike validate_backup this
+    does not compare the backup against a target store, so a valid
+    archive verifies even when restoring it would be refused.
+    """
+    _contents, count, _encrypted = _read_backup(backup_path, passphrase)
+    return count
 
 
 def validate_backup(store_path: Path, backup_path: Path, passphrase: str | None = None) -> int:
