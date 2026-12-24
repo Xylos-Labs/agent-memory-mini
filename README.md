@@ -1037,4 +1037,9 @@ test), just not the full 0.8066. The 0.8066 code ships in v0.11.0; v0.10.0 score
 Code, method and full results:
 https://github.com/Xylos-Labs/agent-memory-benchmark
 
-Created by Umesh Tharuka Malaviarachchi at Xylos Labs.
+### Context tokens: full history vs recall
+
+On the LoCoMo benchmark (10 conversations, 1,536 questions), sending the full conversation history costs a mean of 28,730 context tokens per question. Sending only the top 10 recalled memories costs a mean of 535 tokens, 98.14% less context (53.7x smaller), while still containing at least one gold evidence turn for 80.66% of questions. Top 20 costs 1,053 tokens (96.33% less) at hit@20 0.8646. Tokens counted with tiktoken cl100k_base; question and prompt template excluded from both sides. This is a context size measurement, not a bill saving claim: caching, prompt design, output tokens and pricing decide real cost, and answer quality is not measured by this table. Full method, caveats and reproduce command: https://github.com/Xylos-Labs/agent-memory-benchmark
+
+Created by Umesh Tharuka Malaviarachchi at Histic and Xylos Labs.
+
