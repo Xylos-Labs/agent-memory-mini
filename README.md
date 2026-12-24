@@ -344,6 +344,11 @@ python -m agent_memory import notion.csv --format notion-csv
 python -m agent_memory import notes.jsonl
 # Round-trip a Markdown export back in: text, tags and session are preserved.
 python -m agent_memory import notes.md --format markdown
+# Import plain text notes separated by blank lines (multiline notes supported).
+# Notes use the default session and empty tags; explicit --format txt is required
+# (without it, .txt files are still read as JSONL).
+# Note: `export --format txt` is not yet implemented.
+python -m agent_memory import notes.txt --format txt
 # Preview how many notes would import and which lines would be skipped, without writing
 python -m agent_memory import notes.jsonl --dry-run
 

@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Plain text import: `import <file> --format txt` imports blank-line-separated plain text notes (preserving multiline content) using the default session and empty tags, with `--dry-run` support; default suffix detection is unchanged so `.txt` without `--format txt` still reads as JSONL (#382).
 - JS/TS client package sketch (#278): `clients/js/` is a typed, zero-dependency client for `agent-memory serve` covering remember, recall, search, list and count, with configurable base URL and token and typed errors for 401, connection failures and other server answers. Hand-written `.d.ts` types, tests against a mock server, npm publishing out of scope.
 - VS Code extension outline (#276): `editors/vscode/` adds Remember Selection (with a tags prompt) and Recall Notes (quick-pick) commands that shell out to the CLI, with `agentMemory.storePath` / `cliPath` / `session` settings and a clear error when the CLI is missing. Install from source; Marketplace publishing is out of scope. Tests run with plain `node --test`.
 - CrewAI tool wrapper example (#275): `examples/crewai/` exposes remember, recall and search as CrewAI tools on the Python API, with clear names and JSON input schemas. Real `crewai.tools.BaseTool` instances when crewai is installed, plain offline tools with the same surface when it is not, so the demo and tests need no paid API key, no network and no new core dependency.
