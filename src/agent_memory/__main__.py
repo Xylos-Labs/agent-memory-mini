@@ -1079,12 +1079,25 @@ def _print_recall_text(text: str, out: str | None = None) -> int:
 
 
 def cmd_graph(args) -> int:
-    if args.depth < 1:
+    if args.json and args.format != "json":
+        print(f"error: --json cannot be combined with --format {args.format}", file=sys.stderr)
+        return 2
+    if args.record_id is None and args.format != "dot":
+        print("error: record_id is required unless using --format dot", file=sys.stderr)
+        return 2
+    if args.record_id is None and args.depth is not None:
+        print("error: --depth requires a record_id", file=sys.stderr)
+        return 2
+    depth = args.depth if args.depth is not None else 1
+    if depth < 1:
         print("error: --depth must be a positive integer", file=sys.stderr)
         return 2
     records = store_mod.load_all(_store_path(args), passphrase=_passphrase_for(_store_path(args)))
     try:
-        found = graph_mod.neighbours(records, args.record_id, depth=args.depth)
+        if args.format == "dot":
+            print(graph_mod.to_dot(records, args.record_id, depth=depth))
+            return 0
+        found = graph_mod.neighbours(records, args.record_id, depth=depth)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -1094,7 +1107,7 @@ def cmd_graph(args) -> int:
     _print_json(
         {
             "note": note,
-            "depth": args.depth,
+            "depth": depth,
             "neighbours": [
                 {
                     "id": item["note"].get("id", ""),
@@ -3740,9 +3753,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.set_defaults(func=cmd_recall)
 
-    p = sub.add_parser("graph", help="Show memory graph neighbours of one note.")
-    p.add_argument("record_id", help="Note id or unique prefix.")
-    p.add_argument("--depth", type=int, default=1, help="Hops to walk from the note (default: 1).")
+    p = sub.add_parser("graph", help="Show neighbours of one note or export the graph as DOT.")
+    p.add_argument(
+        "record_id", nargs="?", help="Note id or unique prefix. Omit for the full DOT graph."
+    )
+    p.add_argument("--depth", type=int, help="Hops to walk from the note (default: 1).")
+    p.add_argument(
+        "--format", choices=("json", "dot"), default="json", help="JSON (default) or Graphviz DOT."
+    )
     p.add_argument("--json", action="store_true", help="Print the JSON result on one line.")
     p.set_defaults(func=cmd_graph)
 
