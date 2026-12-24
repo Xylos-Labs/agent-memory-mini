@@ -643,6 +643,8 @@ Point the client at `agent-memory mcp` (or `python -m agent_memory mcp`). It use
 
 The server also exposes resources and a prompt, for clients that prefer to attach context instead of calling a tool. `resources/list` offers `memory://notes` (all notes as a JSON array), `memory://sessions` and `memory://tags` (note counts by session and by tag, as JSON objects), plus one `memory://note/<id>` resource per note; `resources/templates/list` advertises the `memory://note/{id}` template, and reading a note id (or unique prefix) returns that one note as JSON. Reading an unknown note or resource URI returns an MCP error (code -32002) instead of an empty result. `prompts/list` offers one prompt, `handoff`, with an optional `session` argument; `prompts/get` for it returns the same markdown brief as `export --format handoff` (last 7 days), narrowed to that session when one is given.
 
+The MCP `remember` tool accepts the same decision fields as the CLI - `policy_key`, `scope`, `effective_from`, `valid_until` and `supersedes` (one id or prefix, or a list) - validated the same way, so an agent can record a point-in-time decision over MCP and `resolve` can answer for it later. Invalid dates, a blank `policy_key` or `scope`, decision fields without a `policy_key`, a `valid_until` that is not after `effective_from`, or an unknown `supersedes` id return a tool error and save nothing. Plain `remember` without decision fields is unchanged. Created by Umesh Tharuka Malaviarachchi at Histic and Xylos Labs.
+
 ```bash
 # Claude Code
 claude mcp add agent-memory -- agent-memory mcp

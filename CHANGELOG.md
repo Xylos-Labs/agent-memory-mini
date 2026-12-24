@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- MCP `remember` decision-fields parity (#260): the tool accepts `policy_key`, `scope`, `effective_from`, `valid_until` and `supersedes` like the CLI, so decisions saved over MCP are returned by `resolve` at the right point in time. Blank `policy_key`/`scope`, non-string or invalid dates, decision fields without a `policy_key`, `valid_until` not after `effective_from`, and blank or unknown `supersedes` ids are tool errors that save nothing; plain MCP `remember` is unchanged.
 - `backup --list` lists the available backups beside the store, newest first, with creation dates and sizes, without creating a backup (#326).
 - `list --sort title` orders notes alphabetically (case-insensitive, using the first text line when a note has no title); `--reverse` gives reverse alphabetical order (#324).
 - Regression tests pin `stats --json` (valid single-line JSON, no extra prose on stdout, same data as the default output, empty store, `--days`/`--top` combinations); the flag itself shipped with `stats` in #219 (#296).
