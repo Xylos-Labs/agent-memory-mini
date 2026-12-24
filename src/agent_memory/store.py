@@ -579,6 +579,7 @@ def update(
     record_id: str,
     text: str | None = None,
     tags: list | None = None,
+    session: str | None = None,
     passphrase: str | None = None,
     *,
     append_text: str | None = None,
@@ -587,12 +588,13 @@ def update(
     """Update a note by id or unique id prefix. Returns the updated record.
 
     Supply `text` to replace the note or `append_text` to add a line.
-    Either may be combined with `tags` (replaces all tags) or
-    `remove_tag` (drops one normalized tag from the existing tags). The
-    edit stamps `updated_at` with the current time, which git sync uses to
-    pick the newest version when the same note was edited on two
-    machines. Returns None when no unique note matches. Raises
-    ValueError on empty text, empty `remove_tag`, or conflicting options.
+    Either may be combined with `tags` (replaces all tags), `remove_tag`
+    (drops one normalized tag from the existing tags), and/or `session`
+    (moves the note to another session). The edit stamps `updated_at`
+    with the current time, which git sync uses to pick the newest
+    version when the same note was edited on two machines. Returns None
+    when no unique note matches. Raises ValueError on empty text, empty
+    `remove_tag`, empty `session`, or conflicting options.
     """
     if not (record_id or "").strip():
         return None
@@ -603,6 +605,8 @@ def update(
             raise ValueError("cannot combine text and append_text")
         if not append_text.strip():
             raise ValueError("append text must not be empty")
+    if session is not None and not session.strip():
+        raise ValueError("session must not be empty")
     target_remove_tag: str | None = None
     if remove_tag is not None:
         if tags is not None:
@@ -637,6 +641,8 @@ def update(
         elif target_remove_tag is not None:
             existing = normalize_tags(record.get("tags") or [])
             record["tags"] = [t for t in existing if t != target_remove_tag]
+        if session is not None:
+            record["session"] = session.strip()
         record["updated_at"] = _now_iso()
         records[index] = record
         _write_all(store_path, records, passphrase=passphrase)

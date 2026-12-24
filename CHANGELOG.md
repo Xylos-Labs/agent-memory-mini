@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `edit <id> --session <name>` moves a note to another session while keeping its id, timestamp and other fields; at least one of `--text`, `--tags`, `--append`, `--remove-tag` or `--session` is required (#172).
 - One-command setup: `agent-memory start` creates the store,
   detects and configures MCP clients (Claude Code, Cursor, VS Code,
   Codex), installs the auto-capture hooks, and saves one welcome

@@ -474,13 +474,14 @@ python -m agent_memory forget a1b2c3d4
 # Preview deleting every note in one session, then confirm it
 python -m agent_memory forget --session old
 python -m agent_memory forget --session old --yes
-# Update a note's text and/or tags by id (or unique prefix); id and timestamp are kept
+# Update a note's text, tags and/or session by id (or unique prefix); id and timestamp are kept
 python -m agent_memory edit a1b2c3d4 --text "fixed login bug properly"
 # Append a line without replacing the original text
 python -m agent_memory edit a1b2c3d4 --append "verified in staging"
 python -m agent_memory edit a1b2 --tags bug,auth
 # Remove one tag while keeping the remaining tags
 python -m agent_memory edit a1b2 --remove-tag auth
+python -m agent_memory edit a1b2 --session auth-refactor
 
 # Preview compacting notes dated before a date (changes nothing)
 python -m agent_memory compact --before 2026-01-01 --dry-run
