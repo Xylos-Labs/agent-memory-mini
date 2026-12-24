@@ -37,10 +37,14 @@ def test_stats_json_is_valid_json_with_no_extra_prose(tmp_path):
     _write_store(
         tmp_path,
         [
-            {"id": "a1", "timestamp": stamp, "session": "auth",
-             "text": "one", "tags": ["bug"]},
-            {"id": "b2", "timestamp": stamp, "session": "web",
-             "text": "two", "tags": ["bug", "ui"]},
+            {"id": "a1", "timestamp": stamp, "session": "auth", "text": "one", "tags": ["bug"]},
+            {
+                "id": "b2",
+                "timestamp": stamp,
+                "session": "web",
+                "text": "two",
+                "tags": ["bug", "ui"],
+            },
         ],
     )
     result = _run(tmp_path, "stats", "--json")
@@ -59,8 +63,7 @@ def test_stats_json_matches_default_output_data(tmp_path):
     stamp = datetime.now(timezone.utc).isoformat()
     _write_store(
         tmp_path,
-        [{"id": "a1", "timestamp": stamp, "session": "s",
-          "text": "one", "tags": []}],
+        [{"id": "a1", "timestamp": stamp, "session": "s", "text": "one", "tags": []}],
     )
     default = _run(tmp_path, "stats")
     compact = _run(tmp_path, "stats", "--json")
@@ -85,8 +88,7 @@ def test_stats_json_combines_with_days_and_top(tmp_path):
     stamp = datetime.now(timezone.utc).isoformat()
     _write_store(
         tmp_path,
-        [{"id": "a1", "timestamp": stamp, "session": "s",
-          "text": "one", "tags": ["bug"]}],
+        [{"id": "a1", "timestamp": stamp, "session": "s", "text": "one", "tags": ["bug"]}],
     )
     result = _run(tmp_path, "stats", "--days", "7", "--top", "5", "--json")
     assert result.returncode == 0, result.stderr

@@ -95,10 +95,22 @@ def test_export_obsidian_filenames_are_safe_and_unique(tmp_path):
     _write_store(
         tmp_path,
         [
-            {"id": "a1", "timestamp": "2026-12-20T09:00:00+00:00",
-             "session": "s", "title": "../../etc/passwd", "text": "one", "tags": []},
-            {"id": "a1", "timestamp": "2026-12-20T10:00:00+00:00",
-             "session": "s", "title": "../../etc/passwd", "text": "two", "tags": []},
+            {
+                "id": "a1",
+                "timestamp": "2026-12-20T09:00:00+00:00",
+                "session": "s",
+                "title": "../../etc/passwd",
+                "text": "one",
+                "tags": [],
+            },
+            {
+                "id": "a1",
+                "timestamp": "2026-12-20T10:00:00+00:00",
+                "session": "s",
+                "title": "../../etc/passwd",
+                "text": "two",
+                "tags": [],
+            },
         ],
     )
     vault = tmp_path / "vault"
@@ -113,9 +125,14 @@ def test_export_obsidian_frontmatter_quotes_special_values(tmp_path):
     _write_store(
         tmp_path,
         [
-            {"id": "a1", "timestamp": "2026-12-20T09:00:00+00:00",
-             "session": "weird: session", "title": 'He said "hi": yes',
-             "text": "body", "tags": ["a: b"]},
+            {
+                "id": "a1",
+                "timestamp": "2026-12-20T09:00:00+00:00",
+                "session": "weird: session",
+                "title": 'He said "hi": yes',
+                "text": "body",
+                "tags": ["a: b"],
+            },
         ],
     )
     vault = tmp_path / "vault"
@@ -131,19 +148,29 @@ def test_export_obsidian_respects_tag_filter_and_rejects_columns(tmp_path):
     _write_store(
         tmp_path,
         [
-            {"id": "a1", "timestamp": "2026-12-20T09:00:00+00:00",
-             "session": "s", "text": "keep", "tags": ["bug"]},
-            {"id": "b2", "timestamp": "2026-12-20T10:00:00+00:00",
-             "session": "s", "text": "drop", "tags": ["ui"]},
+            {
+                "id": "a1",
+                "timestamp": "2026-12-20T09:00:00+00:00",
+                "session": "s",
+                "text": "keep",
+                "tags": ["bug"],
+            },
+            {
+                "id": "b2",
+                "timestamp": "2026-12-20T10:00:00+00:00",
+                "session": "s",
+                "text": "drop",
+                "tags": ["ui"],
+            },
         ],
     )
     vault = tmp_path / "vault"
-    result = _run(tmp_path, "export", "--format", "obsidian",
-                  "--out", str(vault), "--tag", "bug")
+    result = _run(tmp_path, "export", "--format", "obsidian", "--out", str(vault), "--tag", "bug")
     assert result.returncode == 0, result.stderr
     assert [p.name for p in vault.glob("*.md")] == ["keep-a1.md"]
 
-    result = _run(tmp_path, "export", "--format", "obsidian",
-                  "--out", str(vault), "--columns", "text")
+    result = _run(
+        tmp_path, "export", "--format", "obsidian", "--out", str(vault), "--columns", "text"
+    )
     assert result.returncode == 2
     assert "--columns only works with --format csv" in result.stderr
