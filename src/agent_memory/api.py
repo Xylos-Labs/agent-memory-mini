@@ -22,9 +22,11 @@ import json
 import os
 from pathlib import Path
 
+from . import cache as cache_mod
 from . import conflict as conflict_mod
 from . import extract as extract_mod
 from . import graph as graph_mod
+from . import queue as queue_mod
 from . import resolve as resolve_mod
 from . import search as search_mod
 from . import store as store_mod
@@ -92,6 +94,8 @@ class Memory:
         session: str = "default",
         passphrase: str | None = None,
         embedder=None,
+        cache: bool = False,
+        cache_ttl_seconds: float = 300.0,
     ) -> None:
         self.store_path = resolve_store_path(store)
         self.session = session or "default"
@@ -101,6 +105,8 @@ class Memory:
         self._embedder = embedder
         self._cache_key: tuple | None = None
         self._cache_records: list = []
+        self._recall_cache = cache_mod.RecallCache(ttl_seconds=cache_ttl_seconds) if cache else None
+        self._queue: queue_mod.WriteQueue | None = None
 
     def _records(self) -> list:
         # Cache parsed records while the store file is unchanged, so
@@ -170,7 +176,7 @@ class Memory:
                 raise ValueError(f"no unique note with id {item!r}")
             if target["id"] not in resolved_supersedes:
                 resolved_supersedes.append(target["id"])
-        return store_mod.append(
+        record = store_mod.append(
             self.store_path,
             text,
             tags=tags,
@@ -183,6 +189,30 @@ class Memory:
             links=resolved_links,
             passphrase=self._passphrase,
         )
+        if self._recall_cache is not None:
+            self._recall_cache.clear()
+        return record
+
+    def queue(self) -> queue_mod.WriteQueue:
+        """The durable write queue for this store (see queue.py)."""
+        if self._queue is None:
+            self._queue = queue_mod.WriteQueue(self.store_path, passphrase=self._passphrase)
+        return self._queue
+
+    def remember_queued(self, text: str, **fields) -> int:
+        """Queue a note for batched writing. Returns the waiting count."""
+        return self.queue().enqueue(text, **fields)
+
+    def flush_queue(self) -> list:
+        """Write every queued note now. Returns the stored records."""
+        records = self.queue().flush()
+        if records and self._recall_cache is not None:
+            self._recall_cache.clear()
+        return records
+
+    def cache_stats(self) -> dict | None:
+        """Recall cache counters, or None when the cache is off."""
+        return self._recall_cache.stats() if self._recall_cache is not None else None
 
     def recall(
         self,
@@ -214,6 +244,25 @@ class Memory:
         ``include_superseded=True``.
         """
         all_records = self._records()
+        cache_key = None
+        if self._recall_cache is not None and not graph:
+            fingerprint = tuple(
+                (str(r.get("id", "")), str(r.get("updated_at", ""))) for r in all_records
+            )
+            cache_key = (
+                fingerprint,
+                query,
+                limit,
+                session,
+                tag,
+                semantic,
+                hybrid,
+                embed,
+                include_superseded,
+            )
+            hit = self._recall_cache.get(cache_key)
+            if hit is not None:
+                return list(hit)
         records = self._filter(all_records, session, tag)
         filtered = session is not None or tag is not None
         if filtered and not include_superseded:
@@ -245,6 +294,8 @@ class Memory:
                     r for r in expanded if str(r.get("id", "")).strip().lower() not in outdated
                 ]
             return expanded
+        if cache_key is not None and self._recall_cache is not None:
+            self._recall_cache.put(cache_key, list(seeds))
         return seeds
 
     def extract(

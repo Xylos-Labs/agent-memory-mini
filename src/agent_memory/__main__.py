@@ -76,10 +76,13 @@ from . import graph as graph_mod
 from . import handoff as handoff_mod
 from . import hooks as hooks_mod
 from . import mcp as mcp_mod
+from . import postgres as postgres_mod
 from . import resolve as resolve_mod
 from . import retention as retention_mod
 from . import search as search_mod
+from . import secrets_scan as secrets_scan_mod
 from . import server as server_mod
+from . import setup as setup_mod
 from . import store as store_mod
 from . import summary as summary_mod
 from . import templates as templates_mod
@@ -526,7 +529,9 @@ def cmd_remember(args) -> int:
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    _maybe_commit_store(_store_path(args), f"remember {record['id']}: {_short_text(text)}")
+    _maybe_commit_store(
+        _store_path(args), f"remember {record['id']}: {_short_text(record['text'])}"
+    )
     _print_json(record)
     return 0
 
@@ -688,8 +693,43 @@ def cmd_similar(args) -> int:
     return 0
 
 
+def _run_client_setup(args, store_path) -> int:
+    """Detect MCP clients and wire agent-memory into their configs."""
+    clients = None
+    if getattr(args, "clients", None):
+        clients = [c.strip().lower() for c in args.clients.split(",") if c.strip()]
+        unknown = [c for c in clients if c not in setup_mod.CLIENTS]
+        if unknown:
+            known = ", ".join(sorted(setup_mod.CLIENTS))
+            print(
+                f"error: unknown client(s) {', '.join(unknown)} (known: {known})", file=sys.stderr
+            )
+            return 2
+    home = Path(args.home).expanduser() if getattr(args, "home", None) else Path.home()
+    project = Path(args.project).expanduser() if getattr(args, "project", None) else Path.cwd()
+    store = str(store_path) if getattr(args, "store", None) else None
+    plan = setup_mod.plan_setup(home, project, store=store, clients=clients)
+    results = setup_mod.apply_plan(plan, dry_run=args.dry_run)
+    print("MCP client setup" + (" (dry run, nothing written):" if args.dry_run else ":"))
+    print(setup_mod.render_results(results, dry_run=args.dry_run))
+    return 0
+
+
 def cmd_init(args) -> int:
     store_path = _store_path(args)
+    if getattr(args, "dry_run", False) and not (
+        getattr(args, "setup", False) or getattr(args, "hooks", False)
+    ):
+        print("error: --dry-run needs --setup or --hooks", file=sys.stderr)
+        return 2
+    if (getattr(args, "setup", False) or getattr(args, "hooks", False)) and (
+        args.force or args.encrypt or args.git
+    ):
+        print(
+            "error: --setup/--hooks cannot combine with --force, --encrypt or --git",
+            file=sys.stderr,
+        )
+        return 2
     if args.remote and not args.git:
         print("error: --remote needs --git", file=sys.stderr)
         return 2
@@ -725,11 +765,24 @@ def cmd_init(args) -> int:
         if args.git:
             return _cmd_init_git(args, store_path, "Clear memory store")
         return 0
+    if getattr(args, "dry_run", False):
+        print(f"Store would be created at {store_path} (dry run)")
+        code = 0
+        if getattr(args, "setup", False):
+            code = _run_client_setup(args, store_path)
+        if getattr(args, "hooks", False):
+            code = _run_hooks_install(args, store_path) or code
+        return code
     store_mod.initialize(store_path)
     if args.git:
         return _cmd_init_git(args, store_path, "Initial memory store")
     print(f"Store ready at {store_path}")
-    return 0
+    code = 0
+    if getattr(args, "setup", False):
+        code = _run_client_setup(args, store_path)
+    if getattr(args, "hooks", False):
+        code = _run_hooks_install(args, store_path) or code
+    return code
 
 
 def cmd_encrypt(args) -> int:
@@ -928,6 +981,10 @@ def cmd_recall(args) -> int:
             results = [r for r in results if str(r.get("id", "")).strip().lower() not in outdated]
     if args.format == "markdown":
         return _print_recall_text(_render_recall_markdown(results), out=args.out)
+    if args.format == "csv":
+        buffer = io.StringIO()
+        _write_csv(results, buffer, EXPORT_COLUMNS, lineterminator="\n")
+        return _print_recall_text(buffer.getvalue(), out=args.out)
     if args.format == "jsonl":
         text = "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in results)
         return _print_recall_text(text, out=args.out)
@@ -1392,11 +1449,15 @@ def _export_records(args, records, out, columns) -> int:
     if args.format == "json":
         print(json.dumps(records, ensure_ascii=False, indent=2), file=out)
         return 0
-    writer = csv.writer(out)
+    _write_csv(records, out, columns)
+    return 0
+
+
+def _write_csv(records, out, columns, *, lineterminator="\r\n") -> None:
+    writer = csv.writer(out, lineterminator=lineterminator)
     writer.writerow(columns)
     for r in records:
         writer.writerow([_export_column_value(r, column) for column in columns])
-    return 0
 
 
 def _markdown_import_rows(contents: str):
@@ -2409,6 +2470,8 @@ def cmd_backup(args) -> int:
         for path in pruned:
             with contextlib.suppress(FileNotFoundError):
                 path.unlink()
+            with contextlib.suppress(FileNotFoundError):
+                store_mod.checksum_path(path).unlink()
         if pruned:
             print(f"Pruned {len(pruned)} old backup{'s' if len(pruned) != 1 else ''}:")
             for path in pruned:
@@ -2461,6 +2524,8 @@ def _clean_backups(store_path: Path, days: int, confirm: bool) -> int:
                 continue
             if confirm:
                 path.unlink()
+                with contextlib.suppress(FileNotFoundError):
+                    store_mod.checksum_path(path).unlink()
         except FileNotFoundError:
             continue
         count += 1
@@ -2592,6 +2657,31 @@ def _print_doctor_summary(checked, valid, errors, warnings) -> None:
     print(summary)
 
 
+def _print_store_size(path: Path) -> int:
+    try:
+        size = path.stat().st_size
+    except FileNotFoundError:
+        print(f"Store size: {path} — missing")
+        return 0
+    except OSError as exc:
+        print(f"error: cannot measure store {path}: {exc}", file=sys.stderr)
+        return 2
+
+    if size == 0:
+        display = "0 B (empty)"
+    elif size < 1024:
+        display = f"{size} B"
+    else:
+        value = size / 1024
+        for unit in ("KiB", "MiB", "GiB", "TiB"):
+            if value < 1024 or unit == "TiB":
+                break
+            value /= 1024
+        display = f"{value:.1f} {unit}"
+    print(f"Store size: {path} — {display}")
+    return 0
+
+
 def _print_doctor_json(checked, valid, errors, warnings, note_ids, fixes, backup_path) -> None:
     def details(entries):
         return [
@@ -2615,9 +2705,18 @@ def _print_doctor_json(checked, valid, errors, warnings, note_ids, fixes, backup
 
 def cmd_doctor(args) -> int:
     path = _store_path(args)
+    if getattr(args, "store_size", False):
+        if args.json:
+            print("error: --store-size cannot be combined with --json", file=sys.stderr)
+            return 2
+        return _print_store_size(path)
     fixes = backup_path = None
     remaining: list[tuple[int, str]] = []
-    if args.fix:
+    if getattr(args, "fix", False):
+        if args.json and (store_mod.is_sqlite(path) or postgres_mod.postgres_url()):
+            message = "doctor --fix requires a JSONL store"
+            _print_doctor_json(0, 0, [(None, message)], [], {}, [], None)
+            return 2
         try:
             fixes, remaining, backup_path = store_mod.fix_store(path)
         except store_mod.EncryptedStoreError:
@@ -2651,6 +2750,40 @@ def cmd_doctor(args) -> int:
     for lineno, warning in warnings:
         print(f"Warning: line {lineno}: {warning}")
     return status
+
+
+def cmd_scan_secrets(args) -> int:
+    """Flag notes that look like stored credentials.
+
+    Prints note id and secret kind only, never the secret itself.
+    Exit 0 when clean, 1 when findings exist (script friendly),
+    2 when the store cannot be read.
+    """
+    store_path = _store_path(args)
+    try:
+        passphrase = _passphrase_for(store_path) if store_path.is_file() else None
+        records = store_mod.load_all(store_path, passphrase=passphrase)
+    except (OSError, ValueError) as exc:
+        print(f"error: cannot read {store_path}: {exc}", file=sys.stderr)
+        return 2
+    findings = secrets_scan_mod.scan_records(records)
+    if getattr(args, "json", False):
+        print(
+            json.dumps(
+                [{"note_id": f.note_id, "kind": f.kind} for f in findings],
+                indent=2,
+            )
+        )
+    elif findings:
+        for finding in findings:
+            print(f"{finding.note_id}: possible {finding.kind} in note text")
+        print(
+            f"{len(findings)} possible secret(s) found. Forget those notes "
+            "and rotate the credentials."
+        )
+    else:
+        print(f"No secrets found in {len(records)} notes.")
+    return 1 if findings else 0
 
 
 def _writable_config_path() -> Path:
@@ -2802,6 +2935,107 @@ def cmd_config_unset(args) -> int:
     return 0
 
 
+def _run_hooks_install(args, store_path) -> int:
+    """Install auto-capture hooks into the project directory."""
+    project = Path(args.project).expanduser() if getattr(args, "project", None) else Path.cwd()
+    store = str(store_path) if getattr(args, "store", None) else None
+    results = hooks_mod.install_auto_capture(
+        project, store=store, stop=getattr(args, "stop", False), dry_run=args.dry_run
+    )
+    print("Auto-capture hooks" + (" (dry run, nothing written):" if args.dry_run else ":"))
+    print(hooks_mod.render_capture_results(results))
+    return 0
+
+
+def cmd_hooks_capture(args) -> int:
+    """Auto-capture facts from a hook payload on stdin.
+
+    SessionEnd/Stop hook target: never blocks the session, so empty
+    input and no-fact transcripts exit 0 with a short summary. Rule
+    extraction by default (fast, offline); --ollama opts into the
+    local model. Facts already stored are skipped.
+    """
+    raw = sys.stdin.read()
+    text = hooks_mod.capture_text_from_payload(raw)
+    if not text.strip():
+        print("Auto-capture: nothing to capture.")
+        return 0
+    try:
+        result = extract_mod.extract_facts(text, use_ollama=args.ollama)
+    except (extract_mod.ExtractionUnavailable, ValueError) as exc:
+        print(f"Auto-capture: skipped ({exc})")
+        return 0
+    store_path = _store_path(args)
+    passphrase = _passphrase_for(store_path)
+    existing = {
+        " ".join(str(r.get("text", "")).split()).lower()
+        for r in store_mod.load_all(store_path, passphrase=passphrase)
+    }
+    saved = []
+    for fact in result["facts"]:
+        key = " ".join(fact["text"].split()).lower()
+        if key in existing:
+            continue
+        existing.add(key)
+        if not args.dry_run:
+            saved.append(
+                store_mod.append(
+                    store_path,
+                    fact["text"],
+                    tags=["auto-capture", "extracted", *fact["tags"]],
+                    session=_default_session(args, default="current"),
+                    passphrase=passphrase,
+                    extra={"source": "auto-capture", "extract_method": result["method"]},
+                )
+            )
+        else:
+            saved.append({"text": fact["text"]})
+    verb = "would capture" if args.dry_run else "captured"
+    print(f"Auto-capture: {verb} {len(saved)} fact(s).")
+    return 0
+
+
+def cmd_hooks_capture_commit(args) -> int:
+    """Remember the latest git commit (post-commit hook target)."""
+    import subprocess
+
+    try:
+        out = subprocess.run(
+            ["git", "log", "-1", "--format=%h%x00%s%x00%b"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        print("Auto-capture: no git commit to capture.")
+        return 0
+    if out.returncode != 0 or "\x00" not in out.stdout:
+        print("Auto-capture: no git commit to capture.")
+        return 0
+    short, subject, body = (part.strip() for part in out.stdout.split("\x00", 2))
+    text = f"Git commit {short}: {subject}"
+    if body:
+        text += f" - {' '.join(body.split())[:300]}"
+    store_path = _store_path(args)
+    passphrase = _passphrase_for(store_path)
+    for record in store_mod.load_all(store_path, passphrase=passphrase):
+        if str(record.get("text", "")).startswith(f"Git commit {short}:"):
+            print("Auto-capture: commit already captured.")
+            return 0
+    if not args.dry_run:
+        store_mod.append(
+            store_path,
+            text,
+            tags=["auto-capture", "git-commit"],
+            session=_default_session(args, default="current"),
+            passphrase=passphrase,
+            extra={"source": "git-post-commit"},
+        )
+    print(f"Auto-capture: {'would capture' if args.dry_run else 'captured'} commit {short}.")
+    return 0
+
+
 def cmd_hooks_session_start(args) -> int:
     """Print the notes a starting session should load, best match first.
 
@@ -2858,7 +3092,16 @@ def cmd_hooks_install(args) -> int:
         if not store:
             print("error: --store must not be empty", file=sys.stderr)
             return 2
-    _print_json(hooks_mod.install_snippet(session=session, store=store))
+    if getattr(args, "cursor", False):
+        _print_json(hooks_mod.cursor_hooks_snippet(session=session, store=store))
+    elif getattr(args, "auto_capture", False):
+        _print_json(
+            hooks_mod.auto_capture_snippet(
+                session=session, store=store, stop=getattr(args, "stop", False)
+            )
+        )
+    else:
+        _print_json(hooks_mod.install_snippet(session=session, store=store))
     return 0
 
 
@@ -2906,6 +3149,48 @@ def build_parser() -> argparse.ArgumentParser:
         "--encrypt",
         action="store_true",
         help="Encrypt the store with a passphrase (prompts, or set AGENT_MEMORY_PASSPHRASE).",
+    )
+    p.add_argument(
+        "--setup",
+        action="store_true",
+        help="Also detect installed MCP clients (Claude Code, Cursor, "
+        "VS Code, Codex) and add agent-memory to their configs, "
+        "backing up any file changed.",
+    )
+    p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="With --setup: print the setup plan and write nothing.",
+    )
+    p.add_argument(
+        "--clients",
+        default=None,
+        help="With --setup: comma list to configure even if not "
+        "detected (claude,cursor,vscode,codex).",
+    )
+    p.add_argument(
+        "--project",
+        default=None,
+        help="With --setup: project directory for project configs "
+        "(.mcp.json, .cursor/mcp.json, .vscode/mcp.json). Default: cwd.",
+    )
+    p.add_argument(
+        "--hooks",
+        action="store_true",
+        help="Also install auto-capture hooks: Claude Code "
+        "SessionStart/SessionEnd in .claude/settings.json and a git "
+        "post-commit hook when the project is a git repo.",
+    )
+    p.add_argument(
+        "--stop",
+        action="store_true",
+        help="With --hooks: also auto-capture on every Claude Code "
+        "Stop (each turn; duplicates are skipped).",
+    )
+    p.add_argument(
+        "--home",
+        default=None,
+        help="With --setup: home directory to look in (default: your home).",
     )
     p.set_defaults(func=cmd_init)
 
@@ -3173,9 +3458,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument(
         "--format",
-        choices=("json", "jsonl", "markdown"),
+        choices=("json", "jsonl", "csv", "markdown"),
         default="json",
-        help="Output format: json (default), jsonl (one object per match) or markdown.",
+        help="Output format: json (default), jsonl (one object per match), csv or markdown.",
     )
     p.add_argument(
         "--graph",
@@ -3588,7 +3873,44 @@ def build_parser() -> argparse.ArgumentParser:
         default=argparse.SUPPRESS,
         help="Store path to embed in both hook commands.",
     )
+    hp.add_argument(
+        "--auto-capture",
+        action="store_true",
+        help="Print the auto-capture snippet (SessionEnd saves facts) "
+        "instead of the handoff snippet.",
+    )
+    hp.add_argument(
+        "--stop",
+        action="store_true",
+        help="With --auto-capture: also capture on every Stop.",
+    )
+    hp.add_argument(
+        "--cursor",
+        action="store_true",
+        help="Print the Cursor .cursor/hooks.json template instead.",
+    )
     hp.set_defaults(func=cmd_hooks_install)
+
+    hp = hk.add_parser(
+        "capture",
+        help="Auto-capture facts from a hook payload on stdin (SessionEnd/Stop).",
+    )
+    hp.add_argument("--session", default=None, help="Session for captured facts.")
+    hp.add_argument(
+        "--ollama",
+        action="store_true",
+        help="Extract with the local Ollama model (default: fast rules).",
+    )
+    hp.add_argument("--dry-run", action="store_true", help="Preview without saving.")
+    hp.set_defaults(func=cmd_hooks_capture)
+
+    hp = hk.add_parser(
+        "capture-commit",
+        help="Remember the latest git commit (post-commit hook).",
+    )
+    hp.add_argument("--session", default=None, help="Session for the commit note.")
+    hp.add_argument("--dry-run", action="store_true", help="Preview without saving.")
+    hp.set_defaults(func=cmd_hooks_capture_commit)
 
     p = sub.add_parser("workspace", help="Manage named workspaces (one store per project).")
     ws = p.add_subparsers(dest="workspace_command", required=True)
@@ -3678,14 +4000,25 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_restore)
 
     p = sub.add_parser("doctor", help="Validate the JSONL store line by line.")
-    p.add_argument(
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument(
         "--fix",
         action="store_true",
         help="Fix safe problems (missing trailing newline, duplicate ids,"
         " unparseable timestamps), backing up the store first.",
     )
+    mode.add_argument(
+        "--store-size", action="store_true", help="Report the size of the store file."
+    )
     p.add_argument("--json", action="store_true", help="Print the report as one JSON object.")
     p.set_defaults(func=cmd_doctor)
+
+    p = sub.add_parser(
+        "scan-secrets",
+        help="Flag notes that look like stored credentials (ids only, never the secret).",
+    )
+    p.add_argument("--json", action="store_true", help="Print findings as JSON.")
+    p.set_defaults(func=cmd_scan_secrets)
 
     p = sub.add_parser("completion", help="Print a shell completion script.")
     p.add_argument("shell", help=f"Target shell ({', '.join(SUPPORTED_SHELLS)}).")

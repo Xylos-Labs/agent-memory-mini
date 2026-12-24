@@ -32,16 +32,29 @@ Limits, stated plainly:
 
 The encrypted store file holds one line: a JSON envelope with base64
 fields. It is not readable as plain JSONL.
+
+Opt-in v2: with AGENT_MEMORY_ENCRYPTION=aesgcm and the optional
+`cryptography` package installed, new writes use AES-256-GCM
+(format agent-memory-encrypted-v2, same PBKDF2 key derivation).
+Decryption reads both formats regardless of the setting, and the
+v1 envelope above stays the default so existing stores and
+dependency-free installs are unchanged.
 """
 
 import base64
 import hashlib
 import hmac
 import json
+import os
 import secrets
 
 FORMAT = "agent-memory-encrypted-v1"
+FORMAT_V2 = "agent-memory-encrypted-v2"
+ENCRYPTION_ENV = "AGENT_MEMORY_ENCRYPTION"
 PBKDF2_ITERATIONS = 600_000
+# Decrypt refuses absurd iteration counts from a tampered envelope
+# instead of burning CPU on them (a denial-of-service guard).
+MAX_PBKDF2_ITERATIONS = 5_000_000
 SALT_BYTES = 16
 NONCE_BYTES = 16
 KEY_BYTES = 32
@@ -86,9 +99,91 @@ def _check_passphrase(passphrase: str) -> None:
         raise ValueError("passphrase must not be empty")
 
 
+def _aesgcm_requested() -> bool:
+    return os.environ.get(ENCRYPTION_ENV, "").strip().lower() in (
+        "aesgcm",
+        "aes-gcm",
+        "v2",
+    )
+
+
+def _encrypt_v2(plaintext: str, passphrase: str) -> str:
+    """AES-256-GCM envelope (v2), opt-in via AGENT_MEMORY_ENCRYPTION=aesgcm.
+
+    Needs the optional `cryptography` package
+    (`pip install "agent-memory-mini[encryption]"`). The key is still
+    PBKDF2-HMAC-SHA256 with 600,000 iterations and a random salt; the
+    format string is bound as associated data so an envelope cannot
+    be relabelled as another version.
+    """
+    try:
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM  # type: ignore[import-not-found]
+    except ImportError as exc:
+        raise ValueError(
+            "AGENT_MEMORY_ENCRYPTION=aesgcm needs the optional cryptography "
+            'package: pip install "agent-memory-mini[encryption]"'
+        ) from exc
+    salt = secrets.token_bytes(SALT_BYTES)
+    nonce = secrets.token_bytes(12)
+    key = hashlib.pbkdf2_hmac(
+        "sha256", passphrase.encode("utf-8"), salt, PBKDF2_ITERATIONS, dklen=KEY_BYTES
+    )
+    ciphertext = AESGCM(key).encrypt(nonce, plaintext.encode("utf-8"), FORMAT_V2.encode())
+    envelope = {
+        "format": FORMAT_V2,
+        "cipher": "aes-256-gcm",
+        "kdf": "pbkdf2-hmac-sha256",
+        "iterations": PBKDF2_ITERATIONS,
+        "salt": _b64encode(salt),
+        "nonce": _b64encode(nonce),
+        "ciphertext": _b64encode(ciphertext),
+    }
+    return json.dumps(envelope, sort_keys=True)
+
+
+def _decrypt_v2(envelope: dict, passphrase: str) -> str:
+    try:
+        from cryptography.exceptions import InvalidTag  # type: ignore[import-not-found]
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM  # type: ignore[import-not-found]
+    except ImportError as exc:
+        raise DecryptionError(
+            "this store uses AES-GCM encryption; install the optional "
+            'cryptography package: pip install "agent-memory-mini[encryption]"'
+        ) from exc
+    try:
+        salt = _b64decode(str(envelope["salt"]))
+        nonce = _b64decode(str(envelope["nonce"]))
+        ciphertext = _b64decode(str(envelope["ciphertext"]))
+        iterations = int(envelope["iterations"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise DecryptionError("encrypted store file is damaged") from exc
+    if len(salt) != SALT_BYTES or len(nonce) != 12:
+        raise DecryptionError("encrypted store file is damaged")
+    if iterations < 1 or iterations > MAX_PBKDF2_ITERATIONS:
+        raise DecryptionError("encrypted store file is damaged")
+    key = hashlib.pbkdf2_hmac(
+        "sha256", passphrase.encode("utf-8"), salt, iterations, dklen=KEY_BYTES
+    )
+    try:
+        raw = AESGCM(key).decrypt(nonce, ciphertext, FORMAT_V2.encode())
+    except InvalidTag as exc:
+        raise DecryptionError("wrong passphrase for the encrypted store") from exc
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise DecryptionError("encrypted store file is damaged") from exc
+
+
 def encrypt_text(plaintext: str, passphrase: str) -> str:
-    """Encrypt `plaintext` under `passphrase`; return one envelope line."""
+    """Encrypt `plaintext` under `passphrase`; return one envelope line.
+
+    The v1 standard-library envelope stays the default. Setting
+    AGENT_MEMORY_ENCRYPTION=aesgcm switches new writes to the v2
+    AES-256-GCM envelope; decrypt_text reads both either way.
+    """
     _check_passphrase(passphrase)
+    if _aesgcm_requested():
+        return _encrypt_v2(plaintext, passphrase)
     salt = secrets.token_bytes(SALT_BYTES)
     nonce = secrets.token_bytes(NONCE_BYTES)
     enc_key, mac_key = _derive_keys(passphrase, salt)
@@ -115,8 +210,10 @@ def decrypt_text(envelope_text: str, passphrase: str) -> str:
         envelope = json.loads(envelope_text)
     except json.JSONDecodeError as exc:
         raise DecryptionError("not an encrypted store file") from exc
-    if not isinstance(envelope, dict) or envelope.get("format") != FORMAT:
+    if not isinstance(envelope, dict) or envelope.get("format") not in (FORMAT, FORMAT_V2):
         raise DecryptionError("not an encrypted store file")
+    if envelope.get("format") == FORMAT_V2:
+        return _decrypt_v2(envelope, passphrase)
     try:
         salt = _b64decode(str(envelope["salt"]))
         nonce = _b64decode(str(envelope["nonce"]))
@@ -131,7 +228,7 @@ def decrypt_text(envelope_text: str, passphrase: str) -> str:
         or len(tag) != hashlib.sha256().digest_size
     ):
         raise DecryptionError("encrypted store file is damaged")
-    if iterations < 1:
+    if iterations < 1 or iterations > MAX_PBKDF2_ITERATIONS:
         raise DecryptionError("encrypted store file is damaged")
     derived = hashlib.pbkdf2_hmac(
         "sha256", passphrase.encode("utf-8"), salt, iterations, dklen=KEY_BYTES * 2
@@ -155,4 +252,4 @@ def is_encrypted_text(text: str) -> bool:
         parsed = json.loads(first[0])
     except json.JSONDecodeError:
         return False
-    return isinstance(parsed, dict) and parsed.get("format") == FORMAT
+    return isinstance(parsed, dict) and parsed.get("format") in (FORMAT, FORMAT_V2)

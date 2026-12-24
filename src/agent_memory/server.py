@@ -9,12 +9,16 @@ and the MCP server, and the other way round.
 from __future__ import annotations
 
 import json
+import os
 import secrets
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 from .api import Memory
+from .audit import AUDIT_LOG_ENV, AuditLog
+from .auth import TOKENS_ENV, TokenAuth, parse_tokens
+from .ratelimit import RATE_LIMIT_ENV, RateLimiter, parse_rate_limit
 
 TOKEN_ENV = "AGENT_MEMORY_TOKEN"
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
@@ -30,30 +34,84 @@ def _int_param(params: dict, name: str, default: int) -> int:
     return value
 
 
-def make_handler(memory: Memory, token: str):
+def make_handler(
+    memory: Memory,
+    token: str,
+    tokens: dict[str, str] | None = None,
+    rate_limit: int | None = None,
+    audit_log=None,
+):
+    auth = TokenAuth(token, tokens)
+    limiter = RateLimiter(rate_limit) if rate_limit else None
+    audit = (
+        audit_log
+        if isinstance(audit_log, AuditLog)
+        else (AuditLog(audit_log) if audit_log else None)
+    )
+
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):  # keep stdout clean
             pass
 
-        def _send(self, status: int, payload) -> None:
+        def _send(self, status: int, payload, headers: dict | None = None) -> None:
             body = json.dumps(payload).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
+            for name, value in (headers or {}).items():
+                self.send_header(name, str(value))
             self.end_headers()
             self.wfile.write(body)
+            if audit is not None:
+                path = urlparse(self.path).path
+                if path != "/health":
+                    audit.record(
+                        self.command,
+                        path,
+                        status,
+                        getattr(self, "_audit_role", None),
+                        self.client_address[0],
+                    )
 
-        def _authed(self) -> bool:
+        def _rate_limited(self) -> bool:
+            """Send 429 and return True when this client is over the limit."""
+            if limiter is None:
+                return False
+            key = RateLimiter.client_key(
+                self.client_address[0], self.headers.get("Authorization", "")
+            )
+            retry = limiter.allow(key)
+            if retry is None:
+                return False
+            self._send(
+                429,
+                {"error": "rate limit exceeded"},
+                headers={"Retry-After": retry},
+            )
+            return True
+
+        def _require(self, required: str) -> str | None:
+            """Return the caller role, or send 401/403 and return None."""
             header = self.headers.get("Authorization", "")
-            return secrets.compare_digest(header, f"Bearer {token}")
+            role = auth.role_for(header)
+            self._audit_role = role
+            if role is None:
+                self._send(401, {"error": "unauthorized"})
+                return None
+            if auth.allows(header, required) is None:
+                self._send(403, {"error": f"forbidden: {required} role required"})
+                return None
+            return role
 
         def do_GET(self) -> None:
             parsed = urlparse(self.path)
             params = parse_qs(parsed.query)
             if parsed.path == "/health":
                 return self._send(200, {"status": "ok"})
-            if not self._authed():
-                return self._send(401, {"error": "unauthorized"})
+            if self._rate_limited():
+                return
+            if self._require("read") is None:
+                return
             try:
                 if parsed.path == "/recall":
                     q = params.get("q", [""])[0]
@@ -75,8 +133,10 @@ def make_handler(memory: Memory, token: str):
 
         def do_POST(self) -> None:
             parsed = urlparse(self.path)
-            if not self._authed():
-                return self._send(401, {"error": "unauthorized"})
+            if self._rate_limited():
+                return
+            if self._require("write") is None:
+                return
             if parsed.path != "/remember":
                 return self._send(404, {"error": "not found"})
             try:
@@ -101,7 +161,14 @@ def make_handler(memory: Memory, token: str):
 
 
 def serve(
-    store=None, *, host: str = "127.0.0.1", port: int = 8765, token: str | None = None
+    store=None,
+    *,
+    host: str = "127.0.0.1",
+    port: int = 8765,
+    token: str | None = None,
+    tokens: dict[str, str] | None = None,
+    rate_limit: int | None = None,
+    audit_log=None,
 ) -> int:
     if not token:
         token = secrets.token_urlsafe(24)
@@ -112,8 +179,16 @@ def serve(
             file=sys.stderr,
             flush=True,
         )
+    if tokens is None:
+        tokens = parse_tokens(os.environ.get(TOKENS_ENV))
+    if rate_limit is None:
+        rate_limit = parse_rate_limit(os.environ.get(RATE_LIMIT_ENV))
+    if audit_log is None:
+        audit_log = os.environ.get(AUDIT_LOG_ENV) or None
     memory = Memory(store)
-    httpd = ThreadingHTTPServer((host, port), make_handler(memory, token))
+    httpd = ThreadingHTTPServer(
+        (host, port), make_handler(memory, token, tokens, rate_limit=rate_limit)
+    )
     print(
         f"agent-memory serve on http://{host}:{httpd.server_address[1]} (Ctrl-C to stop)",
         flush=True,

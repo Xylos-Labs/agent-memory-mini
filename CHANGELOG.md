@@ -8,9 +8,35 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Secret redaction before save: note text is scanned on every write path (CLI, API, MCP, hooks, import, queue and edit) and credential-looking values are stored as `[REDACTED]` - known token shapes (AWS, GitHub, OpenAI-style, Slack, JWT, private key blocks), `api_key = ...` / `password: ...` assignments including env-style names, bearer tokens, URL credentials and high-entropy tokens. The record carries `redacted_secrets` with the kinds found, never the values. Set `AGENT_MEMORY_REDACT_SECRETS=0` to opt out. A safety net, not a guarantee; `scan-secrets` still audits older notes.
 - `doctor --json` prints counts and line-by-line errors and warnings in one JSON object. With `--fix` it also lists repairs and the backup path (#255).
 
+## [0.11.0] - 2026-12-24
+
+### Added
+
+- Auto-capture hooks: `agent-memory init --hooks` (combinable with `--setup`, `--stop` for every-turn capture, `--dry-run` to preview) merges SessionStart recall and SessionEnd auto-capture into `.claude/settings.json` with backups and preserved settings, and adds a git `post-commit` hook that remembers each commit without ever overwriting a foreign hook. New `hooks capture` reads the SessionEnd/Stop payload and transcript, extracts durable facts with the offline rule extractor (`--ollama` opts into the local model), skips facts already stored, and never blocks the session; `hooks capture-commit` dedupes by commit hash. Templates: `hooks install --auto-capture` and `hooks install --cursor`.
+- Zero-friction setup: `agent-memory init --setup` detects installed MCP clients (Claude Code, Cursor, VS Code, Codex) by config file, config directory or binary on PATH and adds the agent-memory MCP server to each config, preserving existing settings, backing up every changed file to `<name>.bak`, skipping configs that do not parse, and doing nothing on a second run. `--dry-run` prints the plan and writes nothing; `--clients claude,cursor` configures named clients even when not detected. Plain `init` is unchanged.
+
+- Security scanning in CI: a `security.yml` workflow runs pip-audit over the optional extras and dev tools plus CodeQL for Python (on dependency changes, weekly, and on demand), and Dependabot now watches pip and GitHub Actions weekly.
+- `scan-secrets` command: flags notes whose text looks like a stored credential (AWS, GitHub, OpenAI-style, Slack, JWT, private key and generic `api_key = ...` shapes), printing note id and kind only, never the secret. Exit 0 when clean, 1 when findings exist, `--json` for scripts.
+- Backup checksums: `backup` (and `backup --out`) now writes a `<backup>.sha256` sidecar, and `backup --verify` and `restore` check it when present, so even a tamper that keeps every line valid JSON is caught. Older backups without a sidecar verify exactly as before, and pruning/cleaning backups removes their sidecars too.
+- Optional AES-256-GCM store encryption: `pip install "agent-memory-mini[encryption]"` plus `AGENT_MEMORY_ENCRYPTION=aesgcm` switches new writes to the v2 envelope (same PBKDF2-HMAC-SHA256 600,000-iteration key derivation); decryption reads v1 and v2 either way and the dependency-free v1 envelope stays the default. Decrypt also refuses absurd PBKDF2 iteration counts from a tampered envelope instead of burning CPU on them.
+- `recall --format csv` writes ranked notes with the export header and semicolon-separated tags.
+- Opt-in audit log for `serve`: set `AGENT_MEMORY_AUDIT_LOG` to a file path and every request appends one JSON line (time, method, path, status, role, client). Tokens, query strings and note text are never logged; off by default.
+- Opt-in rate limiting for `serve`: set `AGENT_MEMORY_RATE_LIMIT` to a requests-per-minute budget per client (IP plus token) and over-limit requests get 429 with `Retry-After`; `/health` is never limited and limiting is off by default.
+- Role-based bearer tokens for `serve`: `AGENT_MEMORY_TOKENS="reader:read,writer:write"` adds read-only and write tokens beside the existing single token, which keeps working unchanged as admin. A read token can call the GET endpoints but gets 403 on `POST /remember`; an unknown token still gets 401.
+- Optional SQLite backend: point `--store` at a `.db`, `.sqlite` or `.sqlite3` path for indexed, transactional storage on larger stores (standard library only). JSONL stays the default and unchanged; SQLite stores cannot be encrypted.
+- Scale options, all opt-in with defaults unchanged: optional Postgres backend (`pip install "agent-memory-mini[postgres]"` plus `AGENT_MEMORY_POSTGRES_URL`, notes as JSONB rows for shared multi-machine memory, explicit SQLite paths still win, back up with `pg_dump`); approximate LSH vector index for very large embedding stores (`AGENT_MEMORY_VECTOR_INDEX=1`, exact cosine stays the default); bounded LRU recall cache with TTL (`Memory(cache=True)`); durable write queue (`Memory.remember_queued` / `flush_queue`, spool file survives restarts, batch write in one store operation).
+- Add `doctor --store-size` to show the selected store path and its size on disk.
+
 ### Changed
+
+- README leads with the benchmark result (LoCoMo retrieval hit@10 0.8066, caveats linked), a one-line reproduce command, and the zero-friction `init --setup --hooks` start.
+
+- README benchmark chart added (`docs/benchmark-chart.png`) with Zep Graphiti and Letta rows in the table.
+
+- README refresh: benchmark table updated with the current-main LoCoMo result (hit@10 0.8066 vs Mem0 OSS infer=False 0.7331 in the same test, with the link caveat stated), framework plugin list added, embeddings install shown in Quick start, contributors welcome section expanded, and the demo GIF regenerated for the current version.
 
 - Hybrid recall quality: reciprocal rank fusion now uses k=10 instead of 60 so the head of each ranking stays decisive, and when the embeddings extra is installed hybrid fuses BM25 with the embedding ranking only (TF-IDF double-counted the keyword signal against the one meaning-based ranking; without the extra it still fuses BM25 plus TF-IDF). Notes mentioning the capitalised names in the query get a boost, a share of a strong match propagates along explicit note links so a linked neighbour can surface beside it, and BGE embedding models get their recommended query instruction prefix (documents stay plain, injected embedders unchanged). On the LoCoMo retrieval benchmark (1,536 questions, same test as the Mem0 comparison in the agent-memory-benchmark repo) hybrid with embeddings improves from hit@10 0.7194 to 0.8066, ahead of Mem0 OSS at 0.7331 in that run; the benchmark ingest links each turn to the previous one, which the link propagation uses, so stores without links see the fusion and name-boost gains only.
 

@@ -14,12 +14,28 @@ Created by Umesh Tharuka Malaviarachchi at [Xylos Labs](https://github.com/Xylos
 
 ![agent-memory-mini terminal demo](docs/demo.gif)
 
+**Benchmark:** LoCoMo retrieval hit@10 **0.8066** at 16.8 ms p50,
+ahead of Mem0 (0.7331), Zep Graphiti and Letta (0.6621) in the same
+1,536-question test - retrieval only, caveats and full results in
+[Benchmarks](#benchmarks). Reproduce it in one line:
+`git clone https://github.com/Xylos-Labs/agent-memory-benchmark && cd agent-memory-benchmark && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt && .venv/bin/python benchmark.py`
+
+Zero-friction start: `pip install agent-memory-mini && agent-memory init --setup --hooks`
+
 ## Quick start
 
 Install from PyPI:
 
 ```bash
 pip install agent-memory-mini
+```
+
+The core install has no dependencies. For optional local embeddings
+(meaning-based recall with a small ONNX model, no API key, no torch),
+install the embeddings extra instead:
+
+```bash
+pip install "agent-memory-mini[embeddings]"
 ```
 
 Or install from source for development:
@@ -90,11 +106,18 @@ python -m agent_memory doctor --fix
 # Unavailable line numbers and note IDs are null. With --fix the report
 # describes the resulting store and includes fixes and the backup path
 # (null if no backup was needed). Exit codes stay the same.
+# Repairs require JSONL. Use --store-size separately from --json.
 python -m agent_memory doctor --json
 python -m agent_memory doctor --fix --json
 
 # Save a note
 python -m agent_memory remember "fixed login bug" --tags bug,auth
+
+# Secrets are redacted before save: api_key = ..., bearer tokens, URL
+# credentials, known token shapes and high-entropy values are stored as
+# [REDACTED] on every write path (CLI, API, MCP, hooks, import, edit).
+# The record lists the kinds in redacted_secrets, never the values.
+# AGENT_MEMORY_REDACT_SECRETS=0 opts out; scan-secrets audits old notes.
 # {"id": "a1b2c3d4", "timestamp": "...", "session": "default",
 #  "text": "fixed login bug", "tags": ["auth", "bug"]}
 # Tags are normalized on remember: lowercased, stripped of surrounding
@@ -246,6 +269,8 @@ python -m agent_memory recall "login" --out results.json
 # Print one JSON object per matching note in ranked order. No matches print nothing.
 python -m agent_memory recall "login" --format jsonl
 python -m agent_memory recall "login" --format jsonl --out results.jsonl
+# Ranked matches with the same columns as CSV export, even when only the header remains.
+python -m agent_memory recall "login" --format csv --out results.csv
 
 # Print recall matches as Markdown sections instead of JSON
 python -m agent_memory recall "login" --format markdown
@@ -510,6 +535,24 @@ neither is set). It binds localhost by default - a non-localhost
 `--host` prints a warning. Local-first stays the promise: no hosted
 service, no account.
 
+Roles: the single `--token` / `AGENT_MEMORY_TOKEN` value is an admin
+token, exactly as before. Add weaker tokens with
+`AGENT_MEMORY_TOKENS="reader-token:read,writer-token:write"` - a
+`read` token can call the GET endpoints but gets 403 on
+`POST /remember`, a `write` token can do both, and an unknown token
+gets 401. Give dashboards and read-only tools a `read` token instead
+of the admin one.
+
+Rate limiting is opt-in: `AGENT_MEMORY_RATE_LIMIT=120` allows 120
+requests per minute per client (IP plus token), then answers 429
+with a `Retry-After` header. `/health` is never limited, and with
+the variable unset nothing changes.
+
+Audit log is opt-in too: `AGENT_MEMORY_AUDIT_LOG=audit.jsonl`
+appends one JSON line per request (time, method, path, status,
+role, client). Tokens, query strings and note text are never
+logged, so the log is safe to keep for debugging.
+
 ## Self-hosted Docker
 
 Run the HTTP server in a container on your own machine or server -
@@ -551,7 +594,7 @@ agent-memory mcp
 # prompts: handoff (optional session argument)
 ```
 
-Point the client at `agent-memory mcp` (or `python -m agent_memory mcp`). It uses the same store as the CLI: pass `--store PATH` before `mcp`, set `AGENT_MEMORY_STORE`, or switch workspace with `workspace use`. Each tool mirrors its CLI command and returns the same JSON — including `recall` with `"semantic": true` for TF-IDF cosine ranking over stemmed terms alongside the existing `session`, `tag`, `tags`, `days`, `after`, `before`, `limit` and `sort` filters (mutually exclusive with `"exact": true`). Stdlib only, no new dependency. MCP is an open standard, so any MCP client works, not just Claude:
+Point the client at `agent-memory mcp` (or `python -m agent_memory mcp`). It uses the same store as the CLI: pass `--store PATH` before `mcp`, set `AGENT_MEMORY_STORE`, or switch workspace with `workspace use`. Each tool mirrors its CLI command and returns the same JSON - including `recall` with `"semantic": true` for TF-IDF cosine ranking over stemmed terms alongside the existing `session`, `tag`, `tags`, `days`, `after`, `before`, `limit` and `sort` filters (mutually exclusive with `"exact": true`). Stdlib only, no new dependency. MCP is an open standard, so any MCP client works, not just Claude:
 
 The server also exposes resources and a prompt, for clients that prefer to attach context instead of calling a tool. `resources/list` offers `memory://notes` (all notes as a JSON array), `memory://sessions` and `memory://tags` (note counts by session and by tag, as JSON objects), plus one `memory://note/<id>` resource per note; `resources/templates/list` advertises the `memory://note/{id}` template, and reading a note id (or unique prefix) returns that one note as JSON. Reading an unknown note or resource URI returns an MCP error (code -32002) instead of an empty result. `prompts/list` offers one prompt, `handoff`, with an optional `session` argument; `prompts/get` for it returns the same markdown brief as `export --format handoff` (last 7 days), narrowed to that session when one is given.
 
@@ -584,6 +627,19 @@ claude mcp add agent-memory -- agent-memory mcp
   }
 }
 ```
+
+Or skip the hand-editing: one command detects the MCP clients you
+have installed (Claude Code, Cursor, VS Code, Codex) and adds
+agent-memory to each config, backing up any file it changes and
+leaving unparseable configs untouched:
+
+```bash
+agent-memory init --setup            # detect and configure
+agent-memory init --setup --dry-run  # print the plan, write nothing
+agent-memory init --setup --clients claude,cursor  # force these
+```
+
+Created by Umesh Tharuka Malaviarachchi at Xylos Labs.
 
 ## Claude Code hooks
 
@@ -634,6 +690,30 @@ agent-memory remember "login rate limit is 5 attempts per minute" --session curr
 
 The same two commands work with any agent that supports session hooks: run `session-start` when a session begins and feed its output to the agent, and run `session-end` when it finishes. For an encrypted store, set `AGENT_MEMORY_PASSPHRASE` in the hook's environment, since hooks do not run in a terminal.
 
+### Auto-capture: memory without being asked
+
+Install capture hooks with the same one command (combine with
+`--setup` for the full zero-friction setup):
+
+```bash
+agent-memory init --setup --hooks        # MCP configs + capture hooks
+agent-memory init --hooks --stop         # also capture every turn
+agent-memory init --hooks --dry-run      # print the plan, write nothing
+```
+
+That merges SessionStart recall and SessionEnd auto-capture into
+`.claude/settings.json` (existing settings preserved, backup written
+first) and, in a git repo, adds a `post-commit` hook that remembers
+each commit (a foreign hook is never overwritten). At session end the
+transcript is read and durable facts are saved tagged `auto-capture`
+with the fast offline rule extractor (`hooks capture --ollama` opts
+into the local model); facts already stored are skipped, so Stop
+capture does not duplicate notes. Templates for other clients:
+`agent-memory hooks install --auto-capture` (Claude Code) and
+`agent-memory hooks install --cursor` (Cursor `.cursor/hooks.json`).
+
+Created by Umesh Tharuka Malaviarachchi at Xylos Labs.
+
 ## Git-backed sync
 
 Memory should follow you across machines. Git is the sync transport, and history comes free:
@@ -655,6 +735,19 @@ The repo lives in the store's directory (`.agent-memory/` for the default store)
 ## How it works
 
 **Store.** Default `.agent-memory/memory.jsonl` in the current directory. Override with `--store PATH`, `AGENT_MEMORY_STORE`, a workspace, or the config file (see below). Each record has `id`, `timestamp`, `session`, `text`, `tags`. See [STORE.md](STORE.md) for the full file format. `init --force` without `--yes` only previews how many notes would be cleared; add `--yes` to clear them. Plain `init` never deletes notes. With `init --git`, the store is git-backed: the repo lives in the store directory, every write commits, and `sync` pulls and pushes it (see Git-backed sync).
+
+## Scaling
+
+JSONL is the default and stays dependency-free. For larger or shared stores, opt in per need:
+
+- **SQLite** (single machine, larger stores): point `--store` at a `.db`, `.sqlite` or `.sqlite3` path. Standard library only, transactional writes.
+- **Postgres** (several machines sharing one memory): `pip install "agent-memory-mini[postgres]"`, then set `AGENT_MEMORY_POSTGRES_URL=postgresql://user:pass@host:5432/agent_memory`. Notes live in a `notes` table as JSONB; an explicit SQLite `--store` path still wins over the environment. Back up with `pg_dump`.
+- **Vector index** (very large embedding stores): `AGENT_MEMORY_VECTOR_INDEX=1` switches embedding scoring to an approximate locality-sensitive-hashing index with exact reranking of the top candidates. Off by default; exact cosine is the default.
+- **Recall cache** (repeated identical queries): `Memory(cache=True)` keeps a bounded LRU cache with a TTL, keyed by the store contents and the full query shape.
+- **Write queue** (high-volume writers): `memory.remember_queued(text)` spools notes to a durable file beside the store and `memory.flush_queue()` writes the batch in one store operation; the spool survives a restart.
+
+Created by Umesh Tharuka Malaviarachchi at Xylos Labs.
+
 ## Workspaces
 
 One store per project, without passing `--store` every time:
@@ -803,6 +896,7 @@ agent-memory encrypt --change-passphrase
 The current passphrase is verified before the new one is asked for, so a wrong current passphrase exits with code 2 and leaves the store untouched. Afterwards the new passphrase unlocks the store and the old one no longer works; the notes themselves are unchanged. For non-interactive rotation, set `AGENT_MEMORY_PASSPHRASE` to the current passphrase and `AGENT_MEMORY_NEW_PASSPHRASE` to the new one. Either variable can be set on its own, and the missing passphrase is then prompted for. Running it on a plain store errors with exit code 2: encrypt the store first.
 
 How it works, in brief: PBKDF2-HMAC-SHA256 with 600,000 iterations derives separate encryption and authentication keys from the passphrase and a random salt; the notes are encrypted with HMAC-SHA256 in counter mode under a fresh random nonce, and authenticated with encrypt-then-MAC, verified before any decryption. This is a documented standard-library construction, not AES: Python's standard library has no AES, and this project has no runtime dependencies. See `src/agent_memory/crypto.py` for the construction and its limits, and [STORE.md](STORE.md) for the encrypted file format.
+ Optional AES-256-GCM is available: `pip install "agent-memory-mini[encryption]"` and set `AGENT_MEMORY_ENCRYPTION=aesgcm` and new writes use the v2 envelope (same PBKDF2 key derivation); decryption reads both formats either way, and without the variable nothing changes.
 
 **Concurrent writes.** Two agents (or an agent plus a human) can write to the same store at once: every write takes an exclusive lock on the store file first, so both notes land and no line is half-written. The lock file sits next to the store (`memory.jsonl.lock`) and is left in place after release. A write waits up to 5 seconds for the lock, then fails with a clear error and exit code 2 instead of hanging; set `AGENT_MEMORY_LOCK_TIMEOUT` (seconds) to change the wait. See [STORE.md](STORE.md) for the details.
 Add `--explain` for a human-readable trace instead of JSON. It shows the chosen
@@ -848,13 +942,54 @@ examples/langchain/ runnable LangChain-style memory adapter example (no API key,
 tests/              pytest: store, search, CLI subprocess
 ```
 
-## Contributors
+## Framework plugins
+
+Use agent-memory-mini as the memory layer inside your agent framework.
+Each plugin is a small separate package that depends on this core, so
+core updates flow through on upgrade. Created by Umesh Tharuka
+Malaviarachchi at Xylos Labs.
+
+Python, on PyPI:
+
+- [LangChain](https://github.com/Xylos-Labs/langchain-agent-memory-mini) - `pip install langchain-agent-memory-mini` (also listed in the [LangChain docs](https://docs.langchain.com/oss/python/integrations/providers/all_providers))
+- [LlamaIndex](https://github.com/Xylos-Labs/llama-index-memory-agent-memory-mini) - `pip install llama-index-memory-agent-memory-mini`
+- [CrewAI](https://github.com/Xylos-Labs/crewai-agent-memory-mini) - `pip install crewai-agent-memory-mini`
+- [Haystack](https://github.com/Xylos-Labs/haystack-agent-memory-mini) - `pip install haystack-agent-memory-mini`
+- [Pydantic AI](https://github.com/Xylos-Labs/pydantic-ai-agent-memory-mini) - `pip install pydantic-ai-agent-memory-mini`
+- [smolagents](https://github.com/Xylos-Labs/smolagents-agent-memory-mini) - `pip install smolagents-agent-memory-mini`
+- [AutoGen](https://github.com/Xylos-Labs/autogen-agent-memory-mini) - `pip install autogen-agent-memory-mini`
+- [OpenAI Agents SDK](https://github.com/Xylos-Labs/openai-agents-agent-memory-mini) - `pip install openai-agents-agent-memory-mini`
+- [Google ADK](https://github.com/Xylos-Labs/google-adk-agent-memory-mini) - `pip install google-adk-agent-memory-mini`
+- [Semantic Kernel](https://github.com/Xylos-Labs/semantic-kernel-agent-memory-mini) - `pip install semantic-kernel-agent-memory-mini`
+- [Agno](https://github.com/Xylos-Labs/agno-agent-memory-mini) - `pip install agno-agent-memory-mini`
+- [LangGraph](https://github.com/Xylos-Labs/langgraph-agent-memory-mini) - `pip install langgraph-agent-memory-mini`
+
+JavaScript / TypeScript, on npm:
+
+- [Mastra](https://www.npmjs.com/package/mastra-agent-memory-mini) - `npm install mastra-agent-memory-mini`
+- [n8n](https://www.npmjs.com/package/n8n-nodes-agent-memory-mini) - `npm install n8n-nodes-agent-memory-mini`
+- [Flowise](https://www.npmjs.com/package/flowise-agent-memory-mini) - `npm install flowise-agent-memory-mini`
+
+A [Dify plugin](https://github.com/Xylos-Labs/dify-agent-memory-mini) is
+also available from its repo while the marketplace listing is under review.
+
+## Contributors welcome
+
+New contributors are very welcome - this project grows one small,
+well-tested change at a time.
+
+- Start with a [good first issue](https://github.com/Xylos-Labs/agent-memory-mini/labels/good%20first%20issue)
+  or a [help wanted](https://github.com/Xylos-Labs/agent-memory-mini/labels/help%20wanted) issue.
+- Read [CONTRIBUTING.md](CONTRIBUTING.md) for setup, tests and the pull
+  request checklist.
+- Small fixes, docs improvements and new tests all count. If an issue is
+  unclear, ask on the issue before you start.
+- If agent-memory-mini is useful to you, starring the repo helps other
+  developers discover it - thank you.
 
 Thanks to everyone who has contributed!
 
 [![Contributors](https://contrib.rocks/image?repo=Xylos-Labs/agent-memory-mini)](https://github.com/Xylos-Labs/agent-memory-mini/graphs/contributors)
-
-Want to help? See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Licence
 
@@ -862,9 +997,31 @@ Code: MIT (see [LICENSE](LICENSE)).
 
 ## Benchmarks
 
-LoCoMo retrieval benchmark (1,536 questions, categories 1-4): hybrid recall with
-optional local embeddings reaches hit@10 0.7194, compared with 0.6243 for BM25
-keyword recall alone. Code, method and full results:
+LoCoMo retrieval benchmark (1,536 questions, categories 1-4, one memory
+per conversation turn). Same dataset, same questions, same machine:
+
+![LoCoMo retrieval benchmark table: agent-memory-mini hit@10 0.8066 and p50 latency 16.8 ms, ahead of Mem0, Zep Graphiti and Letta in the same test](docs/benchmark-chart.png)
+
+| Benchmark | agent-memory-mini | Mem0 | Zep Graphiti | Letta |
+| --- | ---: | ---: | ---: | ---: |
+| hit@1 | **0.3945** | 0.3763 | 0.3047 | 0.3047 |
+| hit@5 | **0.7148** | 0.6504 | 0.5579 | 0.5579 |
+| hit@10 | **0.8066** | 0.7331 | 0.6621 | 0.6621 |
+| MRR@10 | **0.5289** | 0.4920 | 0.4141 | 0.4141 |
+| p50 latency | **16.8 ms** | 115.9 ms | 181.8 ms | 421.6 ms |
+
+![LoCoMo retrieval graphs: hit@k line chart and p50 latency bars, agent-memory-mini ahead on quality and speed](docs/benchmark-graphs.png)
+
+Honest caveats: this measures retrieval (finding the right turn), not
+LLM-judged answer accuracy. Mem0 ran with infer=False, Graphiti
+without LLM extraction and Letta archival search without its agent
+loop - retrieval layers only, not their default pipelines.
+The benchmark ingest links each turn to the previous one and our link
+propagation uses those links; stores without links still get the fusion
+and name-boost gains (about 0.764 hit@10 offline, still ahead in this
+test), just not the full 0.8066. The 0.8066 code ships in v0.11.0; v0.10.0 scored 0.7194 in the same test.
+
+Code, method and full results:
 https://github.com/Xylos-Labs/agent-memory-benchmark
 
 Created by Umesh Tharuka Malaviarachchi at Xylos Labs.

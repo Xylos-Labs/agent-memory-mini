@@ -113,6 +113,35 @@ def test_cli_recall_markdown_out_and_empty(tmp_path, empty_store_dir):
     assert empty.stdout == "No matching notes.\n"
 
 
+def test_cli_recall_csv_matches_ranked_results(tmp_path):
+    for text in ('login, "reset"\nsecond line', "login cookie", "unrelated"):
+        saved = _run(tmp_path, "remember", text, "--tags", "auth,web")
+        assert saved.returncode == 0, saved.stderr
+    expected = json.loads(_run(tmp_path, "recall", "login").stdout)
+    assert len(expected) == 2
+    out = tmp_path / "nested" / "matches.csv"
+    result = _run(tmp_path, "recall", "login", "--format", "csv", "--out", str(out))
+    assert result.returncode == 0, result.stderr
+    assert out.read_text(encoding="utf-8") == result.stdout
+    rows = list(csv.DictReader(io.StringIO(result.stdout)))
+    assert rows == [
+        {
+            "id": note["id"],
+            "timestamp": note["timestamp"],
+            "session": note["session"],
+            "text": note["text"],
+            "tags": ";".join(note["tags"]),
+        }
+        for note in expected
+    ]
+
+
+def test_cli_recall_csv_no_matches(tmp_path):
+    result = _run(tmp_path, "recall", "missing", "--format", "csv")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "id,timestamp,session,text,tags\n"
+
+
 def test_cli_recall_jsonl_matches_ranked_results(tmp_path):
     for text in ("login café\nsecond line", "login cookie", "unrelated"):
         saved = _run(tmp_path, "remember", text)
@@ -146,7 +175,7 @@ def test_cli_recall_format_errors_and_json_unchanged(tmp_path):
     assert as_json.returncode == 0 and as_json.stdout == default.stdout
     one_line = _run(tmp_path, "recall", "login", "--json")
     assert one_line.returncode == 0 and one_line.stdout.count("\n") == 1
-    for fmt in ("markdown", "jsonl"):
+    for fmt in ("markdown", "jsonl", "csv"):
         conflict = _run(tmp_path, "recall", "login", "--format", fmt, "--json")
         assert conflict.returncode == 2
         assert "cannot be combined" in conflict.stderr and conflict.stdout == ""
@@ -592,6 +621,27 @@ def test_cli_backups_rejects_invalid_options(tmp_path, flags, message):
     assert result.stderr.startswith(f"error: {message}")
 
 
+def test_cli_doctor_json_store_size_is_separate(tmp_path):
+    result = _run(tmp_path, "doctor", "--store-size", "--json")
+    assert result.returncode == 2
+    assert "--store-size" in result.stderr
+    assert not result.stdout
+
+
+def test_cli_doctor_json_sqlite(tmp_path):
+    db = tmp_path / "memory.db"
+    future = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
+    record = store_mod.append(db, "future note", timestamp=future)
+    result = _run(tmp_path, "doctor", "--json", store_path=db)
+    assert result.returncode == 0
+    assert json.loads(result.stdout)["warnings"][0]["id"] == record["id"]
+
+    result = _run(tmp_path, "doctor", "--fix", "--json", store_path=db)
+    assert result.returncode == 2
+    assert "JSONL" in json.loads(result.stdout)["errors"][0]["message"]
+    assert store_mod.load_all(db) == [record]
+
+
 def test_cli_doctor_json_missing_store(tmp_path):
     result = _run(tmp_path, "doctor", "--json")
     assert result.returncode == 0
@@ -658,6 +708,21 @@ def test_cli_doctor_missing_store_reports_zero_and_exits_zero(tmp_path):
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "Checked 0 lines: 0 valid, 0 bad."
     assert not (tmp_path / "memory.jsonl").exists()
+
+
+def test_cli_doctor_store_size(tmp_path):
+    store = tmp_path / "memory.jsonl"
+    for content, expected in (
+        (None, "missing"),
+        (b"", "0 B (empty)"),
+        (b"x" * 1536, "1.5 KiB"),
+    ):
+        if content is not None:
+            store.write_bytes(content)
+        result = _run(tmp_path, "doctor", "--store-size")
+        assert result.returncode == 0, result.stderr
+        assert str(store) in result.stdout
+        assert expected in result.stdout
 
 
 def test_cli_doctor_valid_store_exits_zero(tmp_path):

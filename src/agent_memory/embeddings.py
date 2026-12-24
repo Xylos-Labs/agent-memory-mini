@@ -45,6 +45,8 @@ from array import array
 from operator import mul
 from pathlib import Path
 
+from . import vector_index as vector_index_mod
+
 DEFAULT_MODEL = "BAAI/bge-small-en-v1.5"
 MODEL_ENV = "AGENT_MEMORY_EMBED_MODEL"
 INSTALL_HINT = (
@@ -61,6 +63,7 @@ _MAGIC = b"AMME"
 # rows without re-hashing every note text on every query.
 _HEADER = struct.Struct("<4sBHIIQqI")
 _model_cache: dict = {}
+_vector_indexes: dict = {}
 _cache: dict = {}
 
 
@@ -329,6 +332,34 @@ def _scores_numpy(cache: dict, rows: list, query: array) -> list | None:
         return None
 
 
+def _scores_vector_index(cache: dict, rows: list, records: list, query: array) -> list | None:
+    """Approximate scores via the opt-in LSH vector index, else None.
+
+    Only for large stores in a long-lived process: the index is
+    built once per store fingerprint and reused, the top candidates
+    keep exact cosine scores and the rest score 0. Off unless
+    AGENT_MEMORY_VECTOR_INDEX=1; the exact scan stays the default.
+    """
+    if not vector_index_mod.enabled() or len(records) < 64 or cache["dim"] == 0:
+        return None
+    dim = cache["dim"]
+    fingerprint = cache.get("fingerprint")
+    key = (fingerprint, dim, len(records))
+    index = _vector_indexes.get(key)
+    vectors = cache["vectors"]
+    if index is None:
+        index = vector_index_mod.VectorIndex(dim)
+        for position, row in enumerate(rows):
+            index.add(str(position), vectors[row * dim : (row + 1) * dim])
+        _vector_indexes.clear()
+        _vector_indexes[key] = index
+    top = index.search(query, k=min(len(records), 200))
+    scores = [0.0] * len(records)
+    for position, score in top:
+        scores[int(position)] = max(0.0, score)
+    return scores
+
+
 def embedding_scores(records: list, query: str, embedder=None, store_path=None) -> list:
     """Cosine similarity of every record to the query, aligned with `records`.
 
@@ -412,6 +443,9 @@ def embedding_scores(records: list, query: str, embedder=None, store_path=None) 
         cache = dict(cache, migrate=False, fingerprint=fingerprint)
         _save_cache(store_path, cache)
     if all(isinstance(row, int) for row in rows):
+        approx = _scores_vector_index(cache, rows, records, query_vector)
+        if approx is not None:
+            return approx
         fast = _scores_numpy(cache, rows, query_vector)
         if fast is not None:
             return fast

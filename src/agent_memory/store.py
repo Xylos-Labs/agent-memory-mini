@@ -24,11 +24,13 @@ before anything is written, so the file is never corrupted by a bad
 unlock attempt.
 """
 
+import hashlib
 import json
 import os
 import re
 import secrets
 import shutil
+import sqlite3
 import stat
 import tempfile
 import time
@@ -37,14 +39,72 @@ from pathlib import Path
 
 from . import crypto as crypto_mod
 from . import locking as locking_mod
+from . import postgres as postgres_mod
+from . import secrets_scan as secrets_mod
 
 
 class EncryptedStoreError(ValueError):
     """The store is encrypted and no passphrase was provided."""
 
 
+SQLITE_SUFFIXES = {".db", ".sqlite", ".sqlite3"}
+
+
+def is_sqlite(store_path: Path) -> bool:
+    """True when the store path selects the optional SQLite backend.
+
+    JSONL stays the default: only a .db, .sqlite or .sqlite3 store path
+    uses SQLite (standard library, no new dependency), for larger stores
+    where indexed lookups and transactional writes help.
+    """
+    return store_path.suffix.lower() in SQLITE_SUFFIXES
+
+
+def _sqlite_connect(store_path: Path) -> sqlite3.Connection:
+    store_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(store_path)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS notes "
+        "(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT, data TEXT NOT NULL)"
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS notes_id ON notes(id)")
+    return conn
+
+
+def _sqlite_load(store_path: Path) -> list:
+    if not store_path.exists():
+        return []
+    with _sqlite_connect(store_path) as conn:
+        rows = conn.execute("SELECT data FROM notes ORDER BY seq").fetchall()
+    return [json.loads(row[0]) for row in rows]
+
+
+def _sqlite_write_all(store_path: Path, records: list) -> None:
+    with _sqlite_connect(store_path) as conn, conn:
+        conn.execute("DELETE FROM notes")
+        conn.executemany(
+            "INSERT INTO notes (id, data) VALUES (?, ?)",
+            [(str(r.get("id", "")), json.dumps(r, ensure_ascii=False)) for r in records],
+        )
+
+
+def _postgres(store_path: Path):
+    """The Postgres backend when configured, else None.
+
+    An explicit SQLite store path wins over the environment, so a
+    local .db store stays local even on a machine configured for a
+    shared Postgres memory.
+    """
+    if is_sqlite(store_path) or not postgres_mod.postgres_url():
+        return None
+    return postgres_mod.PostgresStore()
+
+
 def is_encrypted(store_path: Path) -> bool:
     """True when the store file holds an encryption envelope."""
+    if is_sqlite(store_path) or _postgres(store_path) is not None:
+        return False
     if not store_path.exists():
         return False
     return crypto_mod.is_encrypted_text(store_path.read_text(encoding="utf-8"))
@@ -99,6 +159,19 @@ def load_all(store_path: Path, passphrase: str | None = None) -> list:
     before normalization (mixed case, surrounding spaces, duplicates)
     come back in the same canonical form as new notes.
     """
+    pg = _postgres(store_path)
+    if pg is not None:
+        records = pg.load_all()
+        for record in records:
+            if isinstance(record.get("tags"), list):
+                record["tags"] = normalize_tags(record["tags"])
+        return records
+    if is_sqlite(store_path):
+        records = _sqlite_load(store_path)
+        for record in records:
+            if isinstance(record.get("tags"), list):
+                record["tags"] = normalize_tags(record["tags"])
+        return records
     text = _read_text(store_path)
     if crypto_mod.is_encrypted_text(text):
         if passphrase is None:
@@ -163,6 +236,18 @@ def initialize(store_path: Path, passphrase: str | None = None) -> None:
     a file that already holds notes is left alone.
     """
     store_path.parent.mkdir(parents=True, exist_ok=True)
+    pg = _postgres(store_path)
+    if pg is not None:
+        if passphrase is not None:
+            raise ValueError("Postgres stores cannot be encrypted; use a JSONL store")
+        pg.count()
+        return
+    if is_sqlite(store_path):
+        if passphrase is not None:
+            raise ValueError("SQLite stores cannot be encrypted; use a JSONL store")
+        with _sqlite_connect(store_path):
+            pass
+        return
     if not store_path.exists():
         if passphrase is None:
             store_path.touch(exist_ok=True)
@@ -175,9 +260,8 @@ def initialize(store_path: Path, passphrase: str | None = None) -> None:
             _write_encrypted(store_path, [], passphrase)
 
 
-def append(
-    store_path: Path,
-    text: str,
+def _build_record(
+    text,
     tags=None,
     session: str = "default",
     timestamp: str | None = None,
@@ -187,28 +271,16 @@ def append(
     valid_until: str | None = None,
     supersedes=None,
     links=None,
-    passphrase: str | None = None,
     extra: dict | None = None,
-) -> dict:
-    """Append one record and return it. Raises ValueError on empty text.
-
-    `recorded_at` is always set to now: it is when the evidence was actually
-    received, so `--date` (which only backdates `timestamp`) never changes
-    it. Decision fields are stored only when supplied (`valid_until` is
-    stored on plain notes too); `effective_from`
-    defaults to `recorded_at` and `scope` defaults to "all" for a decision
-    note. Tags are normalized (see normalize_tags): lowercased, stripped,
-    deduplicated and sorted, with empty tags dropped.
-
-    An encrypted store is rewritten whole (decrypt, append, re-encrypt)
-    instead of appending one line, so the file never holds a mix of plain
-    and encrypted data. A missing passphrase, or a wrong one, raises
-    before anything is written.
-    note. `extra` adds caller-supplied fields, e.g. `compacted_from`.
-    """
+    redact_secrets: bool = True,
+) -> tuple:
+    """Build one record dict plus its superseded id list (no writing)."""
     text = (text or "").strip()
     if not text:
         raise ValueError("note text must not be empty")
+    redacted_kinds: list = []
+    if redact_secrets and os.environ.get("AGENT_MEMORY_REDACT_SECRETS", "1") != "0":
+        text, redacted_kinds = secrets_mod.redact_text(text)
     recorded_at = _now_iso()
     record = {
         "id": _new_id(),
@@ -244,10 +316,88 @@ def append(
     if cleaned_links:
         # Explicit memory-graph edges to other notes, by full id.
         record["links"] = cleaned_links
+    if redacted_kinds:
+        record["redacted_secrets"] = redacted_kinds
     if extra:
         record.update(extra)
+    return record, superseded
+
+
+def append(
+    store_path: Path,
+    text: str,
+    tags=None,
+    session: str = "default",
+    timestamp: str | None = None,
+    policy_key: str | None = None,
+    scope: str | None = None,
+    effective_from: str | None = None,
+    valid_until: str | None = None,
+    supersedes=None,
+    links=None,
+    passphrase: str | None = None,
+    extra: dict | None = None,
+    redact_secrets: bool = True,
+) -> dict:
+    """Append one record and return it. Raises ValueError on empty text.
+
+    `recorded_at` is always set to now: it is when the evidence was actually
+    received, so `--date` (which only backdates `timestamp`) never changes
+    it. Decision fields are stored only when supplied (`valid_until` is
+    stored on plain notes too); `effective_from`
+    defaults to `recorded_at` and `scope` defaults to "all" for a decision
+    note. Tags are normalized (see normalize_tags): lowercased, stripped,
+    deduplicated and sorted, with empty tags dropped.
+
+    An encrypted store is rewritten whole (decrypt, append, re-encrypt)
+    instead of appending one line, so the file never holds a mix of plain
+    and encrypted data. A missing passphrase, or a wrong one, raises
+    before anything is written.
+    note. `extra` adds caller-supplied fields, e.g. `compacted_from`.
+    """
+    record, superseded = _build_record(
+        text,
+        tags=tags,
+        session=session,
+        timestamp=timestamp,
+        policy_key=policy_key,
+        scope=scope,
+        effective_from=effective_from,
+        valid_until=valid_until,
+        supersedes=supersedes,
+        links=links,
+        extra=extra,
+        redact_secrets=redact_secrets,
+    )
     store_path.parent.mkdir(parents=True, exist_ok=True)
     with locking_mod.acquire(store_path):
+        pg = _postgres(store_path)
+        if pg is not None:
+            if passphrase is not None:
+                raise ValueError("Postgres stores cannot be encrypted; use a JSONL store")
+            if superseded:
+                records = load_all(store_path)
+                records.append(record)
+                _stamp_superseded(records, superseded, record)
+                pg.write_all(records)
+            else:
+                pg.append_record(record)
+            return record
+        if is_sqlite(store_path):
+            if passphrase is not None:
+                raise ValueError("SQLite stores cannot be encrypted; use a JSONL store")
+            if superseded:
+                records = load_all(store_path)
+                records.append(record)
+                _stamp_superseded(records, superseded, record)
+                _sqlite_write_all(store_path, records)
+            else:
+                with _sqlite_connect(store_path) as conn, conn:
+                    conn.execute(
+                        "INSERT INTO notes (id, data) VALUES (?, ?)",
+                        (record["id"], json.dumps(record, ensure_ascii=False)),
+                    )
+            return record
         if is_encrypted(store_path):
             if passphrase is None:
                 raise EncryptedStoreError("store is encrypted; a passphrase is required")
@@ -267,6 +417,68 @@ def append(
         with store_path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(record, ensure_ascii=False) + "\n")
     return record
+
+
+def append_many(store_path: Path, payloads: list, passphrase: str | None = None) -> list:
+    """Append many notes in one locked batch. Returns the records.
+
+    Each payload is a dict of append() fields (``text`` required,
+    plus optional ``tags``, ``session``, ``supersedes`` and friends).
+    One lock, one write: the queue flush path for high-volume
+    writers. Superseded notes are stamped like single appends.
+    """
+    built = []
+    for payload in payloads:
+        fields = dict(payload)
+        text = fields.pop("text", "")
+        built.append(_build_record(text, **fields))
+    if not built:
+        return []
+    records_new = [record for record, _ in built]
+    store_path.parent.mkdir(parents=True, exist_ok=True)
+    with locking_mod.acquire(store_path):
+        pg = _postgres(store_path)
+        if pg is not None:
+            if passphrase is not None:
+                raise ValueError("Postgres stores cannot be encrypted; use a JSONL store")
+            if any(superseded for _, superseded in built):
+                records = load_all(store_path)
+                for record, superseded in built:
+                    records.append(record)
+                    _stamp_superseded(records, superseded, record)
+                pg.write_all(records)
+            else:
+                pg.append_many(records_new)
+            return records_new
+        if is_sqlite(store_path):
+            if passphrase is not None:
+                raise ValueError("SQLite stores cannot be encrypted; use a JSONL store")
+            if any(superseded for _, superseded in built):
+                records = load_all(store_path)
+                for record, superseded in built:
+                    records.append(record)
+                    _stamp_superseded(records, superseded, record)
+                _sqlite_write_all(store_path, records)
+            else:
+                with _sqlite_connect(store_path) as conn, conn:
+                    conn.executemany(
+                        "INSERT INTO notes (id, data) VALUES (?, ?)",
+                        [(r["id"], json.dumps(r, ensure_ascii=False)) for r in records_new],
+                    )
+            return records_new
+        if is_encrypted(store_path) or any(superseded for _, superseded in built):
+            if is_encrypted(store_path) and passphrase is None:
+                raise EncryptedStoreError("store is encrypted; a passphrase is required")
+            records = load_all(store_path, passphrase=passphrase)
+            for record, superseded in built:
+                records.append(record)
+                _stamp_superseded(records, superseded, record)
+            _write_all(store_path, records, passphrase=passphrase)
+            return records_new
+        with store_path.open("a", encoding="utf-8") as f:
+            for record in records_new:
+                f.write(json.dumps(record, ensure_ascii=False) + "\n")
+    return records_new
 
 
 def _stamp_superseded(records: list, superseded: list, successor: dict) -> None:
@@ -330,7 +542,12 @@ def update(
         return None
     record = dict(records[index])
     if text is not None:
-        record["text"] = text.strip()
+        cleaned, kinds = secrets_mod.redact_text(text.strip())
+        record["text"] = cleaned
+        if kinds:
+            record["redacted_secrets"] = kinds
+        else:
+            record.pop("redacted_secrets", None)
     if tags is not None:
         record["tags"] = sorted({t.strip().lower() for t in tags if t.strip()})
     record["updated_at"] = _now_iso()
@@ -502,6 +719,17 @@ def _write_all(store_path: Path, records: list, passphrase: str | None = None) -
 
     Callers must already hold the lock (see write_all, append, delete).
     """
+    pg = _postgres(store_path)
+    if pg is not None:
+        if passphrase is not None:
+            raise ValueError("Postgres stores cannot be encrypted; use a JSONL store")
+        pg.write_all(records)
+        return
+    if is_sqlite(store_path):
+        if passphrase is not None:
+            raise ValueError("SQLite stores cannot be encrypted; use a JSONL store")
+        _sqlite_write_all(store_path, records)
+        return
     if is_encrypted(store_path):
         if passphrase is None:
             raise EncryptedStoreError("store is encrypted; a passphrase is required")
@@ -517,6 +745,8 @@ def encrypt_store(store_path: Path, passphrase: str) -> None:
 
     A missing file becomes an encrypted empty store.
     """
+    if _postgres(store_path) is not None:
+        raise ValueError("Postgres stores cannot be encrypted; use a JSONL store")
     if is_encrypted(store_path):
         raise ValueError("store is already encrypted")
     with locking_mod.acquire(store_path):
@@ -559,12 +789,45 @@ def change_passphrase(store_path: Path, current_passphrase: str, new_passphrase:
         _write_encrypted(store_path, records, new_passphrase)
 
 
+def checksum_path(backup_path: Path) -> Path:
+    """Sidecar file holding a backup's SHA-256 checksum."""
+    return backup_path.with_name(backup_path.name + ".sha256")
+
+
+def _write_checksum(backup_path: Path) -> None:
+    digest = hashlib.sha256(backup_path.read_bytes()).hexdigest()
+    checksum_path(backup_path).write_text(f"{digest}  {backup_path.name}\n", encoding="utf-8")
+
+
+def _check_checksum(backup_path: Path, contents: bytes) -> None:
+    """Verify the .sha256 sidecar when one exists.
+
+    Backups made before checksums existed have no sidecar and verify
+    exactly as before. When a sidecar is present, any change to the
+    backup bytes - even one that keeps every line valid JSON - is
+    reported as corruption.
+    """
+    sidecar = checksum_path(backup_path)
+    if not sidecar.is_file():
+        return
+    recorded = sidecar.read_text(encoding="utf-8").split()
+    expected = recorded[0].lower() if recorded else ""
+    actual = hashlib.sha256(contents).hexdigest()
+    if not secrets.compare_digest(expected, actual):
+        raise ValueError(
+            f"backup file is corrupt: {backup_path} does not match its "
+            f"SHA-256 checksum in {sidecar.name}"
+        )
+
+
 def backup(store_path: Path, now: datetime | None = None) -> Path:
     """Copy *store_path* to a UTC timestamped backup in the same directory.
 
     An existing backup from the same second is never overwritten: the
     next free name gets a ``-1``, ``-2``, ... suffix instead.
     """
+    if _postgres(store_path) is not None:
+        raise ValueError("Postgres stores are backed up with pg_dump, not file backup")
     if not store_path.is_file():
         raise FileNotFoundError(store_path)
     moment = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
@@ -575,6 +838,7 @@ def backup(store_path: Path, now: datetime | None = None) -> Path:
         dest = store_path.parent / f"backup-{stamp}-{suffix}.jsonl"
         suffix += 1
     shutil.copy2(store_path, dest)
+    _write_checksum(dest)
     return dest
 
 
@@ -600,6 +864,7 @@ def backup_to(store_path: Path, destination: Path, *, force: bool = False) -> Pa
             except OSError:
                 destination.unlink()
                 raise
+    _write_checksum(destination)
     return destination
 
 
@@ -699,8 +964,14 @@ def doctor_report(
     collects the available IDs for lines with errors or warnings during
     the same pass, without parsing human-readable messages.
     """
+    pg = _postgres(store_path)
+    if pg is not None:
+        return _validate_text(_dump_jsonl(pg.load_all()), now=now, note_ids=note_ids)
     if not store_path.exists():
         return 0, 0, [], []
+    if is_sqlite(store_path):
+        records = _sqlite_load(store_path)
+        return _validate_text(_dump_jsonl(records), now=now, note_ids=note_ids)
     return _validate_text(store_path.read_text(encoding="utf-8"), now=now, note_ids=note_ids)
 
 
@@ -729,6 +1000,7 @@ def _read_backup(backup_path: Path, passphrase: str | None) -> tuple[bytes, int,
     if not backup_path.is_file():
         raise FileNotFoundError(backup_path)
     contents = backup_path.read_bytes()
+    _check_checksum(backup_path, contents)
     try:
         text = contents.decode("utf-8")
     except UnicodeDecodeError as exc:

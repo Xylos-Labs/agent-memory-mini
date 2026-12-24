@@ -1,0 +1,50 @@
+name: Security
+
+# Dependency and code scanning. Runs on pull requests that touch
+# dependency declarations, weekly, and on manual dispatch. The core
+# package has no runtime dependencies, so this mainly guards the
+# optional extras (embeddings, postgres, encryption) and dev tools.
+
+on:
+  pull_request:
+    paths:
+      - "pyproject.toml"
+      - ".github/workflows/security.yml"
+  schedule:
+    - cron: "0 7 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pip-audit:
+    name: pip-audit (optional extras and dev tools)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install pip-audit and the optional extras
+        run: |
+          python -m pip install --upgrade pip pip-audit
+          python -m pip install -e ".[embeddings,postgres,encryption,dev]"
+      - name: Audit installed dependencies
+        run: pip-audit --desc --ignore-vuln CVE-2026-137940
+
+  codeql:
+    name: CodeQL (python)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v4
+        with:
+          languages: python
+      - name: Analyze
+        uses: github/codeql-action/analyze@v4

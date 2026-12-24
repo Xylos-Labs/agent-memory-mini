@@ -24,6 +24,12 @@ dependencies = []
 embeddings = [
   "fastembed>=0.3",
 ]
+postgres = [
+  "psycopg[binary]>=3.1",
+]
+encryption = [
+  "cryptography>=42",
+]
 dev = [
   "pytest>=7.0",
   "pytest-cov>=4.0",
