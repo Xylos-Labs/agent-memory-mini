@@ -598,6 +598,8 @@ appends one JSON line per request (time, method, path, status,
 role, client). Tokens, query strings and note text are never
 logged, so the log is safe to keep for debugging.
 
+A typed JS/TS client sketch for these endpoints lives in `clients/js/` (`createClient({ baseUrl, token })` with remember, recall, search, list and count, plus typed 401 and connection errors; tests run against a mock server, npm publishing is out of scope). Created by Umesh Tharuka Malaviarachchi at Histic and Xylos Labs.
+
 ## Self-hosted Docker
 
 Run the HTTP server in a container on your own machine or server -
