@@ -977,6 +977,7 @@ src/agent_memory/   package: store (JSONL), search (keyword), summary (counts),
 tests/              pytest: store, search, resolve, CLI subprocess, MCP client, git sync
 src/agent_memory/   package: store (JSONL), search (keyword), summary (counts), compact, retention, handoff (brief),, tui (curses UI), CLI
 examples/langchain/ runnable LangChain-style memory adapter example (no API key, no new dependency)
+examples/crewai/    runnable CrewAI remember/recall/search tools example (no API key, no new dependency)
 tests/              pytest: store, search, CLI subprocess
 ```
 

@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- CrewAI tools example under `examples/crewai/` exposing `remember_memory`, `recall_memory` and `search_memory` on top of `agent_memory.Memory`, with clear schemas, an offline mock agent demo, no paid API key required, no new core dependencies, and offline tests (#275).
 - `backup --list` lists the available backups beside the store, newest first, with creation dates and sizes, without creating a backup (#326).
 - `list --sort title` orders notes alphabetically (case-insensitive, using the first text line when a note has no title); `--reverse` gives reverse alphabetical order (#324).
 - Regression tests pin `stats --json` (valid single-line JSON, no extra prose on stdout, same data as the default output, empty store, `--days`/`--top` combinations); the flag itself shipped with `stats` in #219 (#296).
