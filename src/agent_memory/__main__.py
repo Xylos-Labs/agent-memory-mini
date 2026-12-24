@@ -391,6 +391,12 @@ def cmd_remember(args) -> int:
     if args.template is not None:
         name = args.template.strip().lower()
         if name == "list":
+            if getattr(args, "suggest_tags", False):
+                print(
+                    "error: --suggest-tags needs note text, not --template list",
+                    file=sys.stderr,
+                )
+                return 2
             if args.text is not None or args.stdin:
                 print(
                     "error: --template list shows the templates and does not take note text",
@@ -502,6 +508,46 @@ def cmd_remember(args) -> int:
         tags = list(template.tags)
     else:
         tags = []
+    if getattr(args, "apply_suggested_tags", False) and not getattr(args, "suggest_tags", False):
+        print("error: --apply-suggested-tags needs --suggest-tags", file=sys.stderr)
+        return 2
+    if getattr(args, "suggest_tags", False):
+        limit = args.suggest_tags_limit if args.suggest_tags_limit is not None else 5
+        if not _validate_limit(limit):
+            print("error: --suggest-tags-limit must be a positive integer", file=sys.stderr)
+            return 2
+        existing = store_mod.load_all(store_path, passphrase=passphrase)
+        suggestions = search_mod.suggest_tags(existing, text, limit=limit, exclude=tags)
+        if not args.apply_suggested_tags:
+            # Suggesting only: nothing is saved unless the user
+            # explicitly applies the suggestions.
+            if not existing or not any(r.get("tags") for r in existing):
+                message = (
+                    "No tags to suggest: the store has no tagged notes yet. Nothing was saved."
+                )
+            elif not suggestions:
+                message = "No existing tags look relevant to this note. Nothing was saved."
+            else:
+                message = (
+                    "Nothing was saved. Re-run with --apply-suggested-tags to "
+                    "save the note with these tags."
+                )
+            _print_json(
+                {"text": text, "suggested_tags": suggestions, "saved": False, "message": message}
+            )
+            return 0
+        if suggestions:
+            applied = [item["tag"] for item in suggestions]
+            tags = [*tags, *applied]
+            print(f"Applied suggested tags: {', '.join(applied)}", file=sys.stderr)
+        else:
+            print(
+                "No tags to suggest from the store; saving without suggested tags.",
+                file=sys.stderr,
+            )
+    elif getattr(args, "suggest_tags_limit", None) is not None:
+        print("error: --suggest-tags-limit needs --suggest-tags", file=sys.stderr)
+        return 2
     if not args.no_duplicate_check and not getattr(args, "dedupe", False):
         duplicate = store_mod.find_recent_duplicate(
             store_mod.load_all(store_path, passphrase=passphrase), text
@@ -3400,6 +3446,26 @@ def build_parser() -> argparse.ArgumentParser:
         "--tags",
         default=None,
         help="Tags, comma-separated. With --template, overrides the template's default tags.",
+    )
+    p.add_argument(
+        "--suggest-tags",
+        action="store_true",
+        help="Suggest existing store tags for this note, ranked by TF-IDF "
+        "relevance, and save nothing. Add --apply-suggested-tags to save "
+        "the note with the suggested tags applied.",
+    )
+    p.add_argument(
+        "--apply-suggested-tags",
+        action="store_true",
+        help="With --suggest-tags, save the note with the suggested tags "
+        "applied (merged with any --tags given).",
+    )
+    p.add_argument(
+        "--suggest-tags-limit",
+        type=int,
+        default=None,
+        metavar="N",
+        help="With --suggest-tags, maximum tags to suggest (default: 5).",
     )
     p.add_argument(
         "--template",

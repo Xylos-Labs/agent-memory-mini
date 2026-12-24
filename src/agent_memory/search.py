@@ -860,3 +860,39 @@ def duplicate_pairs(
         }
         for first, second, kind, similarity in pairs
     ]
+
+
+def suggest_tags(records: list, text: str, limit: int = 5, exclude=None) -> list:
+    """Existing store tags ranked by TF-IDF relevance to `text`.
+
+    Each tag already used in the store becomes one document made of the
+    text of every note carrying it, and the tags are ranked by TF-IDF
+    cosine similarity of that document to `text` (the same weighting
+    as `recall --semantic`). Only tags that already exist can be
+    suggested, only scores above 0 are returned, and ties break by tag
+    name, so suggestions are deterministic for the same store and
+    text. Tags in `exclude` (for example tags the user already gave)
+    are left out. An empty store, a store with no tags, or text with
+    no usable tokens returns an empty list. Each entry is
+    {"tag": name, "score": float}.
+    """
+    query_tokens = tokens(text or "")
+    if not records or not query_tokens or limit < 1:
+        return []
+    excluded = {str(tag).strip().lower() for tag in exclude or [] if str(tag).strip()}
+    texts_by_tag: dict = {}
+    for record in records:
+        for raw_tag in record.get("tags") or []:
+            tag = str(raw_tag).strip().lower()
+            if tag and tag not in excluded:
+                texts_by_tag.setdefault(tag, []).append(str(record.get("text") or ""))
+    if not texts_by_tag:
+        return []
+    tags = sorted(texts_by_tag)
+    documents = [{"text": " ".join(texts_by_tag[tag]), "tags": []} for tag in tags]
+    scores = tfidf_scores(documents, query_tokens)
+    ranked = sorted(
+        ((round(score, 4), tag) for tag, score in zip(tags, scores) if score > 0),
+        key=lambda item: (-item[0], item[1]),
+    )
+    return [{"tag": tag, "score": score} for score, tag in ranked[:limit]]
