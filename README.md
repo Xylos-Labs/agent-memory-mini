@@ -103,6 +103,12 @@ python -m agent_memory doctor --fix
 
 # Save a note
 python -m agent_memory remember "fixed login bug" --tags bug,auth
+
+# Secrets are redacted before save: api_key = ..., bearer tokens, URL
+# credentials, known token shapes and high-entropy values are stored as
+# [REDACTED] on every write path (CLI, API, MCP, hooks, import, edit).
+# The record lists the kinds in redacted_secrets, never the values.
+# AGENT_MEMORY_REDACT_SECRETS=0 opts out; scan-secrets audits old notes.
 # {"id": "a1b2c3d4", "timestamp": "...", "session": "default",
 #  "text": "fixed login bug", "tags": ["auth", "bug"]}
 # Tags are normalized on remember: lowercased, stripped of surrounding

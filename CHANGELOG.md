@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Secret redaction before save: note text is scanned on every write path (CLI, API, MCP, hooks, import, queue and edit) and credential-looking values are stored as `[REDACTED]` - known token shapes (AWS, GitHub, OpenAI-style, Slack, JWT, private key blocks), `api_key = ...` / `password: ...` assignments including env-style names, bearer tokens, URL credentials and high-entropy tokens. The record carries `redacted_secrets` with the kinds found, never the values. Set `AGENT_MEMORY_REDACT_SECRETS=0` to opt out. A safety net, not a guarantee; `scan-secrets` still audits older notes.
+
 ## [0.11.0] - 2026-12-24
 
 ### Added
