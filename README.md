@@ -130,6 +130,15 @@ python -m agent_memory remember "fixed login bug" --tags bug,auth
 python -m agent_memory remember "fixed login bug" --tags bug
 # warning: duplicate of a1b2c3d4 saved at 2026-12-05T02:00:00+00:00 (2 hours ago)
 
+# Suggest tags for a note from the tags already in the store, ranked by
+# TF-IDF relevance to the note text. Suggesting saves nothing; add
+# --apply-suggested-tags to save the note with the suggested tags
+# applied (merged with any --tags given). --suggest-tags-limit caps
+# how many tags are suggested (default 5). An empty store, or a store
+# with no tagged notes, prints a clear message and exits with code 0.
+python -m agent_memory remember "login token refresh issue" --suggest-tags
+python -m agent_memory remember "login token refresh issue" --suggest-tags --apply-suggested-tags
+
 # Structure a recurring note shape with a built-in template (decision, bug
 # or meeting). The template puts your text on its first line, adds headings
 # to fill in later with edit, and applies its default tag unless --tags
