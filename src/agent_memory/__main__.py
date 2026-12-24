@@ -528,7 +528,9 @@ def cmd_remember(args) -> int:
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    _maybe_commit_store(_store_path(args), f"remember {record['id']}: {_short_text(text)}")
+    _maybe_commit_store(
+        _store_path(args), f"remember {record['id']}: {_short_text(record['text'])}"
+    )
     _print_json(record)
     return 0
 

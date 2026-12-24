@@ -40,6 +40,7 @@ from pathlib import Path
 from . import crypto as crypto_mod
 from . import locking as locking_mod
 from . import postgres as postgres_mod
+from . import secrets_scan as secrets_mod
 
 
 class EncryptedStoreError(ValueError):
@@ -271,11 +272,15 @@ def _build_record(
     supersedes=None,
     links=None,
     extra: dict | None = None,
+    redact_secrets: bool = True,
 ) -> tuple:
     """Build one record dict plus its superseded id list (no writing)."""
     text = (text or "").strip()
     if not text:
         raise ValueError("note text must not be empty")
+    redacted_kinds: list = []
+    if redact_secrets and os.environ.get("AGENT_MEMORY_REDACT_SECRETS", "1") != "0":
+        text, redacted_kinds = secrets_mod.redact_text(text)
     recorded_at = _now_iso()
     record = {
         "id": _new_id(),
@@ -311,6 +316,8 @@ def _build_record(
     if cleaned_links:
         # Explicit memory-graph edges to other notes, by full id.
         record["links"] = cleaned_links
+    if redacted_kinds:
+        record["redacted_secrets"] = redacted_kinds
     if extra:
         record.update(extra)
     return record, superseded
@@ -330,6 +337,7 @@ def append(
     links=None,
     passphrase: str | None = None,
     extra: dict | None = None,
+    redact_secrets: bool = True,
 ) -> dict:
     """Append one record and return it. Raises ValueError on empty text.
 
@@ -359,6 +367,7 @@ def append(
         supersedes=supersedes,
         links=links,
         extra=extra,
+        redact_secrets=redact_secrets,
     )
     store_path.parent.mkdir(parents=True, exist_ok=True)
     with locking_mod.acquire(store_path):
@@ -533,7 +542,12 @@ def update(
         return None
     record = dict(records[index])
     if text is not None:
-        record["text"] = text.strip()
+        cleaned, kinds = secrets_mod.redact_text(text.strip())
+        record["text"] = cleaned
+        if kinds:
+            record["redacted_secrets"] = kinds
+        else:
+            record.pop("redacted_secrets", None)
     if tags is not None:
         record["tags"] = sorted({t.strip().lower() for t in tags if t.strip()})
     record["updated_at"] = _now_iso()
