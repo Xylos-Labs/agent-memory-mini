@@ -897,3 +897,84 @@ def test_mcp_resources_and_prompt_on_encrypted_store(tmp_path, monkeypatch):
         store, "prompts/get", {"name": "handoff"}, request_id=2, passphrase=MCP_PASS
     )
     assert "fixed login bug" in prompt["result"]["messages"][0]["content"]["text"]
+
+
+def test_mcp_remember_decision_fields_full_parity(client):
+    """All five decision fields over MCP, then resolve at points in time (#260)."""
+    client.initialize()
+    old = client.tool_text(
+        "remember",
+        {
+            "text": "5",
+            "policy_key": "login.rate_limit",
+            "scope": "mobile",
+            "effective_from": "2026-12-01",
+            "valid_until": "2026-12-20",
+        },
+    )
+    assert old["scope"] == "mobile"
+    new = client.tool_text(
+        "remember",
+        {
+            "text": "3",
+            "policy_key": "login.rate_limit",
+            "scope": "mobile",
+            "effective_from": "2026-12-10",
+            "valid_until": "2026-12-31",
+            "supersedes": [old["id"][:6]],
+        },
+    )
+    assert new["supersedes"] == old["id"]
+    assert new["effective_from"].startswith("2026-12-10")
+    assert new["valid_until"].startswith("2026-12-31")
+    before = client.tool_text(
+        "resolve", {"policy_key": "login.rate_limit", "at": "2026-12-05", "scope": "mobile"}
+    )
+    assert before["status"] == "resolved" and before["value"] == "5"
+    after = client.tool_text(
+        "resolve", {"policy_key": "login.rate_limit", "at": "2026-12-15", "scope": "mobile"}
+    )
+    assert after["status"] == "resolved" and after["value"] == "3"
+    expired = client.tool_text(
+        "resolve", {"policy_key": "login.rate_limit", "at": "2027-01-05", "scope": "mobile"}
+    )
+    assert expired["status"] == "insufficient_evidence"
+    plain = client.tool_text("remember", {"text": "plain note, no decision fields"})
+    assert "policy_key" not in plain and "effective_from" not in plain
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"text": "x", "policy_key": "  "},
+        {"text": "x", "policy_key": 5},
+        {"text": "x", "policy_key": "k", "scope": " "},
+        {"text": "x", "policy_key": "k", "scope": 5},
+        {"text": "x", "policy_key": "k", "effective_from": "not-a-date"},
+        {"text": "x", "policy_key": "k", "effective_from": 20261201},
+        {"text": "x", "policy_key": "k", "valid_until": "2026-13-01"},
+        {"text": "x", "effective_from": "2026-12-01"},
+        {"text": "x", "valid_until": "2026-12-01", "scope": "mobile"},
+        {
+            "text": "x",
+            "policy_key": "k",
+            "effective_from": "2026-12-10",
+            "valid_until": "2026-12-10",
+        },
+        {
+            "text": "x",
+            "policy_key": "k",
+            "effective_from": "2026-12-10",
+            "valid_until": "2026-12-01",
+        },
+        {"text": "x", "supersedes": [""]},
+        {"text": "x", "supersedes": [5]},
+        {"text": "x", "supersedes": 5},
+    ],
+)
+def test_mcp_remember_decision_errors_save_nothing(client, arguments):
+    client.initialize()
+    result = client.call_tool("remember", arguments)
+    assert result["isError"] is True
+    assert result["content"][0]["text"]
+    assert client.tool_text("count", {}) == {"count": 0}
