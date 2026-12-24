@@ -91,6 +91,8 @@ def _parse_day(value, flag):
 
 
 def _parse_moment(value, flag):
+    if not isinstance(value, str) or not value.strip():
+        raise ToolError(f"{flag} must be an ISO 8601 datetime or YYYY-MM-DD date, got {value!r}")
     try:
         moment = resolve_mod._parse_moment(value)
     except ValueError:
@@ -132,7 +134,15 @@ def _tool_remember(store_path, args, passphrase=None):
     if args.get("date") is not None:
         timestamp = _parse_timestamp(args["date"], "--date")
     policy_key = _as_str(args.get("policy_key"), "--policy-key")
+    if policy_key is not None:
+        policy_key = policy_key.strip()
+        if not policy_key:
+            raise ToolError("--policy-key must be a non-empty string")
     scope = _as_str(args.get("scope"), "--scope")
+    if scope is not None:
+        scope = scope.strip()
+        if not scope:
+            raise ToolError("--scope must be a non-empty string")
     effective_from = None
     if args.get("effective_from") is not None:
         effective_from = _parse_moment(args["effective_from"], "--effective-from")
@@ -147,9 +157,13 @@ def _tool_remember(store_path, args, passphrase=None):
     decision = any([policy_key, scope, effective_from, valid_until])
     if decision and not policy_key:
         raise ToolError("--scope, --effective-from and --valid-until need --policy-key")
+    if effective_from and valid_until and valid_until <= effective_from:
+        raise ToolError("--valid-until must be after --effective-from")
     supersedes = []
     for raw_item in raw_supersedes or []:
         item = _as_str(raw_item, "--supersedes")
+        if item is None or not item.strip():
+            raise ToolError("--supersedes must be a non-empty note id")
         target = store_mod.find(store_path, item, passphrase=passphrase)
         if target is None:
             raise ToolError(f"no unique note with id {item!r}")
