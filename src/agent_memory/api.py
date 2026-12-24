@@ -144,6 +144,9 @@ class Memory:
         valid_until: str | None = None,
         supersedes=None,
         links: list | None = None,
+        dedupe: bool = False,
+        supersede_similar: bool = False,
+        similarity_threshold: float = 0.85,
     ) -> dict:
         """Save one note and return the stored record.
 
@@ -158,7 +161,12 @@ class Memory:
         replaced notes are stamped ``superseded_by`` and excluded
         from :meth:`recall` by default, while :meth:`resolve` still
         uses them as point-in-time evidence. An unknown supersedes
-        id raises ValueError and nothing is saved.
+        id raises ValueError and nothing is saved. ``dedupe=True``
+        returns the existing active note (marked ``_deduplicated``)
+        instead of saving an exact normalized duplicate in the same
+        session. ``supersede_similar=True`` marks active notes at or
+        above ``similarity_threshold`` (default 0.85) in the same
+        session or sharing a tag as superseded by the new note.
         """
         resolved_links = []
         for link in links or []:
@@ -188,6 +196,9 @@ class Memory:
             supersedes=resolved_supersedes,
             links=resolved_links,
             passphrase=self._passphrase,
+            dedupe=dedupe,
+            supersede_similar=supersede_similar,
+            similarity_threshold=similarity_threshold,
         )
         if self._recall_cache is not None:
             self._recall_cache.clear()

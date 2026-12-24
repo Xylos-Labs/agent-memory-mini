@@ -22,6 +22,8 @@ shared tags; no model and no dependencies.
 
 from __future__ import annotations
 
+import re
+
 from . import search as search_mod
 
 
@@ -150,3 +152,45 @@ def similar_notes(
 # Detection alias: similar active notes are the conflict candidates a
 # new note may need to supersede.
 detect_conflicts = similar_notes
+
+
+def normalized_text(text: str) -> str:
+    """Case/punctuation/whitespace-insensitive text for duplicate checks."""
+    return " ".join(re.findall(r"[a-z0-9]+", (text or "").casefold()))
+
+
+def plan_smart_update(
+    records: list,
+    text: str,
+    *,
+    session: str | None = None,
+    tags=None,
+    threshold: float = 0.85,
+) -> dict:
+    """Plan a dedupe/supersede save against active records.
+
+    Returns ``{"duplicate": record or None, "supersedes": [ids]}``.
+    An exact normalized duplicate in the same session (when given)
+    wins and nothing should be saved. Otherwise active notes at or
+    above `threshold` similarity in the same session, or sharing a
+    tag, are supersede candidates. The high default threshold keeps
+    merely related notes untouched.
+    """
+    wanted = normalized_text(text)
+    if not wanted:
+        return {"duplicate": None, "supersedes": []}
+    active = active_records(records)
+    for record in reversed(active):
+        if session is not None and record.get("session") != session:
+            continue
+        if normalized_text(str(record.get("text", ""))) == wanted:
+            return {"duplicate": record, "supersedes": []}
+    wanted_tags = {str(t).strip().lower() for t in tags or [] if str(t).strip()}
+    supersedes = []
+    for item in similar_notes(active, text, limit=10, threshold=threshold, tags=tags):
+        record = item["note"]
+        same_session = session is None or record.get("session") == session
+        shared_tag = bool(wanted_tags & {str(t).lower() for t in record.get("tags", [])})
+        if (same_session or shared_tag) and record.get("id") not in supersedes:
+            supersedes.append(record["id"])
+    return {"duplicate": None, "supersedes": supersedes}

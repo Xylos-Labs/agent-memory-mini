@@ -37,6 +37,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from . import conflict as conflict_mod
 from . import crypto as crypto_mod
 from . import locking as locking_mod
 from . import postgres as postgres_mod
@@ -338,6 +339,9 @@ def append(
     passphrase: str | None = None,
     extra: dict | None = None,
     redact_secrets: bool = True,
+    dedupe: bool = False,
+    supersede_similar: bool = False,
+    similarity_threshold: float = 0.85,
 ) -> dict:
     """Append one record and return it. Raises ValueError on empty text.
 
@@ -355,6 +359,24 @@ def append(
     before anything is written.
     note. `extra` adds caller-supplied fields, e.g. `compacted_from`.
     """
+    if dedupe or supersede_similar:
+        compare_text = text
+        if redact_secrets and os.environ.get("AGENT_MEMORY_REDACT_SECRETS", "1") != "0":
+            compare_text, _ = secrets_mod.redact_text(text or "")
+        plan = conflict_mod.plan_smart_update(
+            load_all(store_path, passphrase=passphrase),
+            compare_text,
+            session=session or "default",
+            tags=tags,
+            threshold=similarity_threshold,
+        )
+        if dedupe and plan["duplicate"] is not None:
+            return {**plan["duplicate"], "_deduplicated": True}
+        if supersede_similar and plan["supersedes"]:
+            merged = list(supersedes) if isinstance(supersedes, (list, tuple)) else [supersedes]
+            supersedes = [item for item in merged if item] + [
+                item for item in plan["supersedes"] if item not in merged
+            ]
     record, superseded = _build_record(
         text,
         tags=tags,
@@ -428,12 +450,46 @@ def append_many(store_path: Path, payloads: list, passphrase: str | None = None)
     writers. Superseded notes are stamped like single appends.
     """
     built = []
+    results: list = []
+    pool = None
     for payload in payloads:
         fields = dict(payload)
         text = fields.pop("text", "")
-        built.append(_build_record(text, **fields))
+        dedupe = fields.pop("dedupe", False)
+        supersede_similar = fields.pop("supersede_similar", False)
+        threshold = fields.pop("similarity_threshold", 0.85)
+        if dedupe or supersede_similar:
+            if pool is None:
+                pool = load_all(store_path, passphrase=passphrase)
+            compare_text = text
+            if (
+                fields.get("redact_secrets", True)
+                and os.environ.get("AGENT_MEMORY_REDACT_SECRETS", "1") != "0"
+            ):
+                compare_text, _ = secrets_mod.redact_text(text or "")
+            plan = conflict_mod.plan_smart_update(
+                pool,
+                compare_text,
+                session=fields.get("session") or "default",
+                tags=fields.get("tags"),
+                threshold=threshold,
+            )
+            if dedupe and plan["duplicate"] is not None:
+                results.append({**plan["duplicate"], "_deduplicated": True})
+                continue
+            if supersede_similar and plan["supersedes"]:
+                current = fields.get("supersedes")
+                merged = list(current) if isinstance(current, (list, tuple)) else [current]
+                fields["supersedes"] = [item for item in merged if item] + [
+                    item for item in plan["supersedes"] if item not in merged
+                ]
+        record, superseded = _build_record(text, **fields)
+        built.append((record, superseded))
+        results.append(record)
+        if pool is not None:
+            pool.append(record)
     if not built:
-        return []
+        return results
     records_new = [record for record, _ in built]
     store_path.parent.mkdir(parents=True, exist_ok=True)
     with locking_mod.acquire(store_path):
@@ -449,7 +505,7 @@ def append_many(store_path: Path, payloads: list, passphrase: str | None = None)
                 pg.write_all(records)
             else:
                 pg.append_many(records_new)
-            return records_new
+            return results
         if is_sqlite(store_path):
             if passphrase is not None:
                 raise ValueError("SQLite stores cannot be encrypted; use a JSONL store")
@@ -465,7 +521,7 @@ def append_many(store_path: Path, payloads: list, passphrase: str | None = None)
                         "INSERT INTO notes (id, data) VALUES (?, ?)",
                         [(r["id"], json.dumps(r, ensure_ascii=False)) for r in records_new],
                     )
-            return records_new
+            return results
         if is_encrypted(store_path) or any(superseded for _, superseded in built):
             if is_encrypted(store_path) and passphrase is None:
                 raise EncryptedStoreError("store is encrypted; a passphrase is required")
@@ -474,11 +530,11 @@ def append_many(store_path: Path, payloads: list, passphrase: str | None = None)
                 records.append(record)
                 _stamp_superseded(records, superseded, record)
             _write_all(store_path, records, passphrase=passphrase)
-            return records_new
+            return results
         with store_path.open("a", encoding="utf-8") as f:
             for record in records_new:
                 f.write(json.dumps(record, ensure_ascii=False) + "\n")
-    return records_new
+    return results
 
 
 def _stamp_superseded(records: list, superseded: list, successor: dict) -> None:

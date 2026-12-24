@@ -500,7 +500,7 @@ def cmd_remember(args) -> int:
         tags = list(template.tags)
     else:
         tags = []
-    if not args.no_duplicate_check:
+    if not args.no_duplicate_check and not getattr(args, "dedupe", False):
         duplicate = store_mod.find_recent_duplicate(
             store_mod.load_all(store_path, passphrase=passphrase), text
         )
@@ -524,13 +524,16 @@ def cmd_remember(args) -> int:
             supersedes=supersedes,
             links=links,
             passphrase=passphrase,
+            dedupe=getattr(args, "dedupe", False),
+            supersede_similar=getattr(args, "supersede_similar", False),
         )
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    _maybe_commit_store(
-        _store_path(args), f"remember {record['id']}: {_short_text(record['text'])}"
-    )
+    if not record.get("_deduplicated"):
+        _maybe_commit_store(
+            _store_path(args), f"remember {record['id']}: {_short_text(record['text'])}"
+        )
     _print_json(record)
     return 0
 
@@ -2949,6 +2952,9 @@ def cmd_hooks_capture(args) -> int:
                     session=_default_session(args, default="current"),
                     passphrase=passphrase,
                     extra={"source": "auto-capture", "extract_method": result["method"]},
+                    dedupe=True,
+                    supersede_similar=True,
+                    similarity_threshold=0.9,
                 )
             )
         else:
@@ -3217,6 +3223,18 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-duplicate-check",
         action="store_true",
         help="Skip the warning when the same text was saved in the last 24 hours.",
+    )
+    p.add_argument(
+        "--dedupe",
+        action="store_true",
+        help="Return the existing note instead of saving an exact duplicate "
+        "(case/punctuation-insensitive) in the same session.",
+    )
+    p.add_argument(
+        "--supersede-similar",
+        action="store_true",
+        help="Mark very similar active notes (similarity 0.85 or more, same "
+        "session or shared tag) as superseded by this note.",
     )
     p.add_argument(
         "--date", default=None, help="Backdate the note, ISO 8601 timestamp (default: now)."
