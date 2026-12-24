@@ -1521,9 +1521,11 @@ def _obsidian_filename(record, used: set) -> str:
     """Safe, deterministic vault filename: title slug plus note id."""
     title = str(record.get("title") or "").strip()
     if not title:
-        title = str(record.get("text", "")).strip().splitlines()[0] if str(
-            record.get("text", "")
-        ).strip() else "note"
+        title = (
+            str(record.get("text", "")).strip().splitlines()[0]
+            if str(record.get("text", "")).strip()
+            else "note"
+        )
     slug = re.sub(r"[^A-Za-z0-9]+", "-", title).strip("-").lower()[:60].strip("-")
     note_id = re.sub(r"[^A-Za-z0-9]+", "-", str(record.get("id", ""))).strip("-")
     stem = "-".join(part for part in (slug or "note", note_id) if part)
@@ -3832,8 +3834,9 @@ def build_parser() -> argparse.ArgumentParser:
     tp.set_defaults(func=cmd_tags_rename)
 
     p = sub.add_parser(
-        "export", help="Export notes as CSV, JSONL, JSON, Markdown, HTML, an Obsidian vault "
-        "directory or a handoff brief."
+        "export",
+        help="Export notes as CSV, JSONL, JSON, Markdown, HTML, an Obsidian vault "
+        "directory or a handoff brief.",
     )
     p.add_argument(
         "--format",

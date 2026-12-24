@@ -231,9 +231,7 @@ def count_untagged(records: list, days: int | None = None, now: datetime | None 
     return sum(
         1
         for record in _stats_counted(records, days, now)
-        if not any(
-            isinstance(tag, str) and tag.strip() for tag in record.get("tags", [])
-        )
+        if not any(isinstance(tag, str) and tag.strip() for tag in record.get("tags", []))
     )
 
 
