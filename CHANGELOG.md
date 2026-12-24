@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Smart dedupe and supersede on save (opt-in): `remember --dedupe` returns the existing active note (marked `_deduplicated`) instead of saving an exact case/punctuation-insensitive duplicate in the same session, and `remember --supersede-similar` marks very similar active notes (token similarity 0.85 or more, same session or shared tag) as superseded by the new note, so outdated facts stop surfacing in recall while staying as point-in-time evidence. Same options on `Memory.remember(dedupe=..., supersede_similar=...)` and batch writes; auto-capture hooks now dedupe and supersede at a stricter 0.9 threshold. Defaults unchanged.
+
 - Secret redaction before save: note text is scanned on every write path (CLI, API, MCP, hooks, import, queue and edit) and credential-looking values are stored as `[REDACTED]` - known token shapes (AWS, GitHub, OpenAI-style, Slack, JWT, private key blocks), `api_key = ...` / `password: ...` assignments including env-style names, bearer tokens, URL credentials and high-entropy tokens. The record carries `redacted_secrets` with the kinds found, never the values. Set `AGENT_MEMORY_REDACT_SECRETS=0` to opt out. A safety net, not a guarantee; `scan-secrets` still audits older notes.
 
 ## [0.11.0] - 2026-12-24

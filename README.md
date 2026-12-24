@@ -209,6 +209,11 @@ python -m agent_memory extract "I live in Colombo. We decided to use PostgreSQL.
 # a candidate fact overlaps, before you save it
 python -m agent_memory similar "User lives in Kandy with family"
 python -m agent_memory remember "User lives in Kandy" --supersedes a1b2c3d4
+python -m agent_memory remember "User lives in Kandy" --dedupe
+# --dedupe returns the existing note instead of saving an exact duplicate
+# in the same session; --supersede-similar marks very similar active
+# notes (similarity 0.85+) as superseded by the new one. Both opt-in,
+# also on Memory.remember(dedupe=True, supersede_similar=True).
 python -m agent_memory recall "User lives"                        # current note only
 python -m agent_memory recall "User lives" --include-superseded   # outdated too
 
