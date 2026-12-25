@@ -667,6 +667,88 @@ def test_cli_backups_rejects_invalid_options(tmp_path, flags, message):
     assert result.stderr.startswith(f"error: {message}")
 
 
+def test_cli_doctor_json_store_size_is_separate(tmp_path):
+    result = _run(tmp_path, "doctor", "--store-size", "--json")
+    assert result.returncode == 2
+    assert "--store-size" in result.stderr
+    assert not result.stdout
+
+
+def test_cli_doctor_json_sqlite(tmp_path):
+    db = tmp_path / "memory.db"
+    future = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
+    record = store_mod.append(db, "future note", timestamp=future)
+    result = _run(tmp_path, "doctor", "--json", store_path=db)
+    assert result.returncode == 0
+    assert json.loads(result.stdout)["warnings"][0]["id"] == record["id"]
+
+    result = _run(tmp_path, "doctor", "--fix", "--json", store_path=db)
+    assert result.returncode == 2
+    assert "JSONL" in json.loads(result.stdout)["errors"][0]["message"]
+    assert store_mod.load_all(db) == [record]
+
+
+def test_cli_doctor_json_missing_store(tmp_path):
+    result = _run(tmp_path, "doctor", "--json")
+    assert result.returncode == 0
+    assert json.loads(result.stdout) == {
+        "checked": 0,
+        "valid": 0,
+        "error_count": 0,
+        "warning_count": 0,
+        "errors": [],
+        "warnings": [],
+    }
+
+
+def test_cli_doctor_json_reports_lines_and_ids_without_note_text(tmp_path):
+    store = tmp_path / "memory.jsonl"
+    store.write_text(
+        '{"id":"keep","text":"private note"}\n\nnot json\n{"id":"some id"}\n'
+        '{"id":"empty","text":" "}\n',
+        encoding="utf-8",
+    )
+    result = _run(tmp_path, "doctor", "--json")
+    assert result.returncode == 2
+    assert len(result.stdout.splitlines()) == 1
+    assert json.loads(result.stdout) == {
+        "checked": 4,
+        "valid": 2,
+        "error_count": 2,
+        "warning_count": 1,
+        "errors": [
+            {"line": 3, "id": None, "message": "not valid JSON"},
+            {"line": 4, "id": "some id", "message": "missing text"},
+        ],
+        "warnings": [{"line": 5, "id": "empty", "message": "note empty has empty text"}],
+    }
+
+
+def test_cli_doctor_json_fix_reports_backup_and_remaining_warnings(tmp_path):
+    store = tmp_path / "memory.jsonl"
+    before = '{"id":"empty","text":""}'
+    store.write_text(before, encoding="utf-8")
+    result = _run(tmp_path, "doctor", "--fix", "--json")
+    assert result.returncode == 0
+    assert len(result.stdout.splitlines()) == 1
+    report = json.loads(result.stdout)
+    assert report["fixes"] == ["missing trailing newline"]
+    assert Path(report["backup"]).read_text(encoding="utf-8") == before
+    assert report["warning_count"] == 1
+    assert report["error_count"] == 0
+    assert store.read_text(encoding="utf-8") == before + "\n"
+
+
+def test_cli_doctor_json_fix_keeps_unrepairable_errors(tmp_path):
+    (tmp_path / "memory.jsonl").write_text("bad\n", encoding="utf-8")
+    result = _run(tmp_path, "doctor", "--json", "--fix")
+    assert result.returncode == 2
+    report = json.loads(result.stdout)
+    assert report["fixes"] == []
+    assert report["backup"] is None
+    assert report["errors"] == [{"line": 1, "id": None, "message": "not valid JSON"}]
+
+
 def test_cli_doctor_missing_store_reports_zero_and_exits_zero(tmp_path):
     result = _run(tmp_path, "doctor")
     assert result.returncode == 0, result.stderr
@@ -1026,6 +1108,11 @@ def test_cli_doctor_fix_encrypted_store_errors(tmp_path, monkeypatch, capsys):
     before = store.read_bytes()
     assert main_mod.main(["--store", str(store), "doctor", "--fix"]) == 2
     assert "encrypted" in capsys.readouterr().err
+    assert main_mod.main(["--store", str(store), "doctor", "--fix", "--json"]) == 2
+    report = json.loads(capsys.readouterr().out)
+    assert report["error_count"] == 1
+    assert report["errors"][0]["line"] is None
+    assert "encrypted" in report["errors"][0]["message"]
     assert store.read_bytes() == before
     assert list(tmp_path.glob("backup-*.jsonl")) == []
 

@@ -78,6 +78,7 @@ from . import graph as graph_mod
 from . import handoff as handoff_mod
 from . import hooks as hooks_mod
 from . import mcp as mcp_mod
+from . import postgres as postgres_mod
 from . import resolve as resolve_mod
 from . import retention as retention_mod
 from . import search as search_mod
@@ -2999,38 +3000,74 @@ def _print_store_size(path: Path) -> int:
     return 0
 
 
+def _print_doctor_json(checked, valid, errors, warnings, note_ids, fixes, backup_path) -> None:
+    def details(entries):
+        return [
+            {"line": line, "id": note_ids.get(line), "message": message}
+            for line, message in entries
+        ]
+
+    report = {
+        "checked": checked,
+        "valid": valid,
+        "error_count": len(errors),
+        "warning_count": len(warnings),
+        "errors": details(errors),
+        "warnings": details(warnings),
+    }
+    if fixes is not None:
+        report["fixes"] = fixes
+        report["backup"] = str(backup_path) if backup_path is not None else None
+    _print_json(report, single_line=True)
+
+
 def cmd_doctor(args) -> int:
+    path = _store_path(args)
     if getattr(args, "store_size", False):
-        return _print_store_size(_store_path(args))
-    if getattr(args, "fix", False):
-        try:
-            fixes, remaining, backup_path = store_mod.fix_store(_store_path(args))
-        except store_mod.EncryptedStoreError:
-            print(
-                "error: doctor --fix cannot fix an encrypted store; decrypt the store first",
-                file=sys.stderr,
-            )
+        if args.json:
+            print("error: --store-size cannot be combined with --json", file=sys.stderr)
             return 2
+        return _print_store_size(path)
+    fixes = backup_path = None
+    remaining: list[tuple[int, str]] = []
+    if getattr(args, "fix", False):
+        if args.json and (store_mod.is_sqlite(path) or postgres_mod.postgres_url()):
+            message = "doctor --fix requires a JSONL store"
+            _print_doctor_json(0, 0, [(None, message)], [], {}, [], None)
+            return 2
+        try:
+            fixes, remaining, backup_path = store_mod.fix_store(path)
+        except store_mod.EncryptedStoreError:
+            message = "doctor --fix cannot fix an encrypted store; decrypt the store first"
+            if args.json:
+                _print_doctor_json(0, 0, [(None, message)], [], {}, [], None)
+            else:
+                print(f"error: {message}", file=sys.stderr)
+            return 2
+
+    note_ids: dict[int, str] = {}
+    checked, valid, errors, warnings = store_mod.doctor_report(
+        path, note_ids=note_ids if args.json else None
+    )
+    status = 2 if remaining or errors else 0
+    if args.json:
+        _print_doctor_json(checked, valid, errors, warnings, note_ids, fixes, backup_path)
+        return status
+
+    if fixes is not None:
         if backup_path is not None:
             print(f"Backed up to {backup_path}")
         for fix in fixes:
             print(f"Fixed {fix}")
         for lineno, reason in remaining:
             print(f"Line {lineno}: {reason} (cannot fix safely)")
-        checked, valid, errors, warnings = store_mod.doctor_report(_store_path(args))
-        _print_doctor_summary(checked, valid, errors, warnings)
-        for lineno, warning in warnings:
-            print(f"Warning: line {lineno}: {warning}")
-        # Warnings alone (future-dated or empty-text notes, which --fix
-        # deliberately leaves unchanged) keep the exit code at 0.
-        return 2 if remaining or errors else 0
-    checked, valid, errors, warnings = store_mod.doctor_report(_store_path(args))
     _print_doctor_summary(checked, valid, errors, warnings)
-    for lineno, reason in errors:
-        print(f"Line {lineno}: {reason}")
+    if fixes is None:
+        for lineno, reason in errors:
+            print(f"Line {lineno}: {reason}")
     for lineno, warning in warnings:
         print(f"Warning: line {lineno}: {warning}")
-    return 2 if errors else 0
+    return status
 
 
 def cmd_scan_secrets(args) -> int:
@@ -4417,6 +4454,7 @@ def build_parser() -> argparse.ArgumentParser:
     mode.add_argument(
         "--store-size", action="store_true", help="Report the size of the store file."
     )
+    p.add_argument("--json", action="store_true", help="Print the report as one JSON object.")
     p.set_defaults(func=cmd_doctor)
 
     p = sub.add_parser(
