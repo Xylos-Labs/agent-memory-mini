@@ -336,3 +336,177 @@ def test_notion_title_headers_and_no_implicit_conversion(tmp_path):
         source.write_text(header + "\n", encoding="utf-8")
         assert _run(tmp_path, *args).returncode == 2
     assert len(_store_records(tmp_path)) == 1
+
+
+def test_import_txt_single_note_stores_default_metadata(tmp_path):
+    source = tmp_path / "note.txt"
+    source.write_text("fixed login bug\n", encoding="utf-8")
+    result = _run(tmp_path, "import", str(source), "--format", "txt")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "Imported 1 notes, skipped 0 lines."
+    records = _store_records(tmp_path)
+    assert len(records) == 1
+    assert records[0]["text"] == "fixed login bug"
+    assert records[0]["session"] == "default"
+    assert records[0]["tags"] == []
+    assert len(records[0]["id"]) == 8
+    assert records[0]["timestamp"]
+
+
+def test_import_txt_multiple_notes_and_retrieval(tmp_path):
+    source = tmp_path / "memories.txt"
+    source.write_text(
+        "\n\nfirst memory about auth\n\n\nsecond memory about billing\n\n"
+        "third memory\nwith two lines\n\n",
+        encoding="utf-8",
+    )
+    result = _run(tmp_path, "import", str(source), "--format", "txt")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "Imported 3 notes, skipped 0 lines."
+    records = _store_records(tmp_path)
+    assert [r["text"] for r in records] == [
+        "first memory about auth",
+        "second memory about billing",
+        "third memory\nwith two lines",
+    ]
+
+    listed = _run(tmp_path, "list", "--reverse")
+    assert listed.returncode == 0, listed.stderr
+    assert [r["text"] for r in json.loads(listed.stdout)] == [
+        "first memory about auth",
+        "second memory about billing",
+        "third memory\nwith two lines",
+    ]
+
+    recalled = _run(tmp_path, "recall", "billing")
+    assert recalled.returncode == 0, recalled.stderr
+    hits = json.loads(recalled.stdout)
+    assert [h["text"] for h in hits] == ["second memory about billing"]
+
+
+def test_import_txt_empty_and_whitespace_files(tmp_path):
+    for name, content in [
+        ("empty.txt", ""),
+        ("whitespace.txt", "   \n\t\n\n  \r\n"),
+    ]:
+        source = tmp_path / name
+        source.write_text(content, encoding="utf-8")
+        result = _run(tmp_path, "import", str(source), "--format", "txt")
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.strip() == "Imported 0 notes, skipped 0 lines."
+        assert not (tmp_path / "memory.jsonl").exists()
+
+
+def test_import_invalid_format_fails_with_clear_error(tmp_path):
+    source = tmp_path / "notes.txt"
+    source.write_text("hello\n", encoding="utf-8")
+    result = _run(tmp_path, "import", str(source), "--format", "xml")
+    assert result.returncode == 2
+    assert "invalid choice" in result.stderr
+    assert not (tmp_path / "memory.jsonl").exists()
+
+
+def test_import_txt_missing_and_unreadable_files(tmp_path):
+    missing = _run(tmp_path, "import", str(tmp_path / "missing.txt"), "--format", "txt")
+    assert missing.returncode == 2
+    assert "error: no such file" in missing.stderr
+    assert not (tmp_path / "memory.jsonl").exists()
+
+    directory = tmp_path / "as-dir.txt"
+    directory.mkdir()
+    dir_result = _run(tmp_path, "import", str(directory), "--format", "txt")
+    assert dir_result.returncode == 2
+    assert "error: cannot read" in dir_result.stderr
+    assert not (tmp_path / "memory.jsonl").exists()
+
+    bad_utf8 = tmp_path / "binary.txt"
+    bad_utf8.write_bytes(b"\xff\xfe\x00\x01")
+    utf8_result = _run(tmp_path, "import", str(bad_utf8), "--format", "txt")
+    assert utf8_result.returncode == 2
+    assert "error: cannot read" in utf8_result.stderr
+    assert not (tmp_path / "memory.jsonl").exists()
+
+
+def test_import_txt_requires_explicit_format_leaving_default_unchanged(tmp_path):
+    source = tmp_path / "notes.txt"
+    source.write_text("plain text line\n", encoding="utf-8")
+    default_result = _run(tmp_path, "import", str(source))
+    assert default_result.returncode == 0, default_result.stderr
+    assert default_result.stdout.strip() == "Imported 0 notes, skipped 1 lines."
+    assert "skipped line 1: invalid JSON" in default_result.stderr
+    assert not (tmp_path / "memory.jsonl").exists()
+
+    jsonl_txt = tmp_path / "records.txt"
+    jsonl_txt.write_text(
+        json.dumps({"text": "from jsonl", "session": "s"}) + "\n", encoding="utf-8"
+    )
+    jsonl_result = _run(tmp_path, "import", str(jsonl_txt))
+    assert jsonl_result.returncode == 0, jsonl_result.stderr
+    assert jsonl_result.stdout.strip() == "Imported 1 notes, skipped 0 lines."
+    assert _store_records(tmp_path)[0]["text"] == "from jsonl"
+    assert _store_records(tmp_path)[0]["session"] == "s"
+
+    # Explicit --format txt works regardless of file suffix.
+    other = tmp_path / "notes.log"
+    other.write_text("explicit format note\n", encoding="utf-8")
+    explicit = _run(tmp_path, "import", str(other), "--format", "txt")
+    assert explicit.returncode == 0, explicit.stderr
+    assert _store_records(tmp_path)[-1]["text"] == "explicit format note"
+
+
+def test_import_txt_edge_cases_and_dry_run_and_append(tmp_path):
+    saved = _run(tmp_path, "remember", "existing note")
+    assert saved.returncode == 0, saved.stderr
+
+    source = tmp_path / "edge.txt"
+    content = (
+        "\ufeffcafé naïve 日本語\r\n\r\n"
+        "Decision: use sqlite\r\n  Rationale: zero deps\r\n  Notes: #db, \"quoted\", 'single'\r\n"
+        "\r\n"
+        '{"not": "parsed as json"}\r\n'
+    )
+    source.write_bytes(content.encode("utf-8"))
+
+    preview = _run(tmp_path, "import", str(source), "--format", "txt", "--dry-run")
+    assert preview.returncode == 0, preview.stderr
+    assert preview.stdout.strip() == "Would import 3 notes, skip 0 lines."
+    assert [r["text"] for r in _store_records(tmp_path)] == ["existing note"]
+
+    result = _run(tmp_path, "import", str(source), "--format", "txt")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "Imported 3 notes, skipped 0 lines."
+    records = _store_records(tmp_path)
+    assert [r["text"] for r in records] == [
+        "existing note",
+        "café naïve 日本語",
+        "Decision: use sqlite\n  Rationale: zero deps\n  Notes: #db, \"quoted\", 'single'",
+        '{"not": "parsed as json"}',
+    ]
+
+
+def test_import_txt_compatible_with_show_format_text_output(tmp_path):
+    src_store = tmp_path / "src.jsonl"
+    dst_store = tmp_path / "dst.jsonl"
+    notes = ["alpha note", "beta line one\nbeta line two"]
+    ids = []
+    for text in notes:
+        res = _run(tmp_path, "remember", text, store_path=src_store)
+        assert res.returncode == 0, res.stderr
+        ids.append(json.loads(res.stdout)["id"])
+
+    exported_blocks = []
+    for note_id in ids:
+        shown = _run(tmp_path, "show", note_id, "--format", "text", store_path=src_store)
+        assert shown.returncode == 0, shown.stderr
+        exported_blocks.append(shown.stdout.rstrip("\r\n"))
+
+    plain_file = tmp_path / "exported.txt"
+    plain_file.write_text("\n\n".join(exported_blocks) + "\n", encoding="utf-8")
+
+    imported = _run(tmp_path, "import", str(plain_file), "--format", "txt", store_path=dst_store)
+    assert imported.returncode == 0, imported.stderr
+    assert imported.stdout.strip() == "Imported 2 notes, skipped 0 lines."
+
+    listed = _run(tmp_path, "list", "--reverse", store_path=dst_store)
+    assert listed.returncode == 0, listed.stderr
+    assert [r["text"] for r in json.loads(listed.stdout)] == notes
