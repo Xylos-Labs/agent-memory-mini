@@ -920,11 +920,11 @@ def _validate_text(
         missing = []
         if not isinstance(obj.get("id"), str) or not obj["id"].strip():
             missing.append("missing id")
+        elif note_ids is not None:
+            note_ids[lineno] = obj["id"]
         if not isinstance(obj.get("text"), str):
             missing.append("missing text")
         if missing:
-            if note_ids is not None and isinstance(obj.get("id"), str) and obj["id"].strip():
-                note_ids[lineno] = obj["id"]
             errors.append((lineno, ", ".join(missing)))
             continue
         valid += 1
@@ -943,8 +943,6 @@ def _validate_text(
                 )
         if not obj["text"].strip():
             warnings.append((lineno, f"note {obj['id']} has empty text"))
-        if note_ids is not None and warnings and warnings[-1][0] == lineno:
-            note_ids[lineno] = obj["id"]
     return checked, valid, errors, warnings
 
 
@@ -953,6 +951,9 @@ def doctor_report(
 ) -> tuple[int, int, list[tuple[int, str]], list[tuple[int, str]]]:
     """Validate each non-empty line in *store_path*, with warnings.
 
+    If provided, *note_ids* maps physical line numbers to available note
+    IDs, including those needed by checks that compare multiple notes.
+
     Returns ``(checked, valid, errors, warnings)`` where ``errors`` and
     ``warnings`` are lists of ``(line_number, reason)`` tuples (1-based).
     Errors are lines that are not readable notes (invalid JSON, not an
@@ -960,9 +961,7 @@ def doctor_report(
     readable notes that are future-dated (a parseable ``timestamp`` or
     ``recorded_at`` after *now*, defaulting to the current UTC time) or
     whose text is empty or whitespace-only; warned notes still count as
-    valid. A missing store returns ``(0, 0, [], [])``. If provided, *note_ids*
-    collects the available IDs for lines with errors or warnings during
-    the same pass, without parsing human-readable messages.
+    valid. A missing store returns ``(0, 0, [], [])``.
     """
     pg = _postgres(store_path)
     if pg is not None:

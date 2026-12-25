@@ -360,6 +360,19 @@ def test_validate_store_reports_valid_and_bad_lines(tmp_path):
     ]
 
 
+def test_doctor_report_tracks_ids_for_checks_across_lines(tmp_path):
+    p = tmp_path / "memory.jsonl"
+    p.write_text(
+        '{"id":"first","text":"same note"}\n\n'
+        '{"id":"second","text":"same note"}\n'
+        '{"id":"incomplete"}\n{"text":"no id"}\n',
+        encoding="utf-8",
+    )
+    note_ids = {}
+    store_mod.doctor_report(p, note_ids=note_ids)
+    assert note_ids == {1: "first", 3: "second", 4: "incomplete"}
+
+
 def test_doctor_report_warns_on_future_dated_and_empty_notes(tmp_path):
     # Explicit `now`, so the fixtures never go stale as time passes.
     now = datetime(2026, 12, 1, 0, 0, 0, tzinfo=timezone.utc)
