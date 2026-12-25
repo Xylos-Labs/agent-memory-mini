@@ -8,7 +8,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- `tags --limit N` shows the first N tags after filtering by session and sorting (#378).
 - `graph --format dot` exports the memory graph for Graphviz, optionally limited to a note and its neighbours with `--depth` (#376).
 - JS/TS client package sketch (#278): `clients/js/` is a typed, zero-dependency client for `agent-memory serve` covering remember, recall, search, list and count, with configurable base URL and token and typed errors for 401, connection failures and other server answers. Hand-written `.d.ts` types, tests against a mock server, npm publishing out of scope.
 - VS Code extension outline (#276): `editors/vscode/` adds Remember Selection (with a tags prompt) and Recall Notes (quick-pick) commands that shell out to the CLI, with `agentMemory.storePath` / `cliPath` / `session` settings and a clear error when the CLI is missing. Install from source; Marketplace publishing is out of scope. Tests run with plain `node --test`.
@@ -18,6 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `list --sort title` orders notes alphabetically (case-insensitive, using the first text line when a note has no title); `--reverse` gives reverse alphabetical order (#324).
 - Regression tests pin `stats --json` (valid single-line JSON, no extra prose on stdout, same data as the default output, empty store, `--days`/`--top` combinations); the flag itself shipped with `stats` in #219 (#296).
 - Obsidian export: `export --format obsidian --out vault/` writes one Markdown file per note with YAML frontmatter (id, title, created, session, tags) into a vault directory, with safe slug-plus-ID filenames. `--out` is required and must be a directory (#297).
+- `tags --limit N` shows the first N tags after filtering by session and sorting (#378).
 - Tag distribution: `stats --by-tag` lists each tag with its note count (count descending, then tag), reports untagged notes on an `(untagged)` line, and combines with `--days`, `--top` and `--json`. Default stats output is unchanged (#322).
 - HTML export: `export --format html` writes a standalone HTML page with each note title or ID, timestamp, session, tags and text, with all note content HTML-escaped. Existing formats and defaults are unchanged (#323).
 - `summary --smart`: an extractive summary of the most representative notes, ranked by TF-IDF centrality (cosine similarity to the centroid of the filtered notes, the same weighting as `recall --semantic`), with `--limit` capping how many notes are shown (default 5) and `--session`, `--tag` and `--days` filtering the notes ranked. Ranking is deterministic for the same store, an empty store exits with code 0, `--format markdown` renders the same notes as bullets, and plain `summary` output is unchanged (#283).
