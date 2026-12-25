@@ -322,10 +322,28 @@ def test_cli_show_format_json_prints_full_record(tmp_path, format_args):
     assert json.loads(result.stdout) == note
 
 
+def test_cli_show_format_markdown_includes_extra_fields_and_multiline_text(tmp_path):
+    note = _write_show_note(tmp_path)
+    note.update(text="first line\n\nsecond line", links=["def12345"], recorded_at=note["timestamp"])
+    store = tmp_path / "memory.jsonl"
+    store.write_text(json.dumps(note) + "\n", encoding="utf-8")
+    result = _run(tmp_path, "show", "abc12345", "--format", "markdown")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == (
+        "## Note abc12345\n\n"
+        "- Timestamp: 2026-01-01T00:00:00+00:00\n"
+        "- Session: work\n"
+        "- Tags: bug\n"
+        '- links: ["def12345"]\n'
+        '- recorded_at: "2026-01-01T00:00:00+00:00"\n\n'
+        "first line\n\nsecond line\n\n"
+    )
+
+
 @pytest.mark.parametrize(
     "format_args",
-    [(), ("--format", "json"), ("--format", "text")],
-    ids=["default", "json", "text"],
+    [(), ("--format", "json"), ("--format", "text"), ("--format", "markdown")],
+    ids=["default", "json", "text", "markdown"],
 )
 def test_cli_show_unknown_id_fails_with_any_format(tmp_path, format_args):
     _write_show_note(tmp_path)

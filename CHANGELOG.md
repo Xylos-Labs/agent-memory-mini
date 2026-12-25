@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `show <id> --format markdown` prints one note with its full metadata (#379).
 - `tags --limit N` shows the first N tags after filtering by session and sorting (#378).
 
 ## [0.13.0] - 2026-12-25
