@@ -1399,6 +1399,9 @@ def cmd_sessions_prune(args) -> int:
 
 
 def cmd_tags(args) -> int:
+    if args.limit is not None and not _validate_limit(args.limit):
+        print("error: --limit must be a positive integer", file=sys.stderr)
+        return 2
     records = store_mod.load_all(_store_path(args), passphrase=_passphrase_for(_store_path(args)))
     session = _default_session(args)
     if session:
@@ -1408,6 +1411,8 @@ def cmd_tags(args) -> int:
         counts = dict(sorted(counts.items(), key=lambda item: (-item[1], item[0])))
     elif args.sort == "name":
         counts = dict(sorted(counts.items(), key=lambda item: item[0]))
+    if args.limit is not None:
+        counts = dict(list(counts.items())[: args.limit])
     _print_json(counts, single_line=args.json)
     return 0
 
@@ -1440,15 +1445,15 @@ def cmd_sessions_rename(args) -> int:
 
 
 def cmd_tags_rename(args) -> int:
-    # --session, --sort, and --json belong to listing tags; a rename always covers
-    # every note in the store, so refuse them instead of ignoring them.
+    # A rename covers every note in the store, so refuse listing flags.
     if (
         getattr(args, "session", None)
         or getattr(args, "sort", None)
+        or getattr(args, "limit", None) is not None
         or getattr(args, "json", False)
     ):
         print(
-            "error: --session, --sort, and --json only apply to listing tags; "
+            "error: --session, --sort, --limit, and --json only apply to listing tags; "
             "tags rename covers every note",
             file=sys.stderr,
         )
@@ -3952,6 +3957,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Order tags by count (highest first) or name.",
     )
     p.add_argument("--json", action="store_true", help="Print the JSON result on one line.")
+    p.add_argument(
+        "--limit", type=int, help="Show only the first N tags after sorting (default: all)."
+    )
     p.set_defaults(func=cmd_tags)
     tag_sub = p.add_subparsers(dest="tags_command")
     tp = tag_sub.add_parser(

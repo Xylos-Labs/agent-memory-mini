@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `tags --limit N` shows the first N tags after filtering by session and sorting (#378).
 - `graph --format dot` exports the memory graph for Graphviz, optionally limited to a note and its neighbours with `--depth` (#376).
 - JS/TS client package sketch (#278): `clients/js/` is a typed, zero-dependency client for `agent-memory serve` covering remember, recall, search, list and count, with configurable base URL and token and typed errors for 401, connection failures and other server answers. Hand-written `.d.ts` types, tests against a mock server, npm publishing out of scope.
 - VS Code extension outline (#276): `editors/vscode/` adds Remember Selection (with a tags prompt) and Recall Notes (quick-pick) commands that shell out to the CLI, with `agentMemory.storePath` / `cliPath` / `session` settings and a clear error when the CLI is missing. Install from source; Marketplace publishing is out of scope. Tests run with plain `node --test`.

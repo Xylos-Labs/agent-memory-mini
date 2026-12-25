@@ -3048,6 +3048,27 @@ def test_cli_tags_sort_options_and_default(tmp_path):
         ("zeta", 1),
     ]
 
+    for options, full in [
+        ([], default_res),
+        (["--sort", "count"], count_res),
+        (["--sort", "name"], name_res),
+    ]:
+        limited = _run(tmp_path, "tags", "--session", "work", *options, "--limit", "2", "--json")
+        assert limited.returncode == 0, limited.stderr
+        assert len(limited.stdout.splitlines()) == 1
+        assert list(json.loads(limited.stdout).items()) == list(json.loads(full.stdout).items())[:2]
+
+
+@pytest.mark.parametrize(
+    "value, message",
+    [("0", "positive integer"), ("-1", "positive integer"), ("many", "invalid int value")],
+)
+def test_cli_tags_limit_rejects_invalid_values(tmp_path, value, message):
+    result = _run(tmp_path, "tags", "--limit", value)
+    assert result.returncode == 2
+    assert "--limit" in result.stderr
+    assert message in result.stderr
+
 
 def test_cli_tags_sort_invalid_choice_fails(tmp_path):
     result = _run(tmp_path, "tags", "--sort", "bogus")
