@@ -2829,6 +2829,36 @@ def test_cli_sessions_sort_options_and_default(tmp_path):
     ]
 
 
+def test_cli_sessions_json_preserves_counts_and_sort_order(tmp_path):
+    for note, session in [("one", "zeta"), ("two", "zeta"), ("three", "alpha")]:
+        saved = _run(tmp_path, "remember", note, "--session", session)
+        assert saved.returncode == 0, saved.stderr
+
+    default = _run(tmp_path, "sessions")
+    compact = _run(tmp_path, "sessions", "--json")
+    assert compact.returncode == 0, compact.stderr
+    assert len(default.stdout.splitlines()) > 1
+    assert len(compact.stdout.splitlines()) == 1
+    assert json.loads(compact.stdout) == json.loads(default.stdout) == {"zeta": 2, "alpha": 1}
+
+    by_name = _run(tmp_path, "sessions", "--json", "--sort", "name")
+    assert by_name.returncode == 0, by_name.stderr
+    assert list(json.loads(by_name.stdout).items()) == [("alpha", 1), ("zeta", 2)]
+
+
+def test_cli_sessions_json_empty_store(empty_store_dir):
+    result = _run(empty_store_dir, "sessions", "--json")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "{}"
+
+
+@pytest.mark.parametrize("command", [("prune", "--empty"), ("rename", "old", "new")])
+def test_cli_sessions_json_is_for_listing_only(tmp_path, command):
+    result = _run(tmp_path, "sessions", "--json", *command)
+    assert result.returncode == 2
+    assert "--json" in result.stderr
+
+
 def test_cli_sessions_sort_invalid_choice_fails(tmp_path):
     result = _run(tmp_path, "sessions", "--sort", "bogus")
     assert result.returncode == 2

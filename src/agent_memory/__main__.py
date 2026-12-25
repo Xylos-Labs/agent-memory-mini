@@ -1325,7 +1325,7 @@ def cmd_sessions(args) -> int:
         counts = dict(sorted(counts.items(), key=lambda item: (-item[1], item[0])))
     elif args.sort == "name":
         counts = dict(sorted(counts.items(), key=lambda item: item[0]))
-    _print_json(counts)
+    _print_json(counts, single_line=args.json)
     return 0
 
 
@@ -1337,6 +1337,9 @@ def cmd_sessions_prune(args) -> int:
     named in the config file, if any, is the current session and is
     never pruned.
     """
+    if getattr(args, "json", False):
+        print("error: --json cannot be used with sessions prune", file=sys.stderr)
+        return 2
     if getattr(args, "sort", None):
         print("error: --sort cannot be used with sessions prune", file=sys.stderr)
         return 2
@@ -1419,6 +1422,9 @@ def cmd_tags(args) -> int:
 
 def cmd_sessions_rename(args) -> int:
     """Rename a session on every note; mirrors tags rename."""
+    if getattr(args, "json", False):
+        print("error: --json cannot be used with sessions rename", file=sys.stderr)
+        return 2
     old = (args.old_name or "").strip()
     new = (args.new_name or "").strip()
     if not old or not new:
@@ -3942,6 +3948,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_stats)
 
     p = sub.add_parser("sessions", help="List sessions and their note counts.")
+    p.add_argument("--json", action="store_true", help="Print the session counts on one JSON line.")
     p.add_argument(
         "--sort",
         choices=("count", "name"),
