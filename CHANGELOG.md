@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `tags --limit N` shows the first N tags after filtering by session and sorting (#378).
+
 ## [0.13.0] - 2026-12-25
 
 ### Added
@@ -21,7 +25,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `list --sort title` orders notes alphabetically (case-insensitive, using the first text line when a note has no title); `--reverse` gives reverse alphabetical order (#324).
 - Regression tests pin `stats --json` (valid single-line JSON, no extra prose on stdout, same data as the default output, empty store, `--days`/`--top` combinations); the flag itself shipped with `stats` in #219 (#296).
 - Obsidian export: `export --format obsidian --out vault/` writes one Markdown file per note with YAML frontmatter (id, title, created, session, tags) into a vault directory, with safe slug-plus-ID filenames. `--out` is required and must be a directory (#297).
-- `tags --limit N` shows the first N tags after filtering by session and sorting (#378).
 - Tag distribution: `stats --by-tag` lists each tag with its note count (count descending, then tag), reports untagged notes on an `(untagged)` line, and combines with `--days`, `--top` and `--json`. Default stats output is unchanged (#322).
 - HTML export: `export --format html` writes a standalone HTML page with each note title or ID, timestamp, session, tags and text, with all note content HTML-escaped. Existing formats and defaults are unchanged (#323).
 - `summary --smart`: an extractive summary of the most representative notes, ranked by TF-IDF centrality (cosine similarity to the centroid of the filtered notes, the same weighting as `recall --semantic`), with `--limit` capping how many notes are shown (default 5) and `--session`, `--tag` and `--days` filtering the notes ranked. Ranking is deterministic for the same store, an empty store exits with code 0, `--format markdown` renders the same notes as bullets, and plain `summary` output is unchanged (#283).
