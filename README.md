@@ -513,8 +513,15 @@ agent-memory remember "login rate limit is 5" --tags auth
 agent-memory remember "mobile login allows 3" --link a1b2c3d4
 agent-memory graph a1b2c3d4            # neighbours, with depth and weight
 agent-memory graph a1b2c3d4 --depth 2  # walk two hops
+agent-memory graph --format dot > memory.dot  # export the whole graph
+agent-memory graph a1b2c3d4 --depth 2 --format dot > nearby.dot
 agent-memory recall "rate limit" --graph
 ```
+
+`graph` still prints JSON for a note by default. Use `--format dot` to
+render the graph with Graphviz, for example `dot -Tsvg memory.dot -o memory.svg`.
+The DOT file includes note IDs (even isolated ones), edge weights and link
+or tag labels, not note text. Review IDs and tags before sharing it.
 
 Edges come from explicit links (weight 1.0) and from shared tags,
 computed at query time - a shared tag weighs less the more notes carry

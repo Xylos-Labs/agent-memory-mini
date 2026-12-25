@@ -152,6 +152,78 @@ def test_cli_link_unknown_id_and_graph_missing_id(tmp_path, capsys):
     assert "no unique note" in err
 
 
+def test_cli_graph_dot_empty(tmp_path, capsys):
+    assert _run(capsys, "--store", _store(tmp_path), "graph", "--format", "dot") == (
+        0,
+        "graph memory {\n}\n",
+        "",
+    )
+
+
+def test_cli_graph_dot_links_tags_and_isolated_notes(tmp_path, capsys):
+    path = tmp_path / "memory.jsonl"
+    records = [
+        _rec("aaaa", "first"),
+        _rec("bbbb", "second", links=["aaaa"], tags=["ops"]),
+        _rec("cccc", "third", tags=["ops"]),
+        _rec("dddd", "isolated", links=["missing"]),
+    ]
+    path.write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
+    args = ("--store", str(path), "graph")
+    code, out, err = _run(capsys, *args, "--format", "dot")
+    assert (code, err) == (0, "")
+    assert out.splitlines() == [
+        "graph memory {",
+        '  "aaaa";',
+        '  "bbbb";',
+        '  "cccc";',
+        '  "dddd";',
+        '  "aaaa" -- "bbbb" [weight=1.0, label="link"];',
+        '  "bbbb" -- "cccc" [weight=0.5, label="tag:ops"];',
+        "}",
+    ]
+
+    code, out, _ = _run(capsys, *args, "aa")
+    assert code == 0
+    assert [row["id"] for row in json.loads(out)["neighbours"]] == ["bbbb"]
+    assert _run(capsys, *args, "aa", "--format", "json")[1] == out
+    code, one, _ = _run(capsys, *args, "aa", "--format", "dot")
+    assert code == 0
+    assert '"aaaa" -- "bbbb"' in one and '"cccc"' not in one
+    code, two, _ = _run(capsys, *args, "aa", "--depth", "2", "--format", "dot")
+    assert code == 0
+    assert '"bbbb" -- "cccc"' in two and '"dddd"' not in two
+
+
+def test_graph_dot_quotes_ids_and_edge_labels():
+    tag = 'a"b\\c\nd'
+    records = [
+        _rec('a"b', "one", tags=[tag]),
+        _rec("c\\d", "two", tags=[tag]),
+        _rec("e", "three"),
+        _rec("f", "four"),
+    ]
+    dot = graph_mod.to_dot(records)
+    assert r'"a\"b" -- "c\\d" [weight=0.5, label="tag:a\"b\\c\nd"];' in dot
+
+
+def test_cli_graph_format_errors(tmp_path, capsys):
+    args = ("--store", _store(tmp_path), "graph")
+    with pytest.raises(SystemExit) as exc:
+        main_mod.main([*args, "--format", "png"])
+    assert exc.value.code == 2
+    assert "invalid choice" in capsys.readouterr().err
+    for options, message in [
+        ([], "record_id"),
+        (["--format", "dot", "--json"], "--json"),
+        (["missing", "--format", "dot"], "no unique note"),
+        (["--format", "dot", "--depth", "2"], "--depth"),
+    ]:
+        code, out, err = _run(capsys, *args, *options)
+        assert (code, out) == (2, "")
+        assert message in err
+
+
 def test_python_api_graph(tmp_path):
     memory = Memory(store=_store(tmp_path))
     first = memory.remember("deploy gate is staging first", tags=["ops"])

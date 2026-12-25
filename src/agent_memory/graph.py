@@ -19,6 +19,7 @@ embeddings, no model download, no server.
 
 from __future__ import annotations
 
+import json
 import math
 from collections import Counter, defaultdict, deque
 
@@ -96,21 +97,13 @@ def build_graph(records: list) -> dict:
     return graph
 
 
-def neighbours(records: list, note_id: str, depth: int = 1) -> list:
-    """Notes reachable from ``note_id`` within ``depth`` hops, best first.
-
-    Returns one dict per neighbour: the record under ``note``, plus
-    ``depth`` (hops from the start), ``weight`` (edge weights multiplied
-    along the strongest path found, so deeper notes decay) and ``via``
-    (the edge reasons on the last hop). Raises ValueError when no unique
-    note matches ``note_id`` or depth is not positive.
-    """
+def _walk(records: list, note_id: str, depth: int) -> tuple[dict, dict]:
+    """Return the full adjacency map and best paths, including the start at depth zero."""
     if depth < 1:
         raise ValueError("depth must be a positive integer")
     start = _resolve_id(records, note_id)
     if start is None:
         raise ValueError(f"no unique note with id {note_id!r}")
-    by_id = {str(r.get("id", "")).lower(): r for r in records if r.get("id")}
     graph = build_graph(records)
     # Breadth-first, keeping the strongest path weight per note.
     best: dict = {start: (0, 1.0, [])}
@@ -126,13 +119,56 @@ def neighbours(records: list, note_id: str, depth: int = 1) -> list:
             if known is None or weight > known[1]:
                 best[neighbour] = (cur_depth + 1, weight, list(edge["via"]))
                 queue.append(neighbour)
+    return graph, best
+
+
+def neighbours(records: list, note_id: str, depth: int = 1) -> list:
+    """Notes reachable from ``note_id`` within ``depth`` hops, best first.
+
+    Returns one dict per neighbour: the record under ``note``, plus
+    ``depth`` (hops from the start), ``weight`` (edge weights multiplied
+    along the strongest path found, so deeper notes decay) and ``via``
+    (the edge reasons on the last hop). Raises ValueError when no unique
+    note matches ``note_id`` or depth is not positive.
+    """
+    _, best = _walk(records, note_id, depth)
+    by_id = {str(r.get("id", "")).lower(): r for r in records if r.get("id")}
     out = [
         {"note": by_id[rid], "depth": d, "weight": round(w, 4), "via": via}
         for rid, (d, w, via) in best.items()
-        if rid != start
+        if d > 0
     ]
     out.sort(key=lambda item: (item["depth"], -item["weight"], str(item["note"].get("id", ""))))
     return out
+
+
+def to_dot(records: list, note_id: str | None = None, depth: int = 1) -> str:
+    """Export all notes or the subgraph within ``depth`` hops as undirected Graphviz DOT."""
+    if note_id is None:
+        graph = build_graph(records)
+        nodes = graph.keys()
+    else:
+        # Rebuilding the graph from just the visible notes would change tag frequencies.
+        graph, best = _walk(records, note_id, depth)
+        nodes = best.keys()
+
+    def quote(value: str) -> str:
+        return json.dumps(value, ensure_ascii=False)
+
+    lines = ["graph memory {"]
+    ids = {node: quote(node) for node in sorted(nodes)}
+    for node in ids.values():
+        lines.append(f"  {node};")
+    for src in ids:
+        for dst in sorted(graph[src]):
+            if dst not in ids or src >= dst:
+                continue
+            edge = graph[src][dst]
+            weight = round(edge["weight"], 4)
+            label = quote(", ".join(sorted(edge["via"])))
+            lines.append(f"  {ids[src]} -- {ids[dst]} [weight={weight}, label={label}];")
+    lines.append("}")
+    return "\n".join(lines)
 
 
 def expand(records: list, seeds: list, limit: int | None = None) -> list:
