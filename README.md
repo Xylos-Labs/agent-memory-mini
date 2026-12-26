@@ -592,14 +592,16 @@ hits = soc.recall("credential stuffing", schema_name="incident")
 agent-memory packs list
 agent-memory packs show soc
 agent-memory packs validate examples/packs/bank_pack.example.json
+python examples/packs/demo_packs.py
 ```
 
 Reference packs for coding, SOC and university ship with the SDK.
 Records are schema-checked, credential-shaped fields are refused,
 and connectors are declarations a deployment wires up itself - the
 SDK makes no network calls and no compliance claim. Full guide:
-`docs/PACK-SDK.md`, examples in `examples/packs/`. Created by Umesh
-Tharuka Malaviarachchi at Histic and Xylos Labs.
+`docs/PACK-SDK.md`, runnable bank, SOC and coding demo on synthetic
+data in `docs/DEMO-PACKS.md`, examples in `examples/packs/`.
+Created by Umesh Tharuka Malaviarachchi at Histic and Xylos Labs.
 
 ## Local dashboard
 
