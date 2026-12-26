@@ -749,6 +749,7 @@ def cmd_similar(args) -> int:
         threshold=args.threshold,
         tags=tags,
         include_superseded=args.include_superseded,
+        session=args.session,
     )
     _print_json(
         {
@@ -4288,6 +4289,7 @@ def build_parser() -> argparse.ArgumentParser:
         "a new note may need to supersede).",
     )
     p.add_argument("text", help="Candidate note text to compare against stored notes.")
+    p.add_argument("--session", help="Only compare notes in this session (default: all sessions).")
     p.add_argument("--limit", type=int, default=5)
     p.add_argument(
         "--threshold",

@@ -373,12 +373,14 @@ class Memory:
         threshold: float = 0.3,
         tags: list | None = None,
         include_superseded: bool = False,
+        session: str | None = None,
     ) -> list:
         """Active notes similar to `text`, most similar first.
 
         Conflict detection helper: before saving a new fact, check
         which current notes it overlaps; when one is outdated by the
         new fact, save with ``remember(..., supersedes=<id>)``.
+        Pass ``session`` to limit matches to one session (default: all).
         Each item is ``{"note", "similarity", "shared_tokens"}``.
         """
         return conflict_mod.similar_notes(
@@ -388,6 +390,7 @@ class Memory:
             threshold=threshold,
             tags=tags,
             include_superseded=include_superseded,
+            session=session,
         )
 
     # Alias naming the use case: similar active notes are the
