@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+requires = ["setuptools>=68,<82", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -31,10 +31,10 @@ encryption = [
   "cryptography>=42",
 ]
 dev = [
-  "pytest>=7.0",
-  "pytest-cov>=4.0",
-  "ruff>=0.4",
-  "mypy>=1.0",
+  "pytest>=7.0,<10",
+  "pytest-cov>=4.0,<8",
+  "ruff>=0.4,<1",
+  "mypy>=1.0,<2",
 ]
 
 [project.scripts]
