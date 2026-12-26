@@ -1,0 +1,162 @@
+{
+  "items": [
+    {
+      "done": false,
+      "id": "discovery-owner",
+      "phase": "discovery",
+      "required": true,
+      "title": "Name one pilot owner on each side and one human decision maker"
+    },
+    {
+      "done": false,
+      "id": "discovery-scope",
+      "phase": "discovery",
+      "required": true,
+      "title": "Agree one narrow scope: one sector, one workflow, one site or team"
+    },
+    {
+      "done": false,
+      "id": "discovery-baseline",
+      "phase": "discovery",
+      "required": true,
+      "title": "Record the current baseline: volumes, outcomes, analyst time, friction"
+    },
+    {
+      "done": false,
+      "id": "discovery-metrics",
+      "phase": "discovery",
+      "required": true,
+      "title": "Agree metrics and target thresholds before any data flows"
+    },
+    {
+      "done": false,
+      "id": "discovery-stop-rules",
+      "phase": "discovery",
+      "required": true,
+      "title": "Agree stop rules and the rollback path in writing"
+    },
+    {
+      "done": false,
+      "id": "data-minimisation",
+      "phase": "data-and-security",
+      "required": true,
+      "title": "List every field the pack will see and remove anything not needed"
+    },
+    {
+      "done": false,
+      "id": "data-no-credentials",
+      "phase": "data-and-security",
+      "required": true,
+      "title": "Confirm no passwords, secrets, card numbers or tokens enter the store"
+    },
+    {
+      "done": false,
+      "id": "data-residency",
+      "phase": "data-and-security",
+      "required": true,
+      "title": "Confirm where the store lives, who can read it and how it is backed up"
+    },
+    {
+      "done": false,
+      "id": "data-retention",
+      "phase": "data-and-security",
+      "required": true,
+      "title": "Set retention and deletion for pilot records, including the exit date"
+    },
+    {
+      "done": false,
+      "id": "data-legal-review",
+      "phase": "data-and-security",
+      "required": true,
+      "title": "Sector legal and compliance review done for this pilot scope"
+    },
+    {
+      "done": false,
+      "id": "shadow-no-enforcement",
+      "phase": "shadow-run",
+      "required": true,
+      "title": "Verify shadow mode cannot block, step up, isolate or notify anyone"
+    },
+    {
+      "done": false,
+      "id": "shadow-labelling",
+      "phase": "shadow-run",
+      "required": true,
+      "title": "Humans label outcomes; unknown stays unknown, never guessed"
+    },
+    {
+      "done": false,
+      "id": "shadow-weekly-metrics",
+      "phase": "shadow-run",
+      "required": true,
+      "title": "Compute pilot metrics weekly and review false positives by hand"
+    },
+    {
+      "done": false,
+      "id": "shadow-latency",
+      "phase": "shadow-run",
+      "required": false,
+      "title": "Track latency p50 and p95 against the budget agreed in discovery"
+    },
+    {
+      "done": false,
+      "id": "shadow-incident-log",
+      "phase": "shadow-run",
+      "required": false,
+      "title": "Log every surprise, miss and near miss as a pack record"
+    },
+    {
+      "done": false,
+      "id": "review-confusion",
+      "phase": "review",
+      "required": true,
+      "title": "Review precision, recall and false positive rate on labelled events only"
+    },
+    {
+      "done": false,
+      "id": "review-friction",
+      "phase": "review",
+      "required": true,
+      "title": "Estimate customer or staff friction if review and block had been live"
+    },
+    {
+      "done": false,
+      "id": "review-time-saved",
+      "phase": "review",
+      "required": false,
+      "title": "Compare analyst time with the baseline, using measured numbers only"
+    },
+    {
+      "done": false,
+      "id": "review-failures",
+      "phase": "review",
+      "required": true,
+      "title": "Write down the worst false positives and false negatives and why"
+    },
+    {
+      "done": false,
+      "id": "gate-thresholds",
+      "phase": "go-no-go",
+      "required": true,
+      "title": "Every agreed threshold met on labelled data, or the pilot stops"
+    },
+    {
+      "done": false,
+      "id": "gate-human-approval",
+      "phase": "go-no-go",
+      "required": true,
+      "title": "Named human approves any move from shadow to step-up or blocking"
+    },
+    {
+      "done": false,
+      "id": "gate-exit-plan",
+      "phase": "go-no-go",
+      "required": true,
+      "title": "Exit plan ready: export, delete or hand over pilot records"
+    }
+  ],
+  "mode": "shadow",
+  "name": "Sector pack shadow-mode pilot checklist (example)",
+  "note": "Copy this file, set done to true only with evidence, and keep it with the pilot records. Shadow mode observes and records only: it blocks nothing and decides nothing. Created by Umesh Tharuka Malaviarachchi at Histic and Xylos Labs.",
+  "version": 1
+}
