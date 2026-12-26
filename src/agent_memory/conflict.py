@@ -105,6 +105,7 @@ def similar_notes(
     threshold: float = 0.3,
     tags=None,
     include_superseded: bool = False,
+    session: str | None = None,
 ) -> list:
     """Active notes whose wording overlaps `text`, most similar first.
 
@@ -114,8 +115,11 @@ def similar_notes(
     returned, each as `{"note", "similarity", "shared_tokens"}`.
     Superseded notes are skipped unless `include_superseded=True`:
     a conflict candidate should be a note that is still current.
+    Resolve replacements across all sessions before filtering by `session`.
     An exact duplicate scores 1.0, so this also surfaces duplicates.
     """
+    if session is not None and (not isinstance(session, str) or not session.strip()):
+        raise ValueError("session must be a non-empty string")
     wanted = set(search_mod.tokens(text or ""))
     if not wanted or limit < 1:
         return []
@@ -123,6 +127,8 @@ def similar_notes(
     pool = active_records(records, include_superseded=include_superseded)
     scored = []
     for i, record in enumerate(pool):
+        if session is not None and record.get("session") != session:
+            continue
         note_tokens = set(search_mod.tokens(record.get("text", "")))
         if not note_tokens:
             continue
