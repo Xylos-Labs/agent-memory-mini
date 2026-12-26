@@ -572,6 +572,35 @@ config file, then `.agent-memory/memory.jsonl`). Methods: `remember`
 written through the API are visible to the CLI and the MCP server, and
 the other way round. No extra dependencies.
 
+## Pack SDK - sector packs
+
+One core, sector packs as data. A pack manifest describes templates,
+record schemas, policies, hard limits and expected connectors, so the
+same local-first engine can serve coding, SOC, university, bank,
+hospital, government and law deployments without forking the core:
+
+```python
+from agent_memory import Memory, apply_pack, builtin_registry
+
+soc = apply_pack(Memory(), builtin_registry().get("soc"))
+soc.remember("incident", "Credential stuffing wave against the portal",
+             fields={"severity": "high", "status": "investigating"})
+hits = soc.recall("credential stuffing", schema_name="incident")
+```
+
+```bash
+agent-memory packs list
+agent-memory packs show soc
+agent-memory packs validate examples/packs/bank_pack.example.json
+```
+
+Reference packs for coding, SOC and university ship with the SDK.
+Records are schema-checked, credential-shaped fields are refused,
+and connectors are declarations a deployment wires up itself - the
+SDK makes no network calls and no compliance claim. Full guide:
+`docs/PACK-SDK.md`, examples in `examples/packs/`. Created by Umesh
+Tharuka Malaviarachchi at Histic and Xylos Labs.
+
 ## Local dashboard
 
 See what your agent remembers, without reading JSONL:
