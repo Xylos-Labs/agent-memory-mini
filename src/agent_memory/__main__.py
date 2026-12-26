@@ -842,6 +842,52 @@ def cmd_init(args) -> int:
     return code
 
 
+WELCOME_NOTE = (
+    "Welcome to agent-memory-mini. Save a note with: "
+    'agent-memory save "supervisor said change the model" - '
+    'then ask for it later with: agent-memory ask "what did the supervisor say"'
+)
+
+
+def cmd_start(args) -> int:
+    """One-command setup: store, MCP clients, hooks and a welcome note.
+
+    The friendly front door for new users and students. It does what
+    `init --setup --hooks` does, then saves one welcome note into an
+    empty store so `ask` has something to find straight away. Safe to
+    run again: existing configs are left unchanged, hooks are merged,
+    and the welcome note is only added when the store has no notes.
+    Nothing is cleared, encrypted or sent anywhere.
+    """
+    store_path = _store_path(args)
+    if args.dry_run:
+        print(f"Store would be created at {store_path} (dry run)")
+    else:
+        store_mod.initialize(store_path)
+        print(f"Store ready at {store_path}")
+    code = _run_client_setup(args, store_path)
+    code = _run_hooks_install(args, store_path) or code
+    if code:
+        return code
+    if args.dry_run:
+        print("Welcome note would be saved into an empty store (dry run)")
+    elif args.no_note:
+        print("Welcome note skipped (--no-note).")
+    elif store_mod.is_encrypted(store_path):
+        print("Welcome note skipped: the store is encrypted.")
+    elif store_mod.load_all(store_path):
+        print("Welcome note skipped: the store already has notes.")
+    else:
+        record = store_mod.append(
+            store_path, WELCOME_NOTE, tags=["welcome", "getting-started"], session="default"
+        )
+        print(f"Welcome note saved ({record['id']}). Try:")
+        print('  agent-memory ask "what did the supervisor say"')
+    print("You are ready. Save your first note:")
+    print('  agent-memory save "supervisor said change the model"')
+    return 0
+
+
 def cmd_encrypt(args) -> int:
     store_path = _store_path(args)
     if getattr(args, "change_passphrase", False):
@@ -3506,6 +3552,43 @@ def build_parser() -> argparse.ArgumentParser:
         "--store", default=None, help="Path to the JSONL store (default .agent-memory/memory.jsonl)"
     )
     sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser(
+        "start",
+        help="One-command setup: store, MCP clients, hooks and a welcome note.",
+    )
+    p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print the setup plan and write nothing.",
+    )
+    p.add_argument(
+        "--no-note",
+        action="store_true",
+        help="Do not save the welcome note into an empty store.",
+    )
+    p.add_argument(
+        "--clients",
+        default=None,
+        help="Comma list of MCP clients to configure even if not "
+        "detected (claude,cursor,vscode,codex).",
+    )
+    p.add_argument(
+        "--project",
+        default=None,
+        help="Project directory for project configs and hooks. Default: cwd.",
+    )
+    p.add_argument(
+        "--home",
+        default=None,
+        help="Home directory to look in for client configs (default: your home).",
+    )
+    p.add_argument(
+        "--stop",
+        action="store_true",
+        help="Also auto-capture on every Claude Code Stop (each turn; duplicates are skipped).",
+    )
+    p.set_defaults(func=cmd_start)
 
     p = sub.add_parser("init", help="Create the memory store.")
     p.add_argument(
