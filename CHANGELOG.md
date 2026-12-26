@@ -8,6 +8,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Sector pack demo (`examples/packs/demo_packs.py`,
+  `docs/DEMO-PACKS.md`): a runnable bank, SOC and coding demo on
+  synthetic data only. The bank pack loads from the example JSON
+  manifest, SOC and coding use the built-in reference packs, all
+  three seed schema-checked records into one store (temporary by
+  default, `--store` to keep them), answer one recall question per
+  sector, and a guardrail probe shows a `password` field being
+  refused before save. `--sector` and `--json` options included.
+  No network, no API key, no real customer or incident data, and no
+  compliance or production claim. Created by Umesh Tharuka
+  Malaviarachchi at Histic and Xylos Labs.
 - Pack SDK (`agent_memory.packs`, `docs/PACK-SDK.md`): sector packs as
   versioned, validated manifests on the open-source core - templates,
   record schemas with required and optional fields, policies with
