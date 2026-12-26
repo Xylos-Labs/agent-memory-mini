@@ -90,7 +90,21 @@ def is_git_backed(store_path: Path) -> bool:
 def _git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
     _require_git()
     result = subprocess.run(
-        ["git", "-C", str(repo), *args],
+        [
+            "git",
+            # A cloned store repo is not fully trusted: never let its
+            # config point hooks or fsmonitor at tracked files, and
+            # never allow the ext:: transport (arbitrary command).
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.hooksPath=.git/agent-memory-no-hooks",
+            "-c",
+            "protocol.ext.allow=never",
+            "-C",
+            str(repo),
+            *args,
+        ],
         capture_output=True,
         text=True,
         check=False,
@@ -163,6 +177,8 @@ def init_git(
         _git(repo, "init")
     _ensure_identity(repo)
     if remote:
+        if remote.startswith("-") or remote.lower().startswith("ext::"):
+            raise GitError("remote URL must not start with '-' or use the ext:: transport")
         if _has_remote(repo):
             _git(repo, "remote", "set-url", "origin", remote)
         else:

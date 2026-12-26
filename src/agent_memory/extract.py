@@ -36,12 +36,14 @@ import os
 import re
 import urllib.error
 import urllib.request
+from urllib.parse import urlparse
 
 DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
 DEFAULT_OLLAMA_MODEL = "llama3.2"
 URL_ENV = "AGENT_MEMORY_OLLAMA_URL"
 MODEL_ENV = "AGENT_MEMORY_OLLAMA_MODEL"
 MAX_FACTS = 20
+MAX_RESPONSE_BYTES = 1_000_000
 
 _PROMPT = """Extract durable facts from the conversation below.
 Return ONLY JSON in this shape:
@@ -119,6 +121,17 @@ def ollama_facts(
 ) -> list:
     """Extract facts with a local Ollama model. Raises ExtractionUnavailable."""
     base = (url or ollama_url()).rstrip("/")
+    parsed = urlparse(base)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ExtractionUnavailable(
+            "Ollama URL must be an http:// or https:// URL with a host; "
+            f"got {base!r}. Set AGENT_MEMORY_OLLAMA_URL or use --rules."
+        )
+    if parsed.username or parsed.password:
+        raise ExtractionUnavailable(
+            "Ollama URL must not contain credentials; "
+            "remove them from AGENT_MEMORY_OLLAMA_URL or use --rules."
+        )
     name = model or ollama_model()
     payload = json.dumps(
         {
@@ -136,7 +149,13 @@ def ollama_facts(
     )
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
-            data = json.loads(response.read().decode("utf-8"))
+            try:
+                raw = response.read(MAX_RESPONSE_BYTES + 1)
+            except TypeError:  # minimal file-like objects in tests
+                raw = response.read()
+            if len(raw) > MAX_RESPONSE_BYTES:
+                raise ExtractionUnavailable("Ollama response was too large")
+            data = json.loads(raw.decode("utf-8"))
     except (OSError, ValueError) as exc:
         raise ExtractionUnavailable(
             f"Ollama extraction unavailable at {base} (model {name!r}): {exc}. "
