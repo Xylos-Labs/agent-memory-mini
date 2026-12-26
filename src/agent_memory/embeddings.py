@@ -75,9 +75,20 @@ def model_name() -> str:
     return os.environ.get(MODEL_ENV, "").strip() or DEFAULT_MODEL
 
 
+_available_cache: dict = {}
+
+
 def available() -> bool:
-    """True when the optional fastembed dependency is installed."""
-    return importlib.util.find_spec("fastembed") is not None
+    """True when the optional fastembed dependency is installed.
+
+    Cached after the first check: `find_spec` walks the import path
+    and hybrid recall asks on every query. Installing the extra
+    mid-process therefore needs a restart to be noticed, which the
+    CLI and MCP server get for free.
+    """
+    if "fastembed" not in _available_cache:
+        _available_cache["fastembed"] = importlib.util.find_spec("fastembed") is not None
+    return _available_cache["fastembed"]
 
 
 def _default_embedder():
@@ -97,7 +108,17 @@ def _default_embedder():
     def embed(texts: list) -> list:
         # Keep the model's own float32 rows; converting every value to
         # a Python float here was pure overhead on the query path.
-        return [array("f", vector) for vector in model.embed(texts)]
+        # Copy the raw float32 bytes when the row offers them instead
+        # of iterating numpy scalars one by one.
+        rows = []
+        for vector in model.embed(texts):
+            if str(getattr(vector, "dtype", "")) == "float32":
+                row = array("f")
+                row.frombytes(vector.tobytes())
+                rows.append(row)
+            else:
+                rows.append(array("f", vector))
+        return rows
 
     embed.model_name = name  # type: ignore[attr-defined]
     return embed
@@ -310,7 +331,7 @@ def _save_cache(store_path, cache: dict) -> None:
         _cache.clear()
 
 
-def _scores_numpy(cache: dict, rows: list, query: array) -> list | None:
+def _scores_numpy(cache: dict, rows: list, query: array, sequential: bool = False) -> list | None:
     """Matrix-vector scores when numpy is already imported, else None.
 
     fastembed imports numpy itself, so the real embedding path gets
@@ -323,11 +344,11 @@ def _scores_numpy(cache: dict, rows: list, query: array) -> list | None:
     try:
         matrix = numpy.frombuffer(cache["vectors"], dtype=numpy.float32).reshape(-1, cache["dim"])
         query_vec = numpy.frombuffer(query, dtype=numpy.float32)
-        if rows == list(range(len(rows))) and len(rows) == matrix.shape[0]:
+        if sequential and len(rows) == matrix.shape[0]:
             scores = matrix @ query_vec
         else:
             scores = matrix[rows] @ query_vec
-        return [max(0.0, float(score)) for score in scores.tolist()]
+        return numpy.maximum(scores, 0.0).tolist()
     except Exception:
         return None
 
@@ -442,11 +463,23 @@ def embedding_scores(records: list, query: str, embedder=None, store_path=None) 
         # Rewrite the legacy JSON sidecar in binary form once.
         cache = dict(cache, migrate=False, fingerprint=fingerprint)
         _save_cache(store_path, cache)
-    if all(isinstance(row, int) for row in rows):
+    sequential = True
+    all_rows_int = True
+    for pos, row in enumerate(rows):
+        if not isinstance(row, int):
+            all_rows_int = False
+            break
+        if row != pos:
+            sequential = False
+    if all_rows_int:
+        # Rows are sequential when the cache was built in record
+        # order and nothing was edited or deleted since; checking
+        # that here avoids building list(range(n)) per query inside
+        # the numpy scorer just to compare against it.
         approx = _scores_vector_index(cache, rows, records, query_vector)
         if approx is not None:
             return approx
-        fast = _scores_numpy(cache, rows, query_vector)
+        fast = _scores_numpy(cache, rows, query_vector, sequential)
         if fast is not None:
             return fast
     vectors = cache["vectors"]
