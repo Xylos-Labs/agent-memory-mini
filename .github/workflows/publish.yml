@@ -8,6 +8,7 @@ on:
 permissions:
   contents: read
   id-token: write
+  attestations: write
 
 jobs:
   publish:
@@ -24,5 +25,9 @@ jobs:
         run: pip install "build>=1.2,<2"
       - name: Build
         run: python -m build
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: "dist/*"
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
