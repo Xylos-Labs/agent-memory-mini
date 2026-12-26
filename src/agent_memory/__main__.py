@@ -1881,6 +1881,20 @@ def _txt_import_rows(contents: str):
         yield start + 1, record, _import_line_error(record)
 
 
+def _json_import_rows(contents: str):
+    """Validate the entire export before the first append."""
+    records = json.loads(contents)
+    if not isinstance(records, list):
+        raise ValueError("expected a JSON array of notes")
+    rows = []
+    for number, record in enumerate(records, 1):
+        reason = _import_line_error(record)
+        if reason is not None:
+            raise ValueError(f"item {number}: {reason}")
+        rows.append((number, record, None))
+    return rows
+
+
 def _jsonl_import_rows(contents: str):
     for number, line in enumerate(contents.splitlines(), start=1):
         if not line.strip():
@@ -1936,7 +1950,7 @@ def _csv_records(reader, columns, *, notion: bool = False):
 
 
 def cmd_import(args) -> int:
-    """Import CSV, JSONL, Markdown or plain text notes, or preview counts."""
+    """Import CSV, JSON, JSONL, Markdown or plain text notes, or preview counts."""
     dry_run = bool(getattr(args, "dry_run", False))
     store_path = _store_path(args)
     input_path = Path(args.file)
@@ -1959,6 +1973,8 @@ def cmd_import(args) -> int:
             rows = _csv_import_rows(
                 input_path.read_bytes().decode("utf-8-sig"), notion=fmt == "notion-csv"
             )
+        elif fmt == "json":
+            rows = _json_import_rows(input_path.read_text(encoding="utf-8-sig"))
         elif fmt == "markdown":
             rows = _markdown_import_rows(input_path.read_text(encoding="utf-8"))
         elif fmt == "txt":
@@ -4274,15 +4290,15 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser(
         "import",
         aliases=["upload"],
-        help="Import notes from JSONL, CSV, Markdown or plain text (alias: upload).",
+        help="Import notes from JSONL, JSON, CSV, Markdown or plain text (alias: upload).",
     )
-    p.add_argument("file", help="Path to a .csv, .md export, JSONL or plain text file.")
+    p.add_argument("file", help="Path to a CSV, Markdown, JSONL, JSON or plain text file.")
     p.add_argument(
         "--format",
-        choices=("csv", "notion-csv", "jsonl", "markdown", "txt"),
+        choices=("csv", "notion-csv", "jsonl", "json", "markdown", "txt"),
         default=None,
-        help="Input format; inferred from the file suffix when omitted "
-        "(txt requires --format txt).",
+        help="Use --format json for an array of notes or --format txt for plain text. "
+        "By default .csv is CSV, .md and .markdown are Markdown, and other files are JSONL.",
     )
     p.add_argument(
         "--dry-run",
