@@ -1,0 +1,97 @@
+{
+  "connectors": [
+    {
+      "description": "The bank deployment feeds selected SIEM alerts in as incidents.",
+      "direction": "in",
+      "kind": "siem",
+      "name": "siem-export"
+    },
+    {
+      "description": "The bank deployment may request step-up MFA from its own identity system; the SDK does not call it.",
+      "direction": "out",
+      "kind": "identity",
+      "name": "identity-step-up"
+    }
+  ],
+  "description": "Example bank pack manifest: SOC incident memory and login-risk decision notes. Synthetic example only, not a bank product.",
+  "hard_limits": [
+    "Example manifest only: no compliance, safety or production claim is made.",
+    "Support tool only: a human analyst decides; the pack never blocks a login on its own.",
+    "Never store passwords, OTPs, card numbers or customer credentials in a record."
+  ],
+  "name": "bank-example",
+  "policies": [
+    {
+      "description": "Keep incident evidence for audit inside the bank network; analysts decide.",
+      "forbidden_fields": [
+        "password",
+        "passwd",
+        "secret",
+        "token",
+        "api_key",
+        "private_key",
+        "access_key",
+        "otp",
+        "pin",
+        "card_number"
+      ],
+      "name": "evidence",
+      "require_human_decision": true,
+      "retention_days": 365
+    }
+  ],
+  "requires_core": ">=0.14",
+  "schemas": [
+    {
+      "description": "One SOC incident with severity and status.",
+      "name": "incident",
+      "optional_fields": [
+        "source",
+        "channel"
+      ],
+      "policy": "evidence",
+      "required_fields": [
+        "severity",
+        "status"
+      ],
+      "tags": [
+        "incident"
+      ],
+      "template": "incident"
+    },
+    {
+      "description": "One human-reviewed login risk decision, without credentials.",
+      "name": "login-risk-decision",
+      "optional_fields": [
+        "channel",
+        "reason_code"
+      ],
+      "policy": "evidence",
+      "required_fields": [
+        "risk_band",
+        "decision"
+      ],
+      "tags": [
+        "login-risk"
+      ],
+      "template": null
+    }
+  ],
+  "sdk_version": 1,
+  "sector": "bank",
+  "tags": [
+    "bank",
+    "example"
+  ],
+  "templates": [
+    {
+      "body": "Incident: {text}\nImpact:\nEvidence:\nDecision:\nNext:",
+      "description": "One security incident and its current state.",
+      "name": "incident",
+      "tags": [
+        "incident"
+      ]
+    }
+  ],
+  "version": "0.1.0"
+}

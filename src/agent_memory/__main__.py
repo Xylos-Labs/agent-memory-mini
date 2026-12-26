@@ -78,6 +78,7 @@ from . import graph as graph_mod
 from . import handoff as handoff_mod
 from . import hooks as hooks_mod
 from . import mcp as mcp_mod
+from . import packs as packs_mod
 from . import resolve as resolve_mod
 from . import retention as retention_mod
 from . import search as search_mod
@@ -839,6 +840,52 @@ def cmd_init(args) -> int:
     if getattr(args, "hooks", False):
         code = _run_hooks_install(args, store_path) or code
     return code
+
+
+WELCOME_NOTE = (
+    "Welcome to agent-memory-mini. Save a note with: "
+    'agent-memory save "supervisor said change the model" - '
+    'then ask for it later with: agent-memory ask "what did the supervisor say"'
+)
+
+
+def cmd_start(args) -> int:
+    """One-command setup: store, MCP clients, hooks and a welcome note.
+
+    The friendly front door for new users and students. It does what
+    `init --setup --hooks` does, then saves one welcome note into an
+    empty store so `ask` has something to find straight away. Safe to
+    run again: existing configs are left unchanged, hooks are merged,
+    and the welcome note is only added when the store has no notes.
+    Nothing is cleared, encrypted or sent anywhere.
+    """
+    store_path = _store_path(args)
+    if args.dry_run:
+        print(f"Store would be created at {store_path} (dry run)")
+    else:
+        store_mod.initialize(store_path)
+        print(f"Store ready at {store_path}")
+    code = _run_client_setup(args, store_path)
+    code = _run_hooks_install(args, store_path) or code
+    if code:
+        return code
+    if args.dry_run:
+        print("Welcome note would be saved into an empty store (dry run)")
+    elif args.no_note:
+        print("Welcome note skipped (--no-note).")
+    elif store_mod.is_encrypted(store_path):
+        print("Welcome note skipped: the store is encrypted.")
+    elif store_mod.load_all(store_path):
+        print("Welcome note skipped: the store already has notes.")
+    else:
+        record = store_mod.append(
+            store_path, WELCOME_NOTE, tags=["welcome", "getting-started"], session="default"
+        )
+        print(f"Welcome note saved ({record['id']}). Try:")
+        print('  agent-memory ask "what did the supervisor say"')
+    print("You are ready. Save your first note:")
+    print('  agent-memory save "supervisor said change the model"')
+    return 0
 
 
 def cmd_encrypt(args) -> int:
@@ -2112,11 +2159,20 @@ SUPPORTED_SHELLS = (*FISH_SHELLS, "powershell")
 
 
 def _iter_subcommands(parser):
-    """Yield (name, subparser, help) for every subcommand, in definition order."""
+    """Yield (name, subparser, help) for every subcommand, in definition order.
+
+    Aliases (save for remember, ask for recall, find for search and
+    the other plain-language names) are yielded right after
+    their canonical command so shell completion offers them too.
+    """
     for action in parser._actions:
         if isinstance(action, argparse._SubParsersAction):
             for sub_action in action._get_subactions():
-                yield sub_action.dest, action.choices[sub_action.dest], sub_action.help
+                subparser = action.choices[sub_action.dest]
+                yield sub_action.dest, subparser, sub_action.help
+                for alias, choice in action.choices.items():
+                    if choice is subparser and alias != sub_action.dest:
+                        yield alias, subparser, sub_action.help
 
 
 def _subcommand_options(subparser):
@@ -3011,7 +3067,7 @@ def _print_store_size(path: Path) -> int:
     try:
         size = path.stat().st_size
     except FileNotFoundError:
-        print(f"Store size: {path} — missing")
+        print(f"Store size: {path} - missing")
         return 0
     except OSError as exc:
         print(f"error: cannot measure store {path}: {exc}", file=sys.stderr)
@@ -3028,7 +3084,7 @@ def _print_store_size(path: Path) -> int:
                 break
             value /= 1024
         display = f"{value:.1f} {unit}"
-    print(f"Store size: {path} — {display}")
+    print(f"Store size: {path} - {display}")
     return 0
 
 
@@ -3445,6 +3501,49 @@ def cmd_hooks_install(args) -> int:
     return 0
 
 
+def cmd_packs(args) -> int:
+    """List, show or validate sector pack manifests (Pack SDK)."""
+    registry = packs_mod.builtin_registry()
+    if args.packs_command == "list":
+        if args.json:
+            _print_json([pack.to_dict() for pack in registry.list()])
+        else:
+            for pack in registry.list():
+                print(f"{pack.name} {pack.version} ({pack.sector}) - {pack.description}")
+        return 0
+    if args.packs_command == "show":
+        try:
+            pack = registry.get(args.name)
+        except packs_mod.PackValidationError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        if args.json:
+            _print_json(pack.to_dict())
+        else:
+            print(f"{pack.name} {pack.version} ({pack.sector})")
+            print(pack.description)
+            print(f"Requires core: {pack.requires_core}")
+            print("Templates: " + (", ".join(t.name for t in pack.templates) or "none"))
+            print("Schemas: " + (", ".join(s.name for s in pack.schemas) or "none"))
+            print("Policies: " + (", ".join(p.name for p in pack.policies) or "none"))
+            print("Connectors: " + (", ".join(c.name for c in pack.connectors) or "none"))
+            print("Hard limits:")
+            for limit in pack.hard_limits:
+                print(f"- {limit}")
+        return 0
+    # validate
+    try:
+        pack = packs_mod.load_pack_file(args.path)
+    except (OSError, packs_mod.PackValidationError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        _print_json({"valid": True, "name": pack.name, "version": pack.version})
+    else:
+        print(f"{pack.name} {pack.version} ({pack.sector}) is valid")
+    return 0
+
+
 def cmd_completion(args) -> int:
     try:
         script = generate_completion(build_parser(), args.shell)
@@ -3465,6 +3564,43 @@ def build_parser() -> argparse.ArgumentParser:
         "--store", default=None, help="Path to the JSONL store (default .agent-memory/memory.jsonl)"
     )
     sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser(
+        "start",
+        help="One-command setup: store, MCP clients, hooks and a welcome note.",
+    )
+    p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print the setup plan and write nothing.",
+    )
+    p.add_argument(
+        "--no-note",
+        action="store_true",
+        help="Do not save the welcome note into an empty store.",
+    )
+    p.add_argument(
+        "--clients",
+        default=None,
+        help="Comma list of MCP clients to configure even if not "
+        "detected (claude,cursor,vscode,codex).",
+    )
+    p.add_argument(
+        "--project",
+        default=None,
+        help="Project directory for project configs and hooks. Default: cwd.",
+    )
+    p.add_argument(
+        "--home",
+        default=None,
+        help="Home directory to look in for client configs (default: your home).",
+    )
+    p.add_argument(
+        "--stop",
+        action="store_true",
+        help="Also auto-capture on every Claude Code Stop (each turn; duplicates are skipped).",
+    )
+    p.set_defaults(func=cmd_start)
 
     p = sub.add_parser("init", help="Create the memory store.")
     p.add_argument(
@@ -3561,7 +3697,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.set_defaults(func=cmd_sync)
 
-    p = sub.add_parser("remember", help="Save a note.")
+    p = sub.add_parser("remember", aliases=["save"], help="Save a note (alias: save).")
     p.add_argument("text", nargs="?", default=None)
     p.add_argument(
         "--tags",
@@ -3785,7 +3921,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true", help="Print the JSON result on one line.")
     p.set_defaults(func=cmd_similar)
 
-    p = sub.add_parser("recall", help="Search notes by keyword, fuzzy match, regex.")
+    p = sub.add_parser(
+        "recall", aliases=["ask"], help="Search notes by keyword, fuzzy match, regex (alias: ask)."
+    )
     p.add_argument("query")
     mode = p.add_mutually_exclusive_group()
     mode.add_argument(
@@ -3884,7 +4022,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true", help="Print the JSON result on one line.")
     p.set_defaults(func=cmd_graph)
 
-    p = sub.add_parser("search", help="Search note text, best match first.")
+    p = sub.add_parser(
+        "search", aliases=["find"], help="Search note text, best match first (alias: find)."
+    )
     p.add_argument("query", help="Words to search for in note text, ignoring case.")
     p.add_argument("--limit", type=int, default=10, help="Maximum notes to return (default: 10).")
     p.add_argument(
@@ -3914,7 +4054,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true", help="Print the JSON result on one line.")
     p.set_defaults(func=cmd_search)
 
-    p = sub.add_parser("list", help="List newest notes.")
+    p = sub.add_parser("list", aliases=["all"], help="List newest notes (alias: all).")
     p.add_argument("--limit", type=int, default=10)
     p.add_argument(
         "--offset",
@@ -3953,7 +4093,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true", help="Print the JSON result on one line.")
     p.set_defaults(func=cmd_list)
 
-    p = sub.add_parser("summary", help="Counts by tag and session.")
+    p = sub.add_parser("summary", aliases=["tell"], help="Counts by tag and session (alias: tell).")
     p.add_argument("--days", type=int, default=7)
     p.add_argument(
         "--session",
@@ -3992,7 +4132,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.set_defaults(func=cmd_summary)
 
-    p = sub.add_parser("count", help="Print the number of notes as JSON.")
+    p = sub.add_parser(
+        "count", aliases=["how-many"], help="Print the number of notes as JSON (alias: how-many)."
+    )
     p.add_argument(
         "--session",
         default=None,
@@ -4002,7 +4144,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--days", type=int, help="Only count notes from the last N days.")
     p.set_defaults(func=cmd_count)
 
-    p = sub.add_parser("stats", help="Show store insights: totals, sessions, tags and size.")
+    p = sub.add_parser(
+        "stats",
+        aliases=["overview"],
+        help="Show store insights: totals, sessions, tags and size (alias: overview).",
+    )
     p.add_argument(
         "--days",
         type=int,
@@ -4025,7 +4171,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.set_defaults(func=cmd_stats)
 
-    p = sub.add_parser("sessions", help="List sessions and their note counts.")
+    p = sub.add_parser(
+        "sessions", aliases=["groups"], help="List sessions and their note counts (alias: groups)."
+    )
     p.add_argument("--json", action="store_true", help="Print the session counts on one JSON line.")
     p.add_argument(
         "--sort",
@@ -4066,7 +4214,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sp.set_defaults(func=cmd_sessions_rename)
 
-    p = sub.add_parser("tags", help="List tags and their note counts, or rename a tag.")
+    p = sub.add_parser(
+        "tags",
+        aliases=["labels"],
+        help="List tags and their note counts, or rename a tag (alias: labels).",
+    )
     p.add_argument(
         "--session",
         default=None,
@@ -4102,6 +4254,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser(
         "export",
+        aliases=["download"],
         help="Export notes as CSV, JSONL, JSON, Markdown, HTML, plain text, an Obsidian vault "
         "directory or a handoff brief.",
     )
@@ -4130,7 +4283,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--before", default=None, help="Only export notes on or before YYYY-MM-DD.")
     p.set_defaults(func=cmd_export)
 
-    p = sub.add_parser("import", help="Import notes from JSONL, CSV, Markdown or plain text.")
+    p = sub.add_parser(
+        "import",
+        aliases=["upload"],
+        help="Import notes from JSONL, CSV, Markdown or plain text (alias: upload).",
+    )
     p.add_argument("file", help="Path to a .csv, .md export, JSONL or plain text file.")
     p.add_argument(
         "--format",
@@ -4146,7 +4303,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.set_defaults(func=cmd_import)
 
-    p = sub.add_parser("show", help="Print one note.")
+    p = sub.add_parser("show", aliases=["open"], help="Print one note (alias: open).")
     p.add_argument("record_id", help="Note ID or unique ID prefix.")
     p.add_argument(
         "--format",
@@ -4156,7 +4313,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.set_defaults(func=cmd_show)
 
-    p = sub.add_parser("edit", help="Update a note by id.")
+    p = sub.add_parser("edit", aliases=["change"], help="Update a note by id (alias: change).")
     p.add_argument("record_id", help="Note ID or unique ID prefix.")
     changes = p.add_mutually_exclusive_group()
     changes.add_argument("--text", help="Replace note text.")
@@ -4174,7 +4331,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser(
         "forget",
-        help="Delete a note by id or bulk-delete with --before, --session or --tag.",
+        aliases=["delete"],
+        help="Delete a note by id or bulk-delete with --before, --session or --tag "
+        "(alias: delete).",
     )
     p.add_argument("record_id", nargs="?", default=None)
     p.add_argument(
@@ -4444,7 +4603,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.set_defaults(func=cmd_tui)
 
-    p = sub.add_parser("backup", help="Copy the store file to a backup, or list backups.")
+    p = sub.add_parser(
+        "backup",
+        aliases=["copy"],
+        help="Copy the store file to a backup, or list backups (alias: copy).",
+    )
     p.add_argument(
         "--list",
         action="store_true",
@@ -4473,7 +4636,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--yes", action="store_true", help="Confirm bulk deletion without prompting.")
     p.set_defaults(func=cmd_backups)
 
-    p = sub.add_parser("restore", help="Restore the store from a backup file.")
+    p = sub.add_parser(
+        "restore",
+        aliases=["bring-back"],
+        help="Restore the store from a backup file (alias: bring-back).",
+    )
     p.add_argument("file", help="Path to the backup file to restore.")
     p.add_argument(
         "--yes",
@@ -4482,7 +4649,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.set_defaults(func=cmd_restore)
 
-    p = sub.add_parser("doctor", help="Validate the JSONL store line by line.")
+    p = sub.add_parser(
+        "doctor", aliases=["check"], help="Validate the JSONL store line by line (alias: check)."
+    )
     mode = p.add_mutually_exclusive_group()
     mode.add_argument(
         "--fix",
@@ -4501,6 +4670,20 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--json", action="store_true", help="Print findings as JSON.")
     p.set_defaults(func=cmd_scan_secrets)
+
+    p = sub.add_parser("packs", help="List, show or validate sector packs (Pack SDK).")
+    pack_sub = p.add_subparsers(dest="packs_command", required=True)
+    pp = pack_sub.add_parser("list", help="List the built-in reference packs.")
+    pp.add_argument("--json", action="store_true", help="Print manifests as JSON.")
+    pp.set_defaults(func=cmd_packs)
+    pp = pack_sub.add_parser("show", help="Show one built-in reference pack.")
+    pp.add_argument("name", help="Pack name, for example soc.")
+    pp.add_argument("--json", action="store_true", help="Print the manifest as JSON.")
+    pp.set_defaults(func=cmd_packs)
+    pp = pack_sub.add_parser("validate", help="Validate a pack manifest JSON file.")
+    pp.add_argument("path", help="Path to the pack manifest JSON file.")
+    pp.add_argument("--json", action="store_true", help="Print the result as JSON.")
+    pp.set_defaults(func=cmd_packs)
 
     p = sub.add_parser("completion", help="Print a shell completion script.")
     p.add_argument("shell", help=f"Target shell ({', '.join(SUPPORTED_SHELLS)}).")

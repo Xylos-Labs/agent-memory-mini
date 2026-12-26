@@ -6,6 +6,81 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- One-command setup: `agent-memory start` creates the store,
+  detects and configures MCP clients (Claude Code, Cursor, VS Code,
+  Codex), installs the auto-capture hooks, and saves one welcome
+  note into an empty store so `agent-memory ask` works straight
+  away - the same work as `init --setup --hooks`, in one easy word
+  for students and new users. Safe to run again: existing configs
+  and notes are left unchanged and the welcome note is never added
+  twice. `--dry-run` prints the plan and writes nothing, `--no-note`
+  skips the welcome note, and `--clients`, `--project`, `--home`
+  and `--stop` pass through to the setup and hooks steps. Created
+  by Umesh Tharuka Malaviarachchi at Histic and Xylos Labs.
+- Plain-language CLI aliases for the everyday commands, with exactly
+  the same options and store: `save` for `remember`, `ask` for
+  `recall`, `delete` for `forget`, `all` for `list`, `find` for
+  `search`, `tell` for `summary`, `download` for `export`, `upload`
+  for `import`, `how-many` for `count`, `overview` for `stats`,
+  `check` for `doctor`, `change` for `edit`, `open` for `show`,
+  `labels` for `tags`, `groups` for `sessions`, `copy` for `backup`
+  and `bring-back` for `restore`. Both names stay available - the
+  easy forms are simpler for students and new users, the original
+  names stay for scripts and existing habits. Help and shell
+  completion (bash, zsh, fish, powershell) list both. Created by
+  Umesh Tharuka Malaviarachchi at Histic and Xylos Labs.
+
+## [0.15.0] - 2026-12-26
+
+### Added
+
+- Pilot pack guide (`docs/PILOT-PACK.md`,
+  `examples/packs/pilot_metrics.py`,
+  `examples/packs/pilot_checklist.example.json`): shadow mode first
+  for sector pack pilots - the pack records would-have actions while
+  humans keep deciding - with a 22-item checklist across discovery,
+  data and security, shadow run, review and go or no-go, a metrics
+  script computing flag rate, precision, recall, false positive and
+  false negative rates, label coverage and latency percentiles from
+  human-labelled events (unknown labels never enter the confusion
+  matrix), example thresholds to agree before a pilot, a weekly
+  review cadence and the gate for leaving shadow mode. Synthetic
+  data by default, no network, no API key, nothing enforced and no
+  compliance or production claim. Created by Umesh Tharuka
+  Malaviarachchi at Histic and Xylos Labs.
+- Sector pack demo (`examples/packs/demo_packs.py`,
+  `docs/DEMO-PACKS.md`): a runnable bank, SOC and coding demo on
+  synthetic data only. The bank pack loads from the example JSON
+  manifest, SOC and coding use the built-in reference packs, all
+  three seed schema-checked records into one store (temporary by
+  default, `--store` to keep them), answer one recall question per
+  sector, and a guardrail probe shows a `password` field being
+  refused before save. `--sector` and `--json` options included.
+  No network, no API key, no real customer or incident data, and no
+  compliance or production claim. Created by Umesh Tharuka
+  Malaviarachchi at Histic and Xylos Labs.
+- Pack SDK (`agent_memory.packs`, `docs/PACK-SDK.md`): sector packs as
+  versioned, validated manifests on the open-source core - templates,
+  record schemas with required and optional fields, policies with
+  retention and human-decision flags, hard limits and declarative
+  connector specs, a pack registry, JSON manifest load and strict
+  validation, and explicit entry-point discovery
+  (`agent_memory.packs`) for trusted pack packages. Applying a pack to
+  a `Memory` handle schema-checks records, refuses credential-shaped
+  fields, and tags and session-scopes them through the normal core
+  write path, so redaction and encryption behave as for plain notes.
+  Reference packs for coding, SOC and university ship built in, with
+  `agent-memory packs list`, `packs show NAME` and
+  `packs validate PATH` on the CLI (each with `--json`), a custom-pack
+  example and a synthetic bank example manifest in `examples/packs/`.
+  The SDK runs no connectors, makes no network calls and claims no
+  sector compliance; plain notes and existing behaviour are unchanged.
+  Created by Umesh Tharuka Malaviarachchi at Histic and Xylos Labs.
+
+## [0.14.0] - 2026-12-26
+
 ### Security
 
 - Supply-chain pinning and posture reporting: every GitHub Action in every workflow is pinned to a full commit SHA with a version comment (Dependabot proposes bumps), a weekly OpenSSF Scorecard workflow publishes SARIF to the Security tab and the public Scorecard API, and `docs/SECURITY-SETTINGS.md` is the maintainer checklist for the protections that live in GitHub settings rather than files (branch protection, secret scanning with push protection, Dependabot security updates, private vulnerability reporting, signed-commit trade-offs).

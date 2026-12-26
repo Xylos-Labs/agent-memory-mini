@@ -21,7 +21,21 @@ ahead of Mem0 (0.7331), Zep Graphiti and Letta (0.6621) in the same
 [Benchmarks](#benchmarks). Reproduce it in one line:
 `git clone https://github.com/Xylos-Labs/agent-memory-benchmark && cd agent-memory-benchmark && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt && .venv/bin/python benchmark.py`
 
-Zero-friction start: `pip install agent-memory-mini && agent-memory init --setup --hooks`
+Zero-friction start: `pip install agent-memory-mini && agent-memory start`
+
+One command does the whole setup: it creates the memory store,
+detects and configures your MCP clients (Claude Code, Cursor,
+VS Code, Codex), installs the auto-capture hooks, and saves one
+welcome note into an empty store so `agent-memory ask` works
+straight away. Safe to run again - existing configs and notes are
+left as they are. `agent-memory start --dry-run` prints the plan
+and writes nothing, `--no-note` skips the welcome note. Then save
+your first note in plain words:
+
+```bash
+agent-memory save "supervisor said change the model"
+agent-memory ask "what did the supervisor say"
+```
 
 ## Quick start
 
@@ -113,6 +127,29 @@ python -m agent_memory doctor --fix
 
 # Save a note
 python -m agent_memory remember "fixed login bug" --tags bug,auth
+
+# Plain-language aliases, same commands and options:
+# save is remember, ask is recall
+agent-memory save "supervisor said change the model"
+agent-memory ask "what did the supervisor say"
+
+# Every everyday command has an easy name too, and both names work:
+#
+# | Original   | Easy       | Original  | Easy       |
+# | ---------- | ---------- | --------- | ---------- |
+# | remember   | save       | export    | download   |
+# | recall     | ask        | import    | upload     |
+# | forget     | delete     | count     | how-many   |
+# | list       | all        | stats     | overview   |
+# | search     | find       | doctor    | check      |
+# | summary    | tell       | edit      | change     |
+# | show       | open       | tags      | labels     |
+# | sessions   | groups     | backup    | copy       |
+# | restore    | bring-back |           |            |
+#
+# list is "all" and stats is "overview" because show and count are
+# already commands of their own. Use whichever name you like - the
+# options and the store are exactly the same either way.
 
 # Secrets are redacted before save: api_key = ..., bearer tokens, URL
 # credentials, known token shapes and high-entropy values are stored as
@@ -571,6 +608,40 @@ config file, then `.agent-memory/memory.jsonl`). Methods: `remember`
 `list`, `count`, `graph` and `resolve` for point-in-time decisions. Notes
 written through the API are visible to the CLI and the MCP server, and
 the other way round. No extra dependencies.
+
+## Pack SDK - sector packs
+
+One core, sector packs as data. A pack manifest describes templates,
+record schemas, policies, hard limits and expected connectors, so the
+same local-first engine can serve coding, SOC, university, bank,
+hospital, government and law deployments without forking the core:
+
+```python
+from agent_memory import Memory, apply_pack, builtin_registry
+
+soc = apply_pack(Memory(), builtin_registry().get("soc"))
+soc.remember("incident", "Credential stuffing wave against the portal",
+             fields={"severity": "high", "status": "investigating"})
+hits = soc.recall("credential stuffing", schema_name="incident")
+```
+
+```bash
+agent-memory packs list
+agent-memory packs show soc
+agent-memory packs validate examples/packs/bank_pack.example.json
+python examples/packs/demo_packs.py
+python examples/packs/pilot_metrics.py
+```
+
+Reference packs for coding, SOC and university ship with the SDK.
+Records are schema-checked, credential-shaped fields are refused,
+and connectors are declarations a deployment wires up itself - the
+SDK makes no network calls and no compliance claim. Full guide:
+`docs/PACK-SDK.md`, runnable bank, SOC and coding demo on synthetic
+data in `docs/DEMO-PACKS.md`, and the shadow-mode pilot guide -
+checklist, metrics and go or no-go gate - in `docs/PILOT-PACK.md`.
+Examples in `examples/packs/`.
+Created by Umesh Tharuka Malaviarachchi at Histic and Xylos Labs.
 
 ## Local dashboard
 
