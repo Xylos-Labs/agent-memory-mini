@@ -6,6 +6,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Pack SDK (`agent_memory.packs`, `docs/PACK-SDK.md`): sector packs as
+  versioned, validated manifests on the open-source core - templates,
+  record schemas with required and optional fields, policies with
+  retention and human-decision flags, hard limits and declarative
+  connector specs, a pack registry, JSON manifest load and strict
+  validation, and explicit entry-point discovery
+  (`agent_memory.packs`) for trusted pack packages. Applying a pack to
+  a `Memory` handle schema-checks records, refuses credential-shaped
+  fields, and tags and session-scopes them through the normal core
+  write path, so redaction and encryption behave as for plain notes.
+  Reference packs for coding, SOC and university ship built in, with
+  `agent-memory packs list`, `packs show NAME` and
+  `packs validate PATH` on the CLI (each with `--json`), a custom-pack
+  example and a synthetic bank example manifest in `examples/packs/`.
+  The SDK runs no connectors, makes no network calls and claims no
+  sector compliance; plain notes and existing behaviour are unchanged.
+  Created by Umesh Tharuka Malaviarachchi at Histic and Xylos Labs.
+
 ## [0.14.0] - 2026-12-26
 
 ### Security

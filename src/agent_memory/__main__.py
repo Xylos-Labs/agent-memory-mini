@@ -78,6 +78,7 @@ from . import graph as graph_mod
 from . import handoff as handoff_mod
 from . import hooks as hooks_mod
 from . import mcp as mcp_mod
+from . import packs as packs_mod
 from . import resolve as resolve_mod
 from . import retention as retention_mod
 from . import search as search_mod
@@ -3433,6 +3434,49 @@ def cmd_hooks_install(args) -> int:
     return 0
 
 
+def cmd_packs(args) -> int:
+    """List, show or validate sector pack manifests (Pack SDK)."""
+    registry = packs_mod.builtin_registry()
+    if args.packs_command == "list":
+        if args.json:
+            _print_json([pack.to_dict() for pack in registry.list()])
+        else:
+            for pack in registry.list():
+                print(f"{pack.name} {pack.version} ({pack.sector}) - {pack.description}")
+        return 0
+    if args.packs_command == "show":
+        try:
+            pack = registry.get(args.name)
+        except packs_mod.PackValidationError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        if args.json:
+            _print_json(pack.to_dict())
+        else:
+            print(f"{pack.name} {pack.version} ({pack.sector})")
+            print(pack.description)
+            print(f"Requires core: {pack.requires_core}")
+            print("Templates: " + (", ".join(t.name for t in pack.templates) or "none"))
+            print("Schemas: " + (", ".join(s.name for s in pack.schemas) or "none"))
+            print("Policies: " + (", ".join(p.name for p in pack.policies) or "none"))
+            print("Connectors: " + (", ".join(c.name for c in pack.connectors) or "none"))
+            print("Hard limits:")
+            for limit in pack.hard_limits:
+                print(f"- {limit}")
+        return 0
+    # validate
+    try:
+        pack = packs_mod.load_pack_file(args.path)
+    except (OSError, packs_mod.PackValidationError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        _print_json({"valid": True, "name": pack.name, "version": pack.version})
+    else:
+        print(f"{pack.name} {pack.version} ({pack.sector}) is valid")
+    return 0
+
+
 def cmd_completion(args) -> int:
     try:
         script = generate_completion(build_parser(), args.shell)
@@ -4488,6 +4532,20 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--json", action="store_true", help="Print findings as JSON.")
     p.set_defaults(func=cmd_scan_secrets)
+
+    p = sub.add_parser("packs", help="List, show or validate sector packs (Pack SDK).")
+    pack_sub = p.add_subparsers(dest="packs_command", required=True)
+    pp = pack_sub.add_parser("list", help="List the built-in reference packs.")
+    pp.add_argument("--json", action="store_true", help="Print manifests as JSON.")
+    pp.set_defaults(func=cmd_packs)
+    pp = pack_sub.add_parser("show", help="Show one built-in reference pack.")
+    pp.add_argument("name", help="Pack name, for example soc.")
+    pp.add_argument("--json", action="store_true", help="Print the manifest as JSON.")
+    pp.set_defaults(func=cmd_packs)
+    pp = pack_sub.add_parser("validate", help="Validate a pack manifest JSON file.")
+    pp.add_argument("path", help="Path to the pack manifest JSON file.")
+    pp.add_argument("--json", action="store_true", help="Print the result as JSON.")
+    pp.set_defaults(func=cmd_packs)
 
     p = sub.add_parser("completion", help="Print a shell completion script.")
     p.add_argument("shell", help=f"Target shell ({', '.join(SUPPORTED_SHELLS)}).")
