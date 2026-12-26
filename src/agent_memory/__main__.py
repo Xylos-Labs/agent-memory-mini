@@ -1388,8 +1388,13 @@ def cmd_stats(args) -> int:
 
 
 def cmd_sessions(args) -> int:
+    if args.min_count is not None and not _validate_limit(args.min_count):
+        print("error: --min-count must be a positive integer", file=sys.stderr)
+        return 2
     records = store_mod.load_all(_store_path(args), passphrase=_passphrase_for(_store_path(args)))
     counts = summary_mod.count_sessions(records)
+    if args.min_count is not None:
+        counts = {name: count for name, count in counts.items() if count >= args.min_count}
     if args.sort == "count":
         counts = dict(sorted(counts.items(), key=lambda item: (-item[1], item[0])))
     elif args.sort == "name":
@@ -1406,6 +1411,9 @@ def cmd_sessions_prune(args) -> int:
     named in the config file, if any, is the current session and is
     never pruned.
     """
+    if args.min_count is not None:
+        print("error: --min-count cannot be used with sessions prune", file=sys.stderr)
+        return 2
     if getattr(args, "json", False):
         print("error: --json cannot be used with sessions prune", file=sys.stderr)
         return 2
@@ -1496,6 +1504,9 @@ def cmd_tags(args) -> int:
 
 def cmd_sessions_rename(args) -> int:
     """Rename a session on every note; mirrors tags rename."""
+    if args.min_count is not None:
+        print("error: --min-count cannot be used with sessions rename", file=sys.stderr)
+        return 2
     if getattr(args, "json", False):
         print("error: --json cannot be used with sessions rename", file=sys.stderr)
         return 2
@@ -4169,6 +4180,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Order sessions by count (highest first) or name.",
     )
+    p.add_argument("--min-count", type=int, help="Only list sessions with at least N notes.")
     p.set_defaults(func=cmd_sessions)
     sess = p.add_subparsers(dest="sessions_command")
     sp = sess.add_parser("prune", help="Delete empty or stale sessions.")

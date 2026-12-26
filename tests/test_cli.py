@@ -3084,17 +3084,38 @@ def test_cli_sessions_json_preserves_counts_and_sort_order(tmp_path):
     assert list(json.loads(by_name.stdout).items()) == [("alpha", 1), ("zeta", 2)]
 
 
+def test_cli_sessions_min_count_includes_boundary_and_preserves_sort(tmp_path):
+    _seed_prune_store(tmp_path)
+    result = _run(tmp_path, "sessions", "--min-count", "2", "--sort", "name", "--json")
+    assert result.returncode == 0, result.stderr
+    assert list(json.loads(result.stdout).items()) == [("mixed", 2), ("spike-auth", 2)]
+    empty = _run(tmp_path, "sessions", "--min-count", "3")
+    assert empty.returncode == 0, empty.stderr
+    assert json.loads(empty.stdout) == {}
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "many"])
+def test_cli_sessions_invalid_min_count(tmp_path, value):
+    result = _run(tmp_path, "sessions", "--min-count", value)
+    assert result.returncode == 2
+    assert "--min-count" in result.stderr
+
+
 def test_cli_sessions_json_empty_store(empty_store_dir):
     result = _run(empty_store_dir, "sessions", "--json")
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "{}"
 
 
-@pytest.mark.parametrize("command", [("prune", "--empty"), ("rename", "old", "new")])
-def test_cli_sessions_json_is_for_listing_only(tmp_path, command):
-    result = _run(tmp_path, "sessions", "--json", *command)
+@pytest.mark.parametrize("option", [("--json",), ("--min-count", "2")])
+@pytest.mark.parametrize("command", [("prune", "--empty"), ("rename", "auth", "new")])
+def test_cli_sessions_listing_options_rejected_by_subcommands(tmp_path, option, command):
+    store = _seed_prune_store(tmp_path)
+    before = store.read_bytes()
+    result = _run(tmp_path, "sessions", *option, *command)
     assert result.returncode == 2
-    assert "--json" in result.stderr
+    assert option[0] in result.stderr
+    assert store.read_bytes() == before
 
 
 def test_cli_sessions_sort_invalid_choice_fails(tmp_path):
