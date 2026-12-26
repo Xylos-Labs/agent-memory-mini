@@ -1,0 +1,5 @@
+# Supply-chain sensitive paths need maintainer review.
+.github/workflows/ @umeshtharukaofficial
+.github/dependabot.yml @umeshtharukaofficial
+pyproject.toml @umeshtharukaofficial
+SECURITY.md @umeshtharukaofficial
