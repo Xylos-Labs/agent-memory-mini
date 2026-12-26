@@ -230,6 +230,10 @@ python -m agent_memory extract "I live in Colombo. We decided to use PostgreSQL.
 # plain notes, no --policy-key needed. similar finds the active notes
 # a candidate fact overlaps, before you save it
 python -m agent_memory similar "User lives in Kandy with family"
+# similar checks all sessions by default.
+# --session filters matches before --limit. A replacement in another
+# session still hides the old note unless you pass --include-superseded.
+python -m agent_memory similar "User lives in Kandy with family" --session work --limit 3
 python -m agent_memory remember "User lives in Kandy" --supersedes a1b2c3d4
 python -m agent_memory remember "User lives in Kandy" --dedupe
 # --dedupe returns the existing note instead of saving an exact duplicate
@@ -567,7 +571,7 @@ print(hits[0]["text"])
 `Memory(store=path, session="default")` takes an explicit store path or
 falls back to the CLI rules (`AGENT_MEMORY_STORE`, current workspace,
 config file, then `.agent-memory/memory.jsonl`). Methods: `remember`
-(with tags, session and the decision fields), `recall`, `search`,
+(with tags, session and the decision fields), `recall`, `search`, `similar`,
 `list`, `count`, `graph` and `resolve` for point-in-time decisions. Notes
 written through the API are visible to the CLI and the MCP server, and
 the other way round. No extra dependencies.
@@ -875,6 +879,9 @@ Set the default store and session once, instead of repeating `--store` and `--se
 A global config file, `~/.config/agent-memory/config.json`, works the same way when there is no project-local one; the project-local file wins per key when both exist, so a local `session` can sit on top of a global `store`. Point at a different config file with `AGENT_MEMORY_CONFIG`. Either key may be left out, and a missing config file means the defaults are unchanged.
 
 Precedence for the store: `--store PATH` first, then `AGENT_MEMORY_STORE`, then the current workspace, then the config file, then the default path (`.agent-memory/memory.jsonl`). For the session, `--session` beats the config file, which beats the built-in default (`default` for `remember`, no filter for the commands that filter by session). A config file that is not valid JSON, or whose `store` or `session` is not a non-empty string, fails with a clear error and exit code 2.
+
+`similar` always checks all sessions unless you pass `--session NAME`
+explicitly. The equivalent Python call is `memory.similar(text, session="work")`.
 
 Inspect the effective settings and update the config file from the CLI:
 

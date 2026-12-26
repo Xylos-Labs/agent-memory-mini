@@ -20,6 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Recall speed, same rankings: hybrid recall no longer scores TF-IDF when an embedding ranking exists to fuse, the inverted index caches link neighbours, outdated ids, note epochs, BM25 length norms and prefix-expanded term frequencies on the loaded index object, prefix expansion no longer copies the vocabulary tail per query term, stemming and the embeddings availability check are cached, and embedding rows copy raw float32 bytes. On the LoCoMo retrieval benchmark (1,536 questions) the top-10 results are byte-identical before and after in BM25, semantic and hybrid modes (hybrid hit@10 stays 0.8066); the remaining hybrid latency is mostly the local embedding model itself.
 - `recall --offset N` skips the first N ranked matches before applying `--limit` for paging (#407).
 - `recall --min-score N` filters out weak matches before applying the result limit (#380).
+- `similar --session NAME` and `Memory.similar(..., session=...)` restrict matches to one session before applying the result limit (#402).
 - `search --offset N` skips the first N ranked matches after filters and before `--limit`, for paging (#406).
 - `show <id> --format markdown` prints one note with its full metadata (#379).
 - `tags --limit N` shows the first N tags after filtering by session and sorting (#378).
