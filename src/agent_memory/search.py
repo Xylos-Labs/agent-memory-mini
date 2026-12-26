@@ -56,6 +56,7 @@ It is still pure standard library: no embeddings, no model download.
 import math
 import re
 from datetime import datetime, timezone
+from functools import lru_cache
 
 _TOKEN = re.compile(r"[a-z0-9]+")
 
@@ -133,7 +134,9 @@ def _parse_record_time(record: dict) -> datetime | None:
     return None
 
 
-def recency_bonus(record: dict, now: datetime | None = None) -> float:
+def recency_bonus(
+    record: dict, now: datetime | None = None, now_epoch: float | None = None
+) -> float:
     """Recency bonus for one record: up to 2 points, halving every 30 days.
 
     A note dated in the future counts as new. A record without a usable
@@ -142,8 +145,16 @@ def recency_bonus(record: dict, now: datetime | None = None) -> float:
     epoch = _record_epoch(record)
     if epoch is None:
         return 0.0
-    now = now or datetime.now(timezone.utc)
-    age_days = max(0.0, (now.timestamp() - epoch) / 86400)
+    if now_epoch is None:
+        now_epoch = (now or datetime.now(timezone.utc)).timestamp()
+    return recency_bonus_epoch(epoch, now_epoch)
+
+
+def recency_bonus_epoch(epoch: float | None, now_epoch: float) -> float:
+    """Recency bonus from a pre-parsed epoch; see `recency_bonus`."""
+    if epoch is None:
+        return 0.0
+    age_days = max(0.0, (now_epoch - epoch) / 86400)
     return RECENCY_MAX_BONUS * 0.5 ** (age_days / RECENCY_HALF_LIFE_DAYS)
 
 
@@ -212,11 +223,39 @@ def bm25_scores(records: list, query_tokens: list) -> list:
     avg_len = sum(len(d) for d in docs) / len(docs)
     if avg_len == 0:
         return [0.0] * len(records)
-    frequencies = [[_term_frequency(t, d) for t in terms] for d in docs]
-    idf = []
-    for j in range(len(terms)):
-        df = sum(1 for row in frequencies if row[j] > 0)
-        idf.append(math.log(1 + (len(records) - df + 0.5) / (df + 0.5)))
+    # Count each note once, then answer every query term from its
+    # unique tokens: prefix terms sum the counts of matching tokens,
+    # which is the same frequency _term_frequency scans for, without
+    # rescanning every token of every note per query term.
+    frequencies = []
+    doc_freq = [0] * len(terms)
+    # Counting unique tokens per note wins on long notes with many
+    # query terms; on short notes the direct scan is cheaper than
+    # building a counter dict for every note. Both paths compute
+    # exactly the same frequencies.
+    use_counts = avg_len >= 40 and len(terms) >= 4
+    for doc in docs:
+        row = []
+        if use_counts:
+            counts: dict = {}
+            for token in doc:
+                counts[token] = counts.get(token, 0) + 1
+            for j, term in enumerate(terms):
+                if len(term) < 3:
+                    tf = counts.get(term, 0)
+                else:
+                    tf = sum(count for word, count in counts.items() if word.startswith(term))
+                row.append(tf)
+                if tf:
+                    doc_freq[j] += 1
+        else:
+            for j, term in enumerate(terms):
+                tf = _term_frequency(term, doc)
+                row.append(tf)
+                if tf:
+                    doc_freq[j] += 1
+        frequencies.append(row)
+    idf = [math.log(1 + (len(records) - df + 0.5) / (df + 0.5)) for df in doc_freq]
     scores = []
     for doc, row in zip(docs, frequencies):
         length_norm = 1 - BM25_B + BM25_B * len(doc) / avg_len
@@ -231,6 +270,7 @@ def bm25_scores(records: list, query_tokens: list) -> list:
 _STEM_SUFFIXES = ("ing", "edly", "ed", "ment", "ness", "ure", "ion", "es", "s")
 
 
+@lru_cache(maxsize=32768)
 def _stem(token: str) -> str:
     """Fold a token to a rough stem for semantic matching.
 
@@ -281,8 +321,14 @@ def tfidf_scores(records: list, query_tokens: list) -> list:
         for term in set(doc):
             doc_freq[term] = doc_freq.get(term, 0) + 1
 
+    idf_cache: dict = {}
+
     def idf(term: str) -> float:
-        return math.log(1 + len(records) / doc_freq.get(term, len(records)))
+        cached = idf_cache.get(term)
+        if cached is None:
+            cached = math.log(1 + len(records) / doc_freq.get(term, len(records)))
+            idf_cache[term] = cached
+        return cached
 
     def vector(terms: list) -> dict:
         counts: dict = {}
@@ -374,8 +420,35 @@ def entity_terms(query: str) -> set:
     return {w.lower() for w in _ENTITY.findall(query or "")} - _ENTITY_STOP
 
 
+def link_neighbours(records: list) -> dict:
+    """Explicit-link neighbour map: record position to linked positions.
+
+    Links are symmetric for propagation, unknown ids are ignored and
+    self-links do not count. Building this scans every record, so the
+    indexed recall path caches it in the index sidecar object and
+    reuses it across queries instead of rebuilding it per query.
+    """
+    by_id = {}
+    for i, record in enumerate(records):
+        note_id = str(record.get("id") or "").strip().lower()
+        if note_id:
+            by_id[note_id] = i
+    neighbours: dict = {}
+    for i, record in enumerate(records):
+        for link in record.get("links") or []:
+            j = by_id.get(str(link).strip().lower())
+            if j is not None and j != i:
+                neighbours.setdefault(i, set()).add(j)
+                neighbours.setdefault(j, set()).add(i)
+    return neighbours
+
+
 def _hybrid_boosts(
-    records: list, fused: list, query: str, entity_counts: list | None = None
+    records: list,
+    fused: list,
+    query: str,
+    entity_counts: list | dict | None = None,
+    neighbours: dict | None = None,
 ) -> list:
     """Add the name boost and link propagation to fused hybrid scores.
 
@@ -386,7 +459,10 @@ def _hybrid_boosts(
     names = entity_terms(query)
     scores = list(fused)
     if names and entity_counts is not None:
-        for i, matched in enumerate(entity_counts):
+        items = (
+            entity_counts.items() if isinstance(entity_counts, dict) else enumerate(entity_counts)
+        )
+        for i, matched in items:
             if matched:
                 scores[i] += ENTITY_BOOST * matched / len(names)
     elif names:
@@ -400,22 +476,15 @@ def _hybrid_boosts(
             matched = len(set(pattern.findall(haystack)))
             if matched:
                 scores[i] += ENTITY_BOOST * matched / len(names)
-    by_id = {}
-    for i, record in enumerate(records):
-        note_id = str(record.get("id") or "").strip().lower()
-        if note_id:
-            by_id[note_id] = i
-    neighbours: dict = {}
-    for i, record in enumerate(records):
-        for link in record.get("links") or []:
-            j = by_id.get(str(link).strip().lower())
-            if j is not None and j != i:
-                neighbours.setdefault(i, set()).add(j)
-                neighbours.setdefault(j, set()).add(i)
+    if neighbours is None:
+        neighbours = link_neighbours(records)
     if neighbours:
         base = list(scores)
         for i, linked in neighbours.items():
-            best = max(base[j] for j in linked)
+            best = 0.0
+            for j in linked:
+                if base[j] > best:
+                    best = base[j]
             if best > 0:
                 scores[i] += LINK_PROPAGATION * best
     return scores
@@ -429,10 +498,8 @@ def hybrid_scores(*score_lists: list) -> list:
     """
     fused = [0.0] * max((len(scores) for scores in score_lists), default=0)
     for scores in score_lists:
-        ranked = sorted(
-            ((score, i) for i, score in enumerate(scores) if score > 0),
-            reverse=True,
-        )
+        ranked = [(score, i) for i, score in enumerate(scores) if score > 0]
+        ranked.sort(reverse=True)
         for rank, (_score, i) in enumerate(ranked, 1):
             fused[i] += 1.0 / (RRF_K + rank)
     return fused
@@ -497,7 +564,10 @@ def _fuzzy_matches(token: str, haystack: set) -> bool:
     if len(token) < 3:
         return False
     allowance = 2 if len(token) >= 6 else 1
-    return any(edit_distance(token, word) <= allowance for word in haystack)
+    return any(
+        abs(len(word) - len(token)) <= allowance and edit_distance(token, word) <= allowance
+        for word in haystack
+    )
 
 
 def fuzzy_score_record(record: dict, query_tokens: list) -> int:
@@ -572,15 +642,11 @@ def recall(
     Outdated notes (superseded by another note, see conflict.py) are
     excluded in every mode unless include_superseded=True.
     """
-    outdated = set()
-    if not include_superseded:
-        from . import conflict as conflict_mod
-
-        outdated = conflict_mod.superseded_ids(records)
     query_tokens = tokens(query)
     phrase = query.casefold() if exact else ""
     pattern = compile_regex(query) if regex else None
     now = now or datetime.now(timezone.utc)
+    now_epoch = now.timestamp()
     # BM25 statistics cover every record handed in, matched or not; the
     # other modes keep their equal-score behaviour and skip it.
     plain = not (exact or regex or fuzzy)
@@ -592,6 +658,21 @@ def recall(
             index = index_mod.load_or_build(store_path, records)
         except Exception:
             index = None
+    outdated = set()
+    if not include_superseded:
+        if index is not None:
+            from . import index as index_mod
+
+            outdated = index_mod.superseded_ids(index, records)
+        else:
+            from . import conflict as conflict_mod
+
+            outdated = conflict_mod.superseded_ids(records)
+    epochs = None
+    if index is not None:
+        from . import index as index_mod
+
+        epochs = index_mod.record_epochs(index, records)
     if query_tokens and plain and (hybrid or not (semantic or embed)):
         if index is not None:
             from . import index as index_mod
@@ -601,15 +682,6 @@ def recall(
             bm25 = bm25_scores(records, query_tokens)
     else:
         bm25 = [0.0] * len(records)
-    if query_tokens and plain and (hybrid or semantic):
-        if index is not None:
-            from . import index as index_mod
-
-            tfidf = index_mod.tfidf_scores(index, len(records), query_tokens)
-        else:
-            tfidf = tfidf_scores(records, query_tokens)
-    else:
-        tfidf = [0.0] * len(records)
     embed_scores = [0.0] * len(records)
     if plain and query.strip() and (embed or hybrid):
         from . import embeddings as embeddings_mod
@@ -625,9 +697,24 @@ def recall(
                 )
             except embeddings_mod.EmbeddingsUnavailable:
                 embed_scores = [0.0] * len(records)
+    # TF-IDF only ranks when semantic mode asks for it, or when hybrid
+    # has no embedding ranking to fuse: with embeddings present the
+    # fused ranking is BM25 plus embeddings, so scoring TF-IDF as
+    # well was pure wasted work on every hybrid query.
+    has_embed_scores = any(score > 0 for score in embed_scores)
+    hybrid_needs_tfidf = hybrid and not has_embed_scores
+    if query_tokens and plain and (semantic or hybrid_needs_tfidf):
+        if index is not None:
+            from . import index as index_mod
+
+            tfidf = index_mod.tfidf_scores(index, len(records), query_tokens)
+        else:
+            tfidf = tfidf_scores(records, query_tokens)
+    else:
+        tfidf = [0.0] * len(records)
     fused = None
     if hybrid and query_tokens and plain:
-        if any(score > 0 for score in embed_scores):
+        if has_embed_scores:
             fused = hybrid_scores(bm25, embed_scores)
         else:
             fused = hybrid_scores(bm25, tfidf)
@@ -636,8 +723,13 @@ def recall(
         if names and index is not None:
             from . import index as index_mod
 
-            entity_counts = index_mod.exact_counts(index, len(records), sorted(names))
-        fused = _hybrid_boosts(records, fused, query, entity_counts)
+            entity_counts = index_mod.exact_count_map(index, sorted(names))
+        neighbours = None
+        if index is not None:
+            from . import index as index_mod
+
+            neighbours = index_mod.link_neighbours(index, records)
+        fused = _hybrid_boosts(records, fused, query, entity_counts, neighbours)
     scored = []
     for i, r in enumerate(records):
         if outdated and str(r.get("id", "")).strip().lower() in outdated:
@@ -653,25 +745,53 @@ def recall(
             if fused is None or fused[i] == 0:
                 continue
             # RRF scores span roughly 0.02-0.18; scale recency to match.
-            score = fused[i] + recency_bonus(r, now) / 100
+            score = (
+                fused[i]
+                + (
+                    recency_bonus_epoch(epochs[i], now_epoch)
+                    if epochs is not None
+                    else recency_bonus(r, now, now_epoch)
+                )
+                / 100
+            )
         elif embed and query.strip():
             if embed_scores[i] == 0:
                 continue
-            score = embed_scores[i] + recency_bonus(r, now) / 10
+            score = (
+                embed_scores[i]
+                + (
+                    recency_bonus_epoch(epochs[i], now_epoch)
+                    if epochs is not None
+                    else recency_bonus(r, now, now_epoch)
+                )
+                / 10
+            )
         elif semantic and query_tokens:
             # Cosine similarity is 0.0-1.0, so scale the recency bonus
             # down by the same factor BM25 scores roughly span; a note
             # sharing no stemmed term with the query never matches.
             if tfidf[i] == 0:
                 continue
-            score = tfidf[i] + recency_bonus(r, now) / 10
+            score = (
+                tfidf[i]
+                + (
+                    recency_bonus_epoch(epochs[i], now_epoch)
+                    if epochs is not None
+                    else recency_bonus(r, now, now_epoch)
+                )
+                / 10
+            )
         elif query_tokens:
             # A record only matches on keyword hits (BM25 above zero);
             # the recency bonus ranks matches, it never turns a
             # non-match into one.
             if bm25[i] == 0:
                 continue
-            score = bm25[i] + recency_bonus(r, now)
+            score = bm25[i] + (
+                recency_bonus_epoch(epochs[i], now_epoch)
+                if epochs is not None
+                else recency_bonus(r, now, now_epoch)
+            )
         else:
             score = 0
         if min_score is None or score >= min_score:

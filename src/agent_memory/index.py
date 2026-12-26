@@ -257,13 +257,34 @@ def _save(store_path, index: dict) -> None:
         pass
 
 
+_resolved_paths: dict = {}
+
+
+def _cache_key_path(store_path) -> str:
+    """Absolute store path for the in-process cache key, memoised.
+
+    Resolving the path on every recall walks the filesystem; the
+    same store path string from the same working directory always
+    resolves the same way within a process.
+    """
+    raw = str(store_path)
+    cache_key = (os.getcwd(), raw)
+    resolved = _resolved_paths.get(cache_key)
+    if resolved is None:
+        if len(_resolved_paths) > 128:
+            _resolved_paths.clear()
+        resolved = os.path.abspath(raw)
+        _resolved_paths[cache_key] = resolved
+    return resolved
+
+
 def load_or_build(store_path, records: list) -> dict | None:
     """Return the index for `records`, or None to fall back to full scan."""
     fingerprint = _fingerprint(store_path, records)
     if fingerprint is None or not records:
         return None
     key = (
-        str(Path(store_path).resolve()),
+        _cache_key_path(store_path),
         fingerprint["size"],
         fingerprint["mtime_ns"],
         fingerprint["count"],
@@ -305,6 +326,16 @@ def exact_counts(index: dict, total: int, query_tokens: list) -> list:
     return counts
 
 
+_LOG1P_TABLE = [1.0 + math.log(tf) for tf in range(1, 65)]
+
+
+def _log1p_tf(tf: int) -> float:
+    """1 + ln(tf) for a term frequency, tabled for the common range."""
+    if tf <= len(_LOG1P_TABLE):
+        return _LOG1P_TABLE[tf - 1]
+    return 1.0 + math.log(tf)
+
+
 def bm25_scores(index: dict, total: int, query_tokens: list) -> list:
     """BM25 scores from postings, identical maths to search.bm25_scores."""
     scores = [0.0] * total
@@ -317,31 +348,64 @@ def bm25_scores(index: dict, total: int, query_tokens: list) -> list:
         return scores
     postings = index["postings"]
     vocab = index["vocab"]
+    # Prefix-expanded term frequencies repeat across queries (common
+    # question words especially), so they are cached on the index
+    # object, bounded and cleared when full. Scoring only reads the
+    # cached dict, never mutates it.
+    term_cache = index.get("bm25_term_cache")
+    if term_cache is None:
+        term_cache = {}
+        index["bm25_term_cache"] = term_cache
     for term in terms:
-        frequencies: dict = {}
-        if len(term) < 3:
-            pairs = postings.get(term)
-            if pairs:
-                for j in range(0, len(pairs), 2):
-                    frequencies[pairs[j]] = pairs[j + 1]
+        frequencies = term_cache.get(term)
+        if frequencies is not None:
+            pass
         else:
-            start = bisect.bisect_left(vocab, term)
-            for token in vocab[start:]:
-                if not token.startswith(term):
-                    break
-                pairs = postings[token]
-                for j in range(0, len(pairs), 2):
-                    pos = pairs[j]
-                    frequencies[pos] = frequencies.get(pos, 0) + pairs[j + 1]
+            frequencies = {}
+            if len(term) < 3:
+                pairs = postings.get(term)
+                if pairs:
+                    for j in range(0, len(pairs), 2):
+                        frequencies[pairs[j]] = pairs[j + 1]
+            else:
+                start = bisect.bisect_left(vocab, term)
+                # Index loop, not vocab[start:]: slicing copies every
+                # remaining vocabulary entry for each query term even
+                # though only the prefix range is read.
+                for vocab_pos in range(start, len(vocab)):
+                    token = vocab[vocab_pos]
+                    if not token.startswith(term):
+                        break
+                    pairs = postings[token]
+                    for j in range(0, len(pairs), 2):
+                        pos = pairs[j]
+                        frequencies[pos] = frequencies.get(pos, 0) + pairs[j + 1]
+        if term not in term_cache:
+            if len(term_cache) >= 256:
+                term_cache.clear()
+            term_cache[term] = frequencies
         if not frequencies:
             continue
         df = len(frequencies)
         idf = math.log(1 + (total - df + 0.5) / (df + 0.5))
-        for pos, tf in frequencies.items():
-            length_norm = 1 - search_mod.BM25_B + search_mod.BM25_B * doc_lens[pos] / avg_len
-            scores[pos] += (
-                idf * tf * (search_mod.BM25_K1 + 1) / (tf + search_mod.BM25_K1 * length_norm)
+        # Per-note length norms depend only on the index, so they are
+        # computed once and kept on the in-process index object
+        # instead of dividing by the average length for every
+        # candidate note of every query term.
+        norms = index.get("bm25_norms")
+        if norms is None:
+            norms = array(
+                "d",
+                (
+                    1 - search_mod.BM25_B + search_mod.BM25_B * length / avg_len
+                    for length in doc_lens
+                ),
             )
+            index["bm25_norms"] = norms
+        numerator = idf * (search_mod.BM25_K1 + 1)
+        k1 = search_mod.BM25_K1
+        for pos, tf in frequencies.items():
+            scores[pos] += numerator * tf / (tf + k1 * norms[pos])
     return scores
 
 
@@ -356,26 +420,84 @@ def tfidf_scores(index: dict, total: int, query_tokens: list) -> list:
         stem = search_mod._stem(token)
         query_counts[stem] = query_counts.get(stem, 0) + 1
 
-    def idf(stem: str) -> float:
+    idf_by_stem = {}
+    for stem in query_counts:
         pairs = stem_postings.get(stem)
         df = len(pairs) // 2 if pairs else total
-        return math.log(1 + total / df)
+        idf_by_stem[stem] = math.log(1 + total / df)
 
-    query_vec = {stem: (1 + math.log(count)) * idf(stem) for stem, count in query_counts.items()}
+    query_vec = {stem: _log1p_tf(count) * idf_by_stem[stem] for stem, count in query_counts.items()}
     query_norm = math.sqrt(sum(w * w for w in query_vec.values()))
     if query_norm == 0:
         return scores
     dots: dict = {}
     for stem, q_weight in query_vec.items():
-        stem_idf = idf(stem)
         pairs = stem_postings.get(stem)
         if not pairs:
             continue
+        factor = q_weight * idf_by_stem[stem]
         for j in range(0, len(pairs), 2):
             pos = pairs[j]
-            dots[pos] = dots.get(pos, 0.0) + q_weight * (1 + math.log(pairs[j + 1])) * stem_idf
+            dots[pos] = dots.get(pos, 0.0) + factor * _log1p_tf(pairs[j + 1])
     doc_norms = index["doc_norms"]
     for pos, dot in dots.items():
         if doc_norms[pos]:
             scores[pos] = dot / (query_norm * doc_norms[pos])
     return scores
+
+
+def link_neighbours(index: dict, records: list) -> dict:
+    """Explicit-link neighbour map, built once per loaded index.
+
+    The map is kept on the in-process index object only; it is never
+    serialised into the sidecar. The index is already keyed by the
+    store fingerprint, so a changed store loads a fresh index and
+    the cached map cannot outlive the records it was built from.
+    """
+    neighbours = index.get("neighbours")
+    if neighbours is None:
+        neighbours = search_mod.link_neighbours(records)
+        index["neighbours"] = neighbours
+    return neighbours
+
+
+def exact_count_map(index: dict, query_tokens: list) -> dict:
+    """Exact-token match counts by record position, matches only.
+
+    Same counts as `exact_counts` without allocating a zero-filled
+    list over the whole store for the hybrid name boost, which only
+    ever touches records that matched a name.
+    """
+    counts: dict = {}
+    postings = index["postings"]
+    for term in dict.fromkeys(query_tokens):
+        pairs = postings.get(term)
+        if pairs:
+            for j in range(0, len(pairs), 2):
+                pos = pairs[j]
+                counts[pos] = counts.get(pos, 0) + 1
+    return counts
+
+
+def superseded_ids(index: dict, records: list) -> set:
+    """Outdated note ids, built once per loaded index.
+
+    Kept on the in-process index object like `link_neighbours`; the
+    store fingerprint keys the index, so a changed store reloads it.
+    """
+    outdated = index.get("superseded_ids")
+    if outdated is None:
+        from . import conflict as conflict_mod
+
+        outdated = conflict_mod.superseded_ids(records)
+        index["superseded_ids"] = outdated
+    return outdated
+
+
+def record_epochs(index: dict, records: list) -> list:
+    """Parsed note epochs aligned with `records`, built once per index."""
+    epochs = index.get("record_epochs")
+    if epochs is None:
+        epochs = [search_mod._record_epoch(record) for record in records]
+        index["record_epochs"] = epochs
+    return epochs
