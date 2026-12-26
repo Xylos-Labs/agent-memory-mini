@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Security
 
+- Dependency and CI supply-chain tightening: CI runs with a read-only token, checkouts no longer persist credentials, workflow tool installs are version-bounded (`build`, `pip-audit`, dev tools), Dependabot groups updates with a 7-day cooldown, the security workflow also runs when any workflow or Dependabot config changes, and CODEOWNERS covers workflows, `pyproject.toml` and `SECURITY.md`.
 - Security audit hardening: `serve` caps request bodies at 1 MB and result limits at 500, rejects non-string text/session values, sends `nosniff`/`no-store` headers, times out idle connections, and now actually wires the opt-in audit log through `serve()`. Ollama extraction only accepts http/https URLs without embedded credentials and caps the model response at 1 MB. Git sync runs git with fsmonitor and repo-configured hooks disabled and the `ext::` transport refused, so a cloned store repo cannot run tracked code, and remote URLs starting with `-` are rejected.
 
 ### Added
