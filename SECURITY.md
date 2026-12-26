@@ -57,6 +57,14 @@ These surfaces are in scope:
   [docs/RELEASING.md](docs/RELEASING.md) for how to verify a
   download.
 
+Repository-level protections that live in GitHub settings rather
+than files (branch protection, secret scanning with push
+protection, Dependabot security updates, private vulnerability
+reporting) are tracked in
+[docs/SECURITY-SETTINGS.md](docs/SECURITY-SETTINGS.md). Every
+GitHub Action in the workflows is pinned to a full commit SHA, and
+the OpenSSF Scorecard workflow reports supply-chain posture weekly.
+
 Out of scope: attacks that need write access to your own store file
 or machine account already, a token you chose to share, and hosted
 services run by other people, because this project runs no hosted
