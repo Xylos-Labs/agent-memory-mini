@@ -8,6 +8,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- One-command setup: `agent-memory start` creates the store,
+  detects and configures MCP clients (Claude Code, Cursor, VS Code,
+  Codex), installs the auto-capture hooks, and saves one welcome
+  note into an empty store so `agent-memory ask` works straight
+  away - the same work as `init --setup --hooks`, in one easy word
+  for students and new users. Safe to run again: existing configs
+  and notes are left unchanged and the welcome note is never added
+  twice. `--dry-run` prints the plan and writes nothing, `--no-note`
+  skips the welcome note, and `--clients`, `--project`, `--home`
+  and `--stop` pass through to the setup and hooks steps. Created
+  by Umesh Tharuka Malaviarachchi at Histic and Xylos Labs.
 - Plain-language CLI aliases for the everyday commands, with exactly
   the same options and store: `save` for `remember`, `ask` for
   `recall`, `delete` for `forget`, `all` for `list`, `find` for

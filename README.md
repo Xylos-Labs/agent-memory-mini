@@ -21,7 +21,21 @@ ahead of Mem0 (0.7331), Zep Graphiti and Letta (0.6621) in the same
 [Benchmarks](#benchmarks). Reproduce it in one line:
 `git clone https://github.com/Xylos-Labs/agent-memory-benchmark && cd agent-memory-benchmark && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt && .venv/bin/python benchmark.py`
 
-Zero-friction start: `pip install agent-memory-mini && agent-memory init --setup --hooks`
+Zero-friction start: `pip install agent-memory-mini && agent-memory start`
+
+One command does the whole setup: it creates the memory store,
+detects and configures your MCP clients (Claude Code, Cursor,
+VS Code, Codex), installs the auto-capture hooks, and saves one
+welcome note into an empty store so `agent-memory ask` works
+straight away. Safe to run again - existing configs and notes are
+left as they are. `agent-memory start --dry-run` prints the plan
+and writes nothing, `--no-note` skips the welcome note. Then save
+your first note in plain words:
+
+```bash
+agent-memory save "supervisor said change the model"
+agent-memory ask "what did the supervisor say"
+```
 
 ## Quick start
 
