@@ -3327,14 +3327,35 @@ def test_cli_tags_sort_options_and_default(tmp_path):
         assert list(json.loads(limited.stdout).items()) == list(json.loads(full.stdout).items())[:2]
 
 
+def test_cli_tags_min_count_filters_within_session_before_limit(tmp_path):
+    _run(tmp_path, "remember", "first", "--tags", "alpha,beta,gamma", "--session", "work")
+    _run(tmp_path, "remember", "second", "--tags", "beta,gamma", "--session", "work")
+    _run(tmp_path, "remember", "third", "--tags", "gamma", "--session", "work")
+    _run(tmp_path, "remember", "elsewhere", "--tags", "alpha", "--session", "home")
+
+    args = ("tags", "--session", "work", "--min-count", "2")
+    result = _run(tmp_path, *args)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {"gamma": 3, "beta": 2}
+
+    limited = _run(tmp_path, *args, "--sort", "name", "--limit", "1", "--json")
+    assert limited.returncode == 0, limited.stderr
+    assert json.loads(limited.stdout) == {"beta": 2}
+
+    empty = _run(tmp_path, "tags", "--min-count", "4")
+    assert empty.returncode == 0, empty.stderr
+    assert json.loads(empty.stdout) == {}
+
+
+@pytest.mark.parametrize("option", ["--limit", "--min-count"])
 @pytest.mark.parametrize(
     "value, message",
     [("0", "positive integer"), ("-1", "positive integer"), ("many", "invalid int value")],
 )
-def test_cli_tags_limit_rejects_invalid_values(tmp_path, value, message):
-    result = _run(tmp_path, "tags", "--limit", value)
+def test_cli_tags_rejects_invalid_counts(tmp_path, option, value, message):
+    result = _run(tmp_path, "tags", option, value)
     assert result.returncode == 2
-    assert "--limit" in result.stderr
+    assert option in result.stderr
     assert message in result.stderr
 
 

@@ -23,6 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `search --offset N` skips the first N ranked matches after filters and before `--limit`, for paging (#406).
 - `show <id> --format markdown` prints one note with its full metadata (#379).
 - `tags --limit N` shows the first N tags after filtering by session and sorting (#378).
+- `tags --min-count N` keeps tags used in at least N notes in the selected sessions, before `--limit` (#395).
 - `edit --append TEXT` adds a line to an existing note and can be combined with `--tags` (#381).
 - `edit --remove-tag TAG` removes one tag from an existing note and can be combined with `--text` or `--append` (#400).
 - `sessions --json` prints session counts on one line and respects `--sort` (#373).
