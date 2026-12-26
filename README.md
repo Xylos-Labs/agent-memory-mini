@@ -119,6 +119,24 @@ python -m agent_memory remember "fixed login bug" --tags bug,auth
 agent-memory save "supervisor said change the model"
 agent-memory ask "what did the supervisor say"
 
+# Every everyday command has an easy name too, and both names work:
+#
+# | Original   | Easy       | Original  | Easy       |
+# | ---------- | ---------- | --------- | ---------- |
+# | remember   | save       | export    | download   |
+# | recall     | ask        | import    | upload     |
+# | forget     | delete     | count     | how-many   |
+# | list       | all        | stats     | overview   |
+# | search     | find       | doctor    | check      |
+# | summary    | tell       | edit      | change     |
+# | show       | open       | tags      | labels     |
+# | sessions   | groups     | backup    | copy       |
+# | restore    | bring-back |           |            |
+#
+# list is "all" and stats is "overview" because show and count are
+# already commands of their own. Use whichever name you like - the
+# options and the store are exactly the same either way.
+
 # Secrets are redacted before save: api_key = ..., bearer tokens, URL
 # credentials, known token shapes and high-entropy values are stored as
 # [REDACTED] on every write path (CLI, API, MCP, hooks, import, edit).

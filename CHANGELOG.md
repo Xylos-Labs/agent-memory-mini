@@ -8,12 +8,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- Plain-language CLI aliases: `save` for `remember` and `ask` for
-  `recall`, with exactly the same options and store. Both names stay
-  available - the short forms are easier for students and new users,
-  the original names stay for scripts and existing habits. Help and
-  shell completion (bash, zsh, fish, powershell) list both. Created
-  by Umesh Tharuka Malaviarachchi at Histic and Xylos Labs.
+- Plain-language CLI aliases for the everyday commands, with exactly
+  the same options and store: `save` for `remember`, `ask` for
+  `recall`, `delete` for `forget`, `all` for `list`, `find` for
+  `search`, `tell` for `summary`, `download` for `export`, `upload`
+  for `import`, `how-many` for `count`, `overview` for `stats`,
+  `check` for `doctor`, `change` for `edit`, `open` for `show`,
+  `labels` for `tags`, `groups` for `sessions`, `copy` for `backup`
+  and `bring-back` for `restore`. Both names stay available - the
+  easy forms are simpler for students and new users, the original
+  names stay for scripts and existing habits. Help and shell
+  completion (bash, zsh, fish, powershell) list both. Created by
+  Umesh Tharuka Malaviarachchi at Histic and Xylos Labs.
 
 ## [0.15.0] - 2026-12-26
 

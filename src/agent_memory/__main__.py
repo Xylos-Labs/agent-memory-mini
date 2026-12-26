@@ -2115,7 +2115,8 @@ SUPPORTED_SHELLS = (*FISH_SHELLS, "powershell")
 def _iter_subcommands(parser):
     """Yield (name, subparser, help) for every subcommand, in definition order.
 
-    Aliases (save for remember, ask for recall) are yielded right after
+    Aliases (save for remember, ask for recall, find for search and
+    the other plain-language names) are yielded right after
     their canonical command so shell completion offers them too.
     """
     for action in parser._actions:
@@ -3020,7 +3021,7 @@ def _print_store_size(path: Path) -> int:
     try:
         size = path.stat().st_size
     except FileNotFoundError:
-        print(f"Store size: {path} — missing")
+        print(f"Store size: {path} - missing")
         return 0
     except OSError as exc:
         print(f"error: cannot measure store {path}: {exc}", file=sys.stderr)
@@ -3037,7 +3038,7 @@ def _print_store_size(path: Path) -> int:
                 break
             value /= 1024
         display = f"{value:.1f} {unit}"
-    print(f"Store size: {path} — {display}")
+    print(f"Store size: {path} - {display}")
     return 0
 
 
@@ -3926,7 +3927,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true", help="Print the JSON result on one line.")
     p.set_defaults(func=cmd_graph)
 
-    p = sub.add_parser("search", help="Search note text, best match first.")
+    p = sub.add_parser(
+        "search", aliases=["find"], help="Search note text, best match first (alias: find)."
+    )
     p.add_argument("query", help="Words to search for in note text, ignoring case.")
     p.add_argument("--limit", type=int, default=10, help="Maximum notes to return (default: 10).")
     p.add_argument(
@@ -3956,7 +3959,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true", help="Print the JSON result on one line.")
     p.set_defaults(func=cmd_search)
 
-    p = sub.add_parser("list", help="List newest notes.")
+    p = sub.add_parser("list", aliases=["all"], help="List newest notes (alias: all).")
     p.add_argument("--limit", type=int, default=10)
     p.add_argument(
         "--offset",
@@ -3995,7 +3998,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true", help="Print the JSON result on one line.")
     p.set_defaults(func=cmd_list)
 
-    p = sub.add_parser("summary", help="Counts by tag and session.")
+    p = sub.add_parser("summary", aliases=["tell"], help="Counts by tag and session (alias: tell).")
     p.add_argument("--days", type=int, default=7)
     p.add_argument(
         "--session",
@@ -4034,7 +4037,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.set_defaults(func=cmd_summary)
 
-    p = sub.add_parser("count", help="Print the number of notes as JSON.")
+    p = sub.add_parser(
+        "count", aliases=["how-many"], help="Print the number of notes as JSON (alias: how-many)."
+    )
     p.add_argument(
         "--session",
         default=None,
@@ -4044,7 +4049,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--days", type=int, help="Only count notes from the last N days.")
     p.set_defaults(func=cmd_count)
 
-    p = sub.add_parser("stats", help="Show store insights: totals, sessions, tags and size.")
+    p = sub.add_parser(
+        "stats",
+        aliases=["overview"],
+        help="Show store insights: totals, sessions, tags and size (alias: overview).",
+    )
     p.add_argument(
         "--days",
         type=int,
@@ -4067,7 +4076,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.set_defaults(func=cmd_stats)
 
-    p = sub.add_parser("sessions", help="List sessions and their note counts.")
+    p = sub.add_parser(
+        "sessions", aliases=["groups"], help="List sessions and their note counts (alias: groups)."
+    )
     p.add_argument("--json", action="store_true", help="Print the session counts on one JSON line.")
     p.add_argument(
         "--sort",
@@ -4108,7 +4119,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sp.set_defaults(func=cmd_sessions_rename)
 
-    p = sub.add_parser("tags", help="List tags and their note counts, or rename a tag.")
+    p = sub.add_parser(
+        "tags",
+        aliases=["labels"],
+        help="List tags and their note counts, or rename a tag (alias: labels).",
+    )
     p.add_argument(
         "--session",
         default=None,
@@ -4144,6 +4159,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser(
         "export",
+        aliases=["download"],
         help="Export notes as CSV, JSONL, JSON, Markdown, HTML, plain text, an Obsidian vault "
         "directory or a handoff brief.",
     )
@@ -4172,7 +4188,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--before", default=None, help="Only export notes on or before YYYY-MM-DD.")
     p.set_defaults(func=cmd_export)
 
-    p = sub.add_parser("import", help="Import notes from JSONL, CSV, Markdown or plain text.")
+    p = sub.add_parser(
+        "import",
+        aliases=["upload"],
+        help="Import notes from JSONL, CSV, Markdown or plain text (alias: upload).",
+    )
     p.add_argument("file", help="Path to a .csv, .md export, JSONL or plain text file.")
     p.add_argument(
         "--format",
@@ -4188,7 +4208,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.set_defaults(func=cmd_import)
 
-    p = sub.add_parser("show", help="Print one note.")
+    p = sub.add_parser("show", aliases=["open"], help="Print one note (alias: open).")
     p.add_argument("record_id", help="Note ID or unique ID prefix.")
     p.add_argument(
         "--format",
@@ -4198,7 +4218,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.set_defaults(func=cmd_show)
 
-    p = sub.add_parser("edit", help="Update a note by id.")
+    p = sub.add_parser("edit", aliases=["change"], help="Update a note by id (alias: change).")
     p.add_argument("record_id", help="Note ID or unique ID prefix.")
     changes = p.add_mutually_exclusive_group()
     changes.add_argument("--text", help="Replace note text.")
@@ -4216,7 +4236,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser(
         "forget",
-        help="Delete a note by id or bulk-delete with --before, --session or --tag.",
+        aliases=["delete"],
+        help="Delete a note by id or bulk-delete with --before, --session or --tag "
+        "(alias: delete).",
     )
     p.add_argument("record_id", nargs="?", default=None)
     p.add_argument(
@@ -4485,7 +4507,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.set_defaults(func=cmd_tui)
 
-    p = sub.add_parser("backup", help="Copy the store file to a backup, or list backups.")
+    p = sub.add_parser(
+        "backup",
+        aliases=["copy"],
+        help="Copy the store file to a backup, or list backups (alias: copy).",
+    )
     p.add_argument(
         "--list",
         action="store_true",
@@ -4514,7 +4540,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--yes", action="store_true", help="Confirm bulk deletion without prompting.")
     p.set_defaults(func=cmd_backups)
 
-    p = sub.add_parser("restore", help="Restore the store from a backup file.")
+    p = sub.add_parser(
+        "restore",
+        aliases=["bring-back"],
+        help="Restore the store from a backup file (alias: bring-back).",
+    )
     p.add_argument("file", help="Path to the backup file to restore.")
     p.add_argument(
         "--yes",
@@ -4523,7 +4553,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.set_defaults(func=cmd_restore)
 
-    p = sub.add_parser("doctor", help="Validate the JSONL store line by line.")
+    p = sub.add_parser(
+        "doctor", aliases=["check"], help="Validate the JSONL store line by line (alias: check)."
+    )
     mode = p.add_mutually_exclusive_group()
     mode.add_argument(
         "--fix",
