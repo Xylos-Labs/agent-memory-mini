@@ -1591,7 +1591,31 @@ def test_cli_edit_requires_text_or_tags(tmp_path):
     record = json.loads(saved.stdout)
     r = _run(tmp_path, "edit", record["id"])
     assert r.returncode == 2
-    assert "edit requires --text and/or --tags" in r.stderr
+    assert "edit requires --text and/or --tags, --append, --remove-tag, or --session" in r.stderr
+
+
+def test_cli_edit_session_keeps_other_fields(tmp_path):
+    saved = _run(tmp_path, "remember", "fixed login bug", "--tags", "bug,auth", "--session", "misc")
+    assert saved.returncode == 0, saved.stderr
+    record = json.loads(saved.stdout)
+    r = _run(tmp_path, "edit", record["id"][:4], "--session", "auth-refactor")
+    assert r.returncode == 0, r.stderr
+    updated = json.loads(r.stdout)
+    assert updated["id"] == record["id"]
+    assert updated["timestamp"] == record["timestamp"]
+    assert updated["text"] == record["text"]
+    assert updated["tags"] == record["tags"]
+    assert updated["session"] == "auth-refactor"
+    assert json.loads(_run(tmp_path, "show", record["id"]).stdout) == updated
+
+
+def test_cli_edit_empty_session_fails(tmp_path):
+    saved = _run(tmp_path, "remember", "fixed login bug")
+    assert saved.returncode == 0, saved.stderr
+    record = json.loads(saved.stdout)
+    r = _run(tmp_path, "edit", record["id"], "--session", "   ")
+    assert r.returncode == 2
+    assert "empty" in r.stderr
 
 
 def test_cli_edit_empty_text_fails(tmp_path):

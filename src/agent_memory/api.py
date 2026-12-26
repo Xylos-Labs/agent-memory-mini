@@ -432,18 +432,24 @@ class Memory:
         return len(self._filter(self._records(), session, tag))
 
     def update(
-        self, note_id: str, *, text: str | None = None, tags: Sequence[str] | None = None
+        self,
+        note_id: str,
+        *,
+        text: str | None = None,
+        tags: Sequence[str] | None = None,
+        session: str | None = None,
     ) -> dict | None:
         """Edit one note by id or unique prefix; None when not found.
 
         Secret redaction applies to the new text, as on every write
-        path. Raises ValueError on empty text.
+        path. Raises ValueError on empty text or empty session.
         """
         record = store_mod.update(
             self.store_path,
             note_id,
             text=text,
             tags=None if tags is None else list(tags),
+            session=session,
             passphrase=self._passphrase,
         )
         self._cache_key = None
