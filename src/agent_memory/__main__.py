@@ -1187,6 +1187,9 @@ def cmd_graph(args) -> int:
 
 
 def cmd_search(args) -> int:
+    if args.json and args.format == "csv":
+        print("error: --json cannot be used with --format csv", file=sys.stderr)
+        return 2
     if not _validate_limit(args.limit):
         print("error: --limit must be a positive integer", file=sys.stderr)
         return 2
@@ -1228,10 +1231,14 @@ def cmd_search(args) -> int:
     except re.error as exc:
         print(f"error: invalid regex {args.query!r}: {exc}", file=sys.stderr)
         return 2
+    page = results[args.offset :]
+    if args.format == "csv":
+        _write_csv(page, sys.stdout, EXPORT_COLUMNS, lineterminator="\n")
+        return 0
     if not results and not args.json:
         print(f"No notes found matching {args.query!r}.")
         return 0
-    _print_json(results[args.offset :], single_line=args.json)
+    _print_json(page, single_line=args.json)
     return 0
 
 
@@ -4040,6 +4047,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Treat the query as a regular expression over note text, ignoring case.",
     )
     p.add_argument("--json", action="store_true", help="Print the JSON result on one line.")
+    p.add_argument(
+        "--format",
+        choices=("json", "csv"),
+        default="json",
+        help="Output format: json (default) or csv with a header. CSV cannot be used with --json.",
+    )
     p.set_defaults(func=cmd_search)
 
     p = sub.add_parser("list", aliases=["all"], help="List newest notes (alias: all).")

@@ -345,6 +345,7 @@ python -m agent_memory search "login" --session auth --tag bug --limit 5 --offse
 python -m agent_memory search "login" --days 7
 python -m agent_memory search "login" --after 2026-11-01 --before 2026-11-30
 python -m agent_memory search "login" --json   # one line, for scripts
+python -m agent_memory search "login" --format csv > matches.csv  # header even when empty
 python -m agent_memory search "TODO|FIXME" --regex   # pattern over note text
 # No match prints: No notes found matching 'zzz'. (exit code 0;
 # with --json it prints [] instead, so scripts always get JSON)
