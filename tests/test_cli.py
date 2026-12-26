@@ -2036,6 +2036,33 @@ def test_cli_search_json_prints_single_line(tmp_path):
     assert json.loads(compact.stdout) == [json.loads(best.stdout), json.loads(latest.stdout)]
 
 
+def test_cli_search_csv_exports_one_page(tmp_path):
+    text = 'login, "café"\nsecond line'
+    note = _run(tmp_path, "remember", text, "--tags", "bug")
+    _run(tmp_path, "remember", "login login")
+    result = _run(tmp_path, "search", "login", "--format", "csv", "--limit", "1", "--offset", "1")
+    assert result.returncode == 0, result.stderr
+    rows = list(csv.DictReader(io.StringIO(result.stdout)))
+    assert len(rows) == 1
+    assert rows[0]["id"] == json.loads(note.stdout)["id"]
+    assert rows[0]["text"] == text
+    assert rows[0]["tags"] == "bug"
+
+
+def test_cli_search_csv_no_matches_has_header_only(tmp_path):
+    result = _run(tmp_path, "search", "missing", "--format", "csv")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "id,timestamp,session,text,tags\n"
+
+
+@pytest.mark.parametrize("options", [("--format", "xml"), ("--format", "csv", "--json")])
+def test_cli_search_invalid_format_options(tmp_path, options):
+    result = _run(tmp_path, "search", "note", *options)
+    assert result.returncode == 2
+    assert "--format" in result.stderr
+    assert result.stdout == ""
+
+
 def test_cli_search_session_tag_and_limit_filters(tmp_path):
     _run(tmp_path, "remember", "login bug in auth", "--session", "auth", "--tags", "bug")
     _run(tmp_path, "remember", "login bug in billing", "--session", "billing", "--tags", "bug")
