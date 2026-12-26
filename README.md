@@ -114,6 +114,11 @@ python -m agent_memory doctor --fix
 # Save a note
 python -m agent_memory remember "fixed login bug" --tags bug,auth
 
+# Plain-language aliases, same commands and options:
+# save is remember, ask is recall
+agent-memory save "supervisor said change the model"
+agent-memory ask "what did the supervisor say"
+
 # Secrets are redacted before save: api_key = ..., bearer tokens, URL
 # credentials, known token shapes and high-entropy values are stored as
 # [REDACTED] on every write path (CLI, API, MCP, hooks, import, edit).
