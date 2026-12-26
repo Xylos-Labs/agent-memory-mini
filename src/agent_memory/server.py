@@ -22,6 +22,8 @@ from .ratelimit import RATE_LIMIT_ENV, RateLimiter, parse_rate_limit
 
 TOKEN_ENV = "AGENT_MEMORY_TOKEN"
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
+MAX_BODY = 1_000_000
+MAX_LIMIT = 500
 
 
 def _int_param(params: dict, name: str, default: int) -> int:
@@ -31,7 +33,7 @@ def _int_param(params: dict, name: str, default: int) -> int:
     value = int(raw)
     if value < 1:
         raise ValueError(name)
-    return value
+    return min(value, MAX_LIMIT)
 
 
 def make_handler(
@@ -50,6 +52,8 @@ def make_handler(
     )
 
     class Handler(BaseHTTPRequestHandler):
+        timeout = 30
+
         def log_message(self, *args):  # keep stdout clean
             pass
 
@@ -58,6 +62,8 @@ def make_handler(
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cache-Control", "no-store")
             for name, value in (headers or {}).items():
                 self.send_header(name, str(value))
             self.end_headers()
@@ -141,18 +147,28 @@ def make_handler(
                 return self._send(404, {"error": "not found"})
             try:
                 length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                return self._send(400, {"error": "invalid Content-Length"})
+            if length < 0 or length > MAX_BODY:
+                return self._send(413, {"error": "request body too large"})
+            try:
                 data = json.loads(self.rfile.read(length) or b"{}")
             except (ValueError, TypeError):
                 return self._send(400, {"error": "invalid JSON body"})
-            if not isinstance(data, dict) or not str(data.get("text", "")).strip():
+            if not isinstance(data, dict) or not isinstance(data.get("text"), str):
                 return self._send(400, {"error": "text is required"})
+            if not data["text"].strip():
+                return self._send(400, {"error": "text is required"})
+            session = data.get("session")
+            if session is not None and not isinstance(session, str):
+                return self._send(400, {"error": "session must be a string"})
             tags = data.get("tags")
             if tags is not None and not (
                 isinstance(tags, list) and all(isinstance(t, str) for t in tags)
             ):
                 return self._send(400, {"error": "tags must be a list of strings"})
             try:
-                record = memory.remember(str(data["text"]), tags=tags, session=data.get("session"))
+                record = memory.remember(data["text"], tags=tags, session=session)
             except ValueError as exc:
                 return self._send(400, {"error": str(exc)})
             return self._send(201, record)
@@ -187,7 +203,8 @@ def serve(
         audit_log = os.environ.get(AUDIT_LOG_ENV) or None
     memory = Memory(store)
     httpd = ThreadingHTTPServer(
-        (host, port), make_handler(memory, token, tokens, rate_limit=rate_limit)
+        (host, port),
+        make_handler(memory, token, tokens, rate_limit=rate_limit, audit_log=audit_log),
     )
     print(
         f"agent-memory serve on http://{host}:{httpd.server_address[1]} (Ctrl-C to stop)",

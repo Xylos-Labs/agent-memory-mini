@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Security
+
+- Security audit hardening: `serve` caps request bodies at 1 MB and result limits at 500, rejects non-string text/session values, sends `nosniff`/`no-store` headers, times out idle connections, and now actually wires the opt-in audit log through `serve()`. Ollama extraction only accepts http/https URLs without embedded credentials and caps the model response at 1 MB. Git sync runs git with fsmonitor and repo-configured hooks disabled and the `ext::` transport refused, so a cloned store repo cannot run tracked code, and remote URLs starting with `-` are rejected.
+
 ### Added
 
 - `recall --offset N` skips the first N ranked matches before applying `--limit` for paging (#407).
