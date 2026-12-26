@@ -2113,11 +2113,19 @@ SUPPORTED_SHELLS = (*FISH_SHELLS, "powershell")
 
 
 def _iter_subcommands(parser):
-    """Yield (name, subparser, help) for every subcommand, in definition order."""
+    """Yield (name, subparser, help) for every subcommand, in definition order.
+
+    Aliases (save for remember, ask for recall) are yielded right after
+    their canonical command so shell completion offers them too.
+    """
     for action in parser._actions:
         if isinstance(action, argparse._SubParsersAction):
             for sub_action in action._get_subactions():
-                yield sub_action.dest, action.choices[sub_action.dest], sub_action.help
+                subparser = action.choices[sub_action.dest]
+                yield sub_action.dest, subparser, sub_action.help
+                for alias, choice in action.choices.items():
+                    if choice is subparser and alias != sub_action.dest:
+                        yield alias, subparser, sub_action.help
 
 
 def _subcommand_options(subparser):
@@ -3593,7 +3601,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.set_defaults(func=cmd_sync)
 
-    p = sub.add_parser("remember", help="Save a note.")
+    p = sub.add_parser("remember", aliases=["save"], help="Save a note (alias: save).")
     p.add_argument("text", nargs="?", default=None)
     p.add_argument(
         "--tags",
@@ -3817,7 +3825,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true", help="Print the JSON result on one line.")
     p.set_defaults(func=cmd_similar)
 
-    p = sub.add_parser("recall", help="Search notes by keyword, fuzzy match, regex.")
+    p = sub.add_parser(
+        "recall", aliases=["ask"], help="Search notes by keyword, fuzzy match, regex (alias: ask)."
+    )
     p.add_argument("query")
     mode = p.add_mutually_exclusive_group()
     mode.add_argument(
