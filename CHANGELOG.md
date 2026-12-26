@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-26
+
 ### Security
 
 - Supply-chain pinning and posture reporting: every GitHub Action in every workflow is pinned to a full commit SHA with a version comment (Dependabot proposes bumps), a weekly OpenSSF Scorecard workflow publishes SARIF to the Security tab and the public Scorecard API, and `docs/SECURITY-SETTINGS.md` is the maintainer checklist for the protections that live in GitHub settings rather than files (branch protection, secret scanning with push protection, Dependabot security updates, private vulnerability reporting, signed-commit trade-offs).
