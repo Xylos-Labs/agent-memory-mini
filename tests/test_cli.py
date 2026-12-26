@@ -1544,6 +1544,47 @@ def test_edit_append_redacts_only_new_text_and_keeps_redaction_history(tmp_path)
     assert set(updated["redacted_secrets"]) == {"github-token", "credential-assignment"}
 
 
+def test_cli_edit_remove_tag_drops_target_and_keeps_remaining(tmp_path):
+    saved = _run(tmp_path, "remember", "track deploy", "--session", "ops", "--tags", "Bug,WIP,Auth")
+    note = json.loads(saved.stdout)
+    res = _run(tmp_path, "edit", note["id"][:5], "--remove-tag", " WIP ")
+    assert res.returncode == 0, res.stderr
+    updated = json.loads(res.stdout)
+    assert updated["tags"] == ["auth", "bug"]
+    assert updated["text"] == note["text"]
+    assert updated["session"] == note["session"]
+    assert updated["updated_at"]
+
+    combined = _run(tmp_path, "edit", note["id"], "--append", "verified", "--remove-tag", "bug")
+    assert combined.returncode == 0, combined.stderr
+    shown = json.loads(_run(tmp_path, "show", note["id"]).stdout)
+    assert shown["text"] == "track deploy\nverified"
+    assert shown["tags"] == ["auth"]
+
+    missing_tag = _run(tmp_path, "edit", note["id"], "--remove-tag", "nonexistent")
+    assert missing_tag.returncode == 0, missing_tag.stderr
+    assert json.loads(missing_tag.stdout)["tags"] == ["auth"]
+
+
+def test_cli_edit_remove_tag_rejects_invalid_input_without_writing(tmp_path):
+    note = json.loads(_run(tmp_path, "remember", "unchanged", "--tags", "bug,auth").stdout)
+    path = tmp_path / "memory.jsonl"
+    before = path.read_bytes()
+    for args, message in [
+        (["--remove-tag", ""], "empty"),
+        (["--remove-tag", "   "], "empty"),
+        (["--remove-tag", "bug", "--tags", "other"], "--tags"),
+    ]:
+        result = _run(tmp_path, "edit", note["id"], *args)
+        assert result.returncode == 2
+        assert message in result.stderr
+        assert path.read_bytes() == before
+    with pytest.raises(ValueError, match="empty"):
+        store_mod.update(path, note["id"], remove_tag="   ")
+    with pytest.raises(ValueError, match="combine"):
+        store_mod.update(path, note["id"], tags=["other"], remove_tag="bug")
+
+
 def test_cli_edit_requires_text_or_tags(tmp_path):
     saved = _run(tmp_path, "remember", "fixed login bug")
     assert saved.returncode == 0, saved.stderr

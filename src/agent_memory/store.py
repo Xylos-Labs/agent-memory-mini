@@ -582,15 +582,17 @@ def update(
     passphrase: str | None = None,
     *,
     append_text: str | None = None,
+    remove_tag: str | None = None,
 ) -> dict | None:
     """Update a note by id or unique id prefix. Returns the updated record.
 
     Supply `text` to replace the note or `append_text` to add a line.
-    Either may be combined with `tags`. The edit
-    stamps `updated_at` with the current time, which git sync uses to
+    Either may be combined with `tags` (replaces all tags) or
+    `remove_tag` (drops one normalized tag from the existing tags). The
+    edit stamps `updated_at` with the current time, which git sync uses to
     pick the newest version when the same note was edited on two
     machines. Returns None when no unique note matches. Raises
-    ValueError on empty text.
+    ValueError on empty text, empty `remove_tag`, or conflicting options.
     """
     if not (record_id or "").strip():
         return None
@@ -601,6 +603,14 @@ def update(
             raise ValueError("cannot combine text and append_text")
         if not append_text.strip():
             raise ValueError("append text must not be empty")
+    target_remove_tag: str | None = None
+    if remove_tag is not None:
+        if tags is not None:
+            raise ValueError("cannot combine tags and remove_tag")
+        normalized_remove = normalize_tags([remove_tag])
+        if not normalized_remove:
+            raise ValueError("remove-tag must not be empty")
+        target_remove_tag = normalized_remove[0]
     with locking_mod.acquire(store_path):
         records = load_all(store_path, passphrase=passphrase)
         index = _find_record_index(records, record_id)
@@ -623,7 +633,10 @@ def update(
                     set(record.get("redacted_secrets") or []) | set(kinds)
                 )
         if tags is not None:
-            record["tags"] = sorted({t.strip().lower() for t in tags if t.strip()})
+            record["tags"] = normalize_tags(tags)
+        elif target_remove_tag is not None:
+            existing = normalize_tags(record.get("tags") or [])
+            record["tags"] = [t for t in existing if t != target_remove_tag]
         record["updated_at"] = _now_iso()
         records[index] = record
         _write_all(store_path, records, passphrase=passphrase)
