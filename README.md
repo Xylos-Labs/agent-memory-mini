@@ -314,6 +314,8 @@ python -m agent_memory search "TODO|FIXME" --regex   # pattern over note text
 # Count tags across all sessions or in one session
 python -m agent_memory tags
 python -m agent_memory tags --session auth
+# Keep tags used in at least two notes in auth, then show the five most frequent
+python -m agent_memory tags --session auth --min-count 2 --sort count --limit 5
 python -m agent_memory tags --json   # one line, for scripts
 
 # Rename a tag on every note, for bulk tag cleanup; the changed count is

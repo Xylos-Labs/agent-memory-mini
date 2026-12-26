@@ -1424,6 +1424,9 @@ def cmd_sessions_prune(args) -> int:
 
 
 def cmd_tags(args) -> int:
+    if args.min_count is not None and not _validate_limit(args.min_count):
+        print("error: --min-count must be a positive integer", file=sys.stderr)
+        return 2
     if args.limit is not None and not _validate_limit(args.limit):
         print("error: --limit must be a positive integer", file=sys.stderr)
         return 2
@@ -1432,6 +1435,8 @@ def cmd_tags(args) -> int:
     if session:
         records = [r for r in records if r.get("session") == session]
     counts = summary_mod.count_tags(records)
+    if args.min_count is not None:
+        counts = {tag: count for tag, count in counts.items() if count >= args.min_count}
     if args.sort == "count":
         counts = dict(sorted(counts.items(), key=lambda item: (-item[1], item[0])))
     elif args.sort == "name":
@@ -4064,6 +4069,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true", help="Print the JSON result on one line.")
     p.add_argument(
         "--limit", type=int, help="Show only the first N tags after sorting (default: all)."
+    )
+    p.add_argument(
+        "--min-count", type=int, help="Only show tags used in at least N notes before limiting."
     )
     p.set_defaults(func=cmd_tags)
     tag_sub = p.add_subparsers(dest="tags_command")
