@@ -690,6 +690,9 @@ def cmd_resolve(args) -> int:
 
 
 def cmd_conflicts(args) -> int:
+    if args.limit is not None and not _validate_limit(args.limit):
+        print("error: --limit must be a positive integer", file=sys.stderr)
+        return 2
     records = store_mod.load_all(_store_path(args))
     if args.policy_key:
         found = resolve_mod.find_conflicts(records, args.policy_key, scope=args.scope)
@@ -697,6 +700,8 @@ def cmd_conflicts(args) -> int:
         # No key: every live contradiction in the store (superseded and
         # expired decision notes do not warn), same entry shape.
         found = resolve_mod.find_contradictions(records, scope=args.scope)
+    if args.limit is not None:
+        found = found[: args.limit]
     _print_json(
         {
             "policy_key": args.policy_key,
@@ -3749,6 +3754,7 @@ def build_parser() -> argparse.ArgumentParser:
         default="all",
         help="Only check notes applying to this app (default: all scopes).",
     )
+    p.add_argument("--limit", type=int, help="Maximum conflicts to show (default: all).")
     p.set_defaults(func=cmd_conflicts)
 
     p = sub.add_parser(

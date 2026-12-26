@@ -4016,6 +4016,66 @@ def test_cli_conflicts_scope_filter(tmp_path):
     assert json.loads(result.stdout)["count"] == 1
 
 
+@pytest.mark.parametrize(
+    ("args", "expected_count"),
+    [(("login.rate_limit",), 6), ((), 7), (("login.rate_limit", "--scope", "mobile"), 3)],
+)
+def test_cli_conflicts_limit(tmp_path, args, expected_count):
+    store = tmp_path / "memory.jsonl"
+    records = [
+        {
+            "id": f"{index:08d}",
+            "timestamp": "2024-01-01T00:00:00+00:00",
+            "effective_from": "2024-01-01T00:00:00+00:00",
+            "session": "default",
+            "text": str(index),
+            "tags": [],
+            "policy_key": key,
+            "scope": "web" if index == 4 else "all",
+        }
+        for index, key in enumerate(["login.rate_limit"] * 4 + ["other.policy"] * 2, start=1)
+    ]
+    original = _write_cli_records(store, records)
+    default = _run(tmp_path, "conflicts", *args)
+    assert default.returncode == 0, default.stderr
+    full = json.loads(default.stdout)
+    assert full["count"] == len(full["conflicts"]) == expected_count
+
+    for limit in (1, 2, expected_count + 1):
+        limited = _run(tmp_path, "conflicts", *args, "--limit", str(limit))
+        assert limited.returncode == 0, limited.stderr
+        expected = full["conflicts"][:limit]
+        assert json.loads(limited.stdout) == {
+            **full,
+            "conflicts": expected,
+            "count": len(expected),
+        }
+    assert store.read_text(encoding="utf-8") == original
+
+
+@pytest.mark.parametrize("limit", ["0", "-1", "not-an-integer"])
+def test_cli_conflicts_rejects_invalid_limit(tmp_path, limit):
+    store = _login_decision_store(tmp_path)
+    before = store.read_bytes()
+    result = _run(tmp_path, "conflicts", "--limit", limit)
+    assert result.returncode == 2
+    assert "--limit" in result.stderr
+    if limit in ("0", "-1"):
+        assert "--limit must be a positive integer" in result.stderr
+    else:
+        assert "invalid int value" in result.stderr
+    assert "Traceback" not in result.stderr
+    assert not result.stdout
+    assert store.read_bytes() == before
+
+
+def test_cli_conflicts_limit_empty_store(tmp_path):
+    result = _run(tmp_path, "conflicts", "--limit", "1")
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["count"] == 0
+    assert json.loads(result.stdout)["conflicts"] == []
+
+
 def _parser_commands():
     """Map each subcommand name to its option strings, from the live parser."""
     commands = {}
