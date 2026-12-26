@@ -32,6 +32,57 @@ def _store_records(tmp_path):
     ]
 
 
+def test_import_json_array_from_export(tmp_path):
+    source = tmp_path / "notes.json"
+    _write_jsonl(
+        tmp_path / "memory.jsonl",
+        [
+            json.dumps({"id": "old1", "text": "first\nline", "tags": ["demo"], "session": "work"}),
+            json.dumps({"id": "old2", "text": "second", "session": "home"}),
+        ],
+    )
+    result = _run(tmp_path, "export", "--format", "json", "--out", str(source))
+    assert result.returncode == 0, result.stderr
+    dest = tmp_path / "copy.jsonl"
+    args = ("import", str(source), "--format", "json")
+    preview = _run(tmp_path, *args, "--dry-run", store_path=dest)
+    assert preview.returncode == 0, preview.stderr
+    assert "Would import 2 notes" in preview.stdout
+    assert not dest.exists()
+    result = _run(tmp_path, *args, store_path=dest)
+    assert result.returncode == 0, result.stderr
+    records = [json.loads(line) for line in dest.read_text().splitlines()]
+    assert [r["text"] for r in records] == ["first\nline", "second"]
+    assert [r["session"] for r in records] == ["work", "home"]
+    assert records[0]["tags"] == ["demo"]
+    assert records[0]["id"] != "old1"
+
+
+def test_import_json_rejects_entire_invalid_document(tmp_path):
+    store = tmp_path / "memory.jsonl"
+    original = b'{"text":"existing"}\n'
+    store.write_bytes(original)
+    source = tmp_path / "notes.json"
+    for doc, message in [
+        ('[{"text":"first"},', "cannot read"),
+        ('{"text":"single"}', "array"),
+        ('[{"text":"first"},{"text":""}]', "item 2"),
+    ]:
+        source.write_text(doc, encoding="utf-8")
+        result = _run(tmp_path, "import", str(source), "--format", "json")
+        assert result.returncode == 2
+        assert message in result.stderr
+        assert store.read_bytes() == original
+
+
+def test_json_suffix_still_defaults_to_jsonl(tmp_path):
+    source = tmp_path / "notes.json"
+    _write_jsonl(source, ['{"text":"one"}', '{"text":"two"}'])
+    result = _run(tmp_path, "import", str(source))
+    assert result.returncode == 0, result.stderr
+    assert [r["text"] for r in _store_records(tmp_path)] == ["one", "two"]
+
+
 def test_import_valid_lines_keep_text_tags_session_and_regenerate_ids(tmp_path):
     source = tmp_path / "notes.jsonl"
     _write_jsonl(

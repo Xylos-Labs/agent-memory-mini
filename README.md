@@ -389,6 +389,11 @@ python -m agent_memory import notion.csv --format notion-csv --dry-run
 python -m agent_memory import notion.csv --format notion-csv
 # Other file extensions are read as JSONL, while .md is read as the Markdown export format.
 python -m agent_memory import notes.jsonl
+# For an array from export --format json, request JSON explicitly.
+# Every item must have nonempty text. Optional tags must be a list of strings
+# and session must be a string. Any invalid item stops the import before writing.
+python -m agent_memory import notes.json --format json --dry-run
+python -m agent_memory import notes.json --format json
 # Round-trip a Markdown export back in: text, tags and session are preserved.
 python -m agent_memory import notes.md --format markdown
 # Import plain text notes separated by blank lines (multiline notes supported).
