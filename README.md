@@ -6,11 +6,12 @@
 [![GitHub stars](https://img.shields.io/github/stars/Xylos-Labs/agent-memory-mini?style=flat)](https://github.com/Xylos-Labs/agent-memory-mini/stargazers)
 [![GitHub forks](https://img.shields.io/github/forks/Xylos-Labs/agent-memory-mini?style=flat)](https://github.com/Xylos-Labs/agent-memory-mini/network/members)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/Xylos-Labs/agent-memory-mini/badge)](https://securityscorecards.dev/viewer/?uri=github.com/Xylos-Labs/agent-memory-mini)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
 
 Tiny file-based session memory for coding agents: remember, recall, list, summarise. No server, no API key, no GPU. Embeddings optional and local.
 
-Created by Umesh Tharuka Malaviarachchi at [Xylos Labs](https://github.com/Xylos-Labs) as an open-source, reproducible project. The store is one JSONL file, one record per line, so you can read it, grep it, and back it up like any other file.
+Created by Umesh Tharuka Malaviarachchi at Histic and [Xylos Labs](https://github.com/Xylos-Labs) as an open-source, reproducible project. The store is one JSONL file, one record per line, so you can read it, grep it, and back it up like any other file.
 
 ![agent-memory-mini terminal demo](docs/demo.gif)
 
@@ -713,7 +714,7 @@ agent-memory init --setup --dry-run  # print the plan, write nothing
 agent-memory init --setup --clients claude,cursor  # force these
 ```
 
-Created by Umesh Tharuka Malaviarachchi at Xylos Labs.
+Created by Umesh Tharuka Malaviarachchi at Histic and Xylos Labs.
 
 ## Claude Code hooks
 
@@ -786,7 +787,7 @@ capture does not duplicate notes. Templates for other clients:
 `agent-memory hooks install --auto-capture` (Claude Code) and
 `agent-memory hooks install --cursor` (Cursor `.cursor/hooks.json`).
 
-Created by Umesh Tharuka Malaviarachchi at Xylos Labs.
+Created by Umesh Tharuka Malaviarachchi at Histic and Xylos Labs.
 
 ## Git-backed sync
 
@@ -820,7 +821,7 @@ JSONL is the default and stays dependency-free. For larger or shared stores, opt
 - **Recall cache** (repeated identical queries): `Memory(cache=True)` keeps a bounded LRU cache with a TTL, keyed by the store contents and the full query shape.
 - **Write queue** (high-volume writers): `memory.remember_queued(text)` spools notes to a durable file beside the store and `memory.flush_queue()` writes the batch in one store operation; the spool survives a restart.
 
-Created by Umesh Tharuka Malaviarachchi at Xylos Labs.
+Created by Umesh Tharuka Malaviarachchi at Histic and Xylos Labs.
 
 ## Workspaces
 
@@ -1043,7 +1044,7 @@ tests/              pytest: store, search, CLI subprocess
 Use agent-memory-mini as the memory layer inside your agent framework.
 Each plugin is a small separate package that depends on this core, so
 core updates flow through on upgrade. Created by Umesh Tharuka
-Malaviarachchi at Xylos Labs.
+Malaviarachchi at Histic and Xylos Labs.
 
 Python, on PyPI:
 
