@@ -8,6 +8,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Pilot pack guide (`docs/PILOT-PACK.md`,
+  `examples/packs/pilot_metrics.py`,
+  `examples/packs/pilot_checklist.example.json`): shadow mode first
+  for sector pack pilots - the pack records would-have actions while
+  humans keep deciding - with a 22-item checklist across discovery,
+  data and security, shadow run, review and go or no-go, a metrics
+  script computing flag rate, precision, recall, false positive and
+  false negative rates, label coverage and latency percentiles from
+  human-labelled events (unknown labels never enter the confusion
+  matrix), example thresholds to agree before a pilot, a weekly
+  review cadence and the gate for leaving shadow mode. Synthetic
+  data by default, no network, no API key, nothing enforced and no
+  compliance or production claim. Created by Umesh Tharuka
+  Malaviarachchi at Histic and Xylos Labs.
 - Sector pack demo (`examples/packs/demo_packs.py`,
   `docs/DEMO-PACKS.md`): a runnable bank, SOC and coding demo on
   synthetic data only. The bank pack loads from the example JSON

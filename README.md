@@ -593,6 +593,7 @@ agent-memory packs list
 agent-memory packs show soc
 agent-memory packs validate examples/packs/bank_pack.example.json
 python examples/packs/demo_packs.py
+python examples/packs/pilot_metrics.py
 ```
 
 Reference packs for coding, SOC and university ship with the SDK.
@@ -600,7 +601,9 @@ Records are schema-checked, credential-shaped fields are refused,
 and connectors are declarations a deployment wires up itself - the
 SDK makes no network calls and no compliance claim. Full guide:
 `docs/PACK-SDK.md`, runnable bank, SOC and coding demo on synthetic
-data in `docs/DEMO-PACKS.md`, examples in `examples/packs/`.
+data in `docs/DEMO-PACKS.md`, and the shadow-mode pilot guide -
+checklist, metrics and go or no-go gate - in `docs/PILOT-PACK.md`.
+Examples in `examples/packs/`.
 Created by Umesh Tharuka Malaviarachchi at Histic and Xylos Labs.
 
 ## Local dashboard
