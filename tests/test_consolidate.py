@@ -260,3 +260,60 @@ def test_consolidate_rerun_reuses_note_then_can_delete_originals(tmp_path):
     fourth = _run(tmp_path, "consolidate", "--session", "work")
     assert fourth.returncode == 2
     assert "only consolidated notes" in fourth.stderr
+
+
+def test_consolidate_dry_run_previews_without_changing_store(tmp_path):
+    notes = [
+        _decision("aaaa0001", "5 per minute", "2026-12-01", "2026-12-01"),
+        _decision("aaaa0002", "3 per minute", "2026-12-02", "2026-12-12"),
+        _note("aaaa0003", "plain thought", "2026-12-02"),
+    ]
+    store = _seed(tmp_path, notes)
+    before = store.read_bytes()
+
+    result = _run(tmp_path, "consolidate", "--session", "work", "--dry-run")
+
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    assert report["dry_run"] is True
+    assert report["source_ids"] == ["aaaa0001", "aaaa0002", "aaaa0003"]
+    assert report["consolidated_ids"] == []
+    assert report["would_create_count"] == 2
+    assert report["deleted_originals"] is False
+    assert report["deleted_count"] == 0
+    assert all(note["would_create"] for note in report["notes"])
+    assert store.read_bytes() == before
+
+
+def test_consolidate_dry_run_previews_reuse_and_original_deletion(tmp_path):
+    notes = [
+        _decision("aaaa0001", "5 per minute", "2026-12-01", "2026-12-01"),
+        _decision("aaaa0002", "3 per minute", "2026-12-02", "2026-12-12"),
+    ]
+    store = _seed(tmp_path, notes)
+    first = _run(tmp_path, "consolidate", "--session", "work")
+    assert first.returncode == 0, first.stderr
+    before = store.read_bytes()
+    first_report = json.loads(first.stdout)
+
+    result = _run(
+        tmp_path, "consolidate", "--session", "work", "--dry-run", "--delete-originals"
+    )
+
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    assert report["dry_run"] is True
+    assert report["consolidated_ids"] == first_report["consolidated_ids"]
+    assert report["would_create_count"] == 0
+    assert all(note["reused"] and not note["would_create"] for note in report["notes"])
+    assert report["would_delete_originals"] is True
+    assert report["would_delete_count"] == 2
+    assert report["would_delete_ids"] == ["aaaa0001", "aaaa0002"]
+    assert report["deleted_originals"] is False
+    assert store.read_bytes() == before
+
+
+def test_consolidate_dry_run_rejects_a_value(tmp_path):
+    result = _run(tmp_path, "consolidate", "--session", "work", "--dry-run=maybe")
+    assert result.returncode == 2
+    assert "argument --dry-run: ignored explicit argument" in result.stderr

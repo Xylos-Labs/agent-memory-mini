@@ -2599,6 +2599,48 @@ def cmd_consolidate(args) -> int:
                 file=sys.stderr,
             )
         return 2
+    if args.dry_run:
+        preview_notes = []
+        for plan in plans:
+            existing = consolidate_mod.existing_consolidated(records, session, plan)
+            preview_notes.append(
+                {
+                    "id": existing.get("id") if existing is not None else None,
+                    "policy_key": plan["policy_key"],
+                    "scope": plan["scope"],
+                    "effective_from": plan["effective_from"],
+                    "source_ids": plan["source_ids"],
+                    "tags": plan["tags"],
+                    "reused": existing is not None,
+                    "would_create": existing is None,
+                }
+            )
+        source_ids = list(dict.fromkeys(
+            source_id for plan in plans for source_id in plan["source_ids"]
+        ))
+        existing_source_ids = {
+            str(record.get("id", "")) for record in records
+        }
+        preview_delete_ids = [
+            source_id for source_id in source_ids if source_id in existing_source_ids
+        ]
+        _print_json(
+            {
+                "session": session,
+                "dry_run": True,
+                "consolidated_ids": [note["id"] for note in preview_notes if note["id"]],
+                "source_ids": source_ids,
+                "deleted_originals": False,
+                "deleted_count": 0,
+                "would_create_count": sum(note["would_create"] for note in preview_notes),
+                "would_delete_originals": bool(args.delete_originals and preview_delete_ids),
+                "would_delete_count": len(preview_delete_ids) if args.delete_originals else 0,
+                "would_delete_ids": preview_delete_ids if args.delete_originals else [],
+                "notes": preview_notes,
+            }
+        )
+        return 0
+
     notes = []
     for plan in plans:
         existing = consolidate_mod.existing_consolidated(records, session, plan)
@@ -4375,6 +4417,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--session",
         required=True,
         help="Session whose notes are consolidated into decision note(s).",
+    )
+    p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Preview consolidation changes without writing or deleting anything.",
     )
     p.add_argument(
         "--delete-originals",
