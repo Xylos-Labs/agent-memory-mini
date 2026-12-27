@@ -3347,6 +3347,55 @@ def test_cli_tags_min_count_filters_within_session_before_limit(tmp_path):
     assert json.loads(empty.stdout) == {}
 
 
+def test_cli_tags_prefix_filters_normalized_names_before_limit(tmp_path):
+    _run(tmp_path, "remember", "one", "--tags", "auth,api-read,zeta", "--session", "work")
+    _run(tmp_path, "remember", "two", "--tags", "api-write,zeta", "--session", "work")
+    _run(tmp_path, "remember", "three", "--tags", "api-write,auth,zeta", "--session", "work")
+    _run(tmp_path, "remember", "four", "--tags", "api-other", "--session", "home")
+
+    default = _run(tmp_path, "tags", "--session", "work", "--sort", "count")
+    assert default.returncode == 0, default.stderr
+    assert list(json.loads(default.stdout).items()) == [
+        ("zeta", 3),
+        ("api-write", 2),
+        ("auth", 2),
+        ("api-read", 1),
+    ]
+
+    matching = _run(tmp_path, "tags", "--session", "work", "--prefix", " API- ")
+    assert matching.returncode == 0, matching.stderr
+    assert json.loads(matching.stdout) == {"api-write": 2, "api-read": 1}
+
+    limited = _run(
+        tmp_path,
+        "tags",
+        "--session",
+        "work",
+        "--prefix",
+        "api-",
+        "--sort",
+        "count",
+        "--min-count",
+        "2",
+        "--limit",
+        "1",
+        "--json",
+    )
+    assert limited.returncode == 0, limited.stderr
+    assert limited.stdout.strip() == '{"api-write": 2}'
+
+    empty = _run(tmp_path, "tags", "--prefix", "missing")
+    assert empty.returncode == 0, empty.stderr
+    assert json.loads(empty.stdout) == {}
+
+
+@pytest.mark.parametrize("prefix", ["", "  "])
+def test_cli_tags_rejects_empty_prefix(tmp_path, prefix):
+    result = _run(tmp_path, "tags", "--prefix", prefix)
+    assert result.returncode == 2
+    assert "--prefix must not be empty" in result.stderr
+
+
 @pytest.mark.parametrize("option", ["--limit", "--min-count"])
 @pytest.mark.parametrize(
     "value, message",

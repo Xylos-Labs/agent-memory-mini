@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Filter tag names with `agent-memory tags --prefix api-` before sorting and
+  limiting. The prefix is case-insensitive and works with session and count
+  filters; empty prefixes are rejected (#433).
 - One-command setup: `agent-memory start` creates the store,
   detects and configures MCP clients (Claude Code, Cursor, VS Code,
   Codex), installs the auto-capture hooks, and saves one welcome

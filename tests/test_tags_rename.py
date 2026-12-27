@@ -186,6 +186,9 @@ def test_cli_tags_listing_still_works_and_rename_rejects_listing_flags(tmp_path)
     rejected_limit = _run(tmp_path, "tags", "--limit", "1", "rename", "logins", "login")
     assert rejected_limit.returncode == 2
     assert "only apply to listing tags" in rejected_limit.stderr
+    rejected_prefix = _run(tmp_path, "tags", "--prefix", "log", "rename", "logins", "login")
+    assert rejected_prefix.returncode == 2
+    assert "only apply to listing tags" in rejected_prefix.stderr
     assert store_file.read_bytes() == before
 
 

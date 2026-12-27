@@ -1477,11 +1477,20 @@ def cmd_tags(args) -> int:
     if args.limit is not None and not _validate_limit(args.limit):
         print("error: --limit must be a positive integer", file=sys.stderr)
         return 2
+    prefix = None
+    if args.prefix is not None:
+        normalized = store_mod.normalize_tags([args.prefix])
+        if not normalized:
+            print("error: --prefix must not be empty", file=sys.stderr)
+            return 2
+        prefix = normalized[0]
     records = store_mod.load_all(_store_path(args), passphrase=_passphrase_for(_store_path(args)))
     session = _default_session(args)
     if session:
         records = [r for r in records if r.get("session") == session]
     counts = summary_mod.count_tags(records)
+    if prefix is not None:
+        counts = {tag: count for tag, count in counts.items() if tag.startswith(prefix)}
     if args.min_count is not None:
         counts = {tag: count for tag, count in counts.items() if count >= args.min_count}
     if args.sort == "count":
@@ -1531,9 +1540,10 @@ def cmd_tags_rename(args) -> int:
         or getattr(args, "sort", None)
         or getattr(args, "limit", None) is not None
         or getattr(args, "json", False)
+        or getattr(args, "prefix", None) is not None
     ):
         print(
-            "error: --session, --sort, --limit, and --json only apply to listing tags; "
+            "error: --session, --sort, --limit, --json, and --prefix only apply to listing tags; "
             "tags rename covers every note",
             file=sys.stderr,
         )
@@ -4224,6 +4234,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument(
         "--min-count", type=int, help="Only show tags used in at least N notes before limiting."
+    )
+    p.add_argument(
+        "--prefix",
+        help="Show only tags starting with this prefix (ignoring case and outer spaces).",
     )
     p.set_defaults(func=cmd_tags)
     tag_sub = p.add_subparsers(dest="tags_command")
