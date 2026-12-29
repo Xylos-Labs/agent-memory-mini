@@ -39,6 +39,17 @@ agent-memory ask "what did the supervisor say"
 
 ## Quick start
 
+To try the Python API from a source checkout, run these commands at the repository root.
+The example writes two sample notes to a temporary store, opens it again, and
+prints matching notes. It removes the temporary directory on exit and leaves
+your normal store alone.
+
+```bash
+python -m pip install -e .
+python examples/quickstart.py
+python examples/quickstart.py Friday
+```
+
 Install from PyPI:
 
 ```bash
