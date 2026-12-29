@@ -2228,6 +2228,30 @@ def cmd_forget(args) -> int:
     if args.tag and args.before:
         print("error: provide either --tag or --before, not both", file=sys.stderr)
         return 2
+    if args.untagged:
+        if any(
+            value is not None for value in (args.record_id, args.before, args.session, args.tag)
+        ):
+            print("error: --untagged cannot be combined with another target", file=sys.stderr)
+            return 2
+        store_path = _store_path(args)
+        passphrase = _passphrase_for(store_path)
+        records = store_mod.load_all(store_path, passphrase=passphrase)
+        keep = [record for record in records if record.get("tags")]
+        matches = len(records) - len(keep)
+        noun = "note" if matches == 1 else "notes"
+        if not args.yes or args.dry_run:
+            report(
+                matches,
+                f"Would delete {matches} untagged {noun}. Re-run with --yes to delete.",
+                preview=True,
+            )
+            return 0
+        if matches:
+            store_mod.write_all(store_path, keep, passphrase=passphrase)
+            _maybe_commit_store(store_path, "forget untagged notes")
+        report(matches, f"Deleted {matches} untagged {noun}.")
+        return 0
     targets = [bool(args.record_id), bool(args.before), bool(args.session), bool(args.tag)]
     if sum(targets) > 1:
         print(
@@ -2303,7 +2327,10 @@ def cmd_forget(args) -> int:
         _maybe_commit_store(store_path, f"forget notes before {cutoff.isoformat()}")
         return 0
     if not args.record_id:
-        print("error: forget requires a record_id, --before, --session or --tag", file=sys.stderr)
+        print(
+            "error: forget requires a record_id, --before, --session, --tag or --untagged",
+            file=sys.stderr,
+        )
         return 2
     if args.dry_run:
         if args.format != "json":
@@ -4634,7 +4661,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser(
         "forget",
         aliases=["delete"],
-        help="Delete a note by id or bulk-delete with --before, --session or --tag "
+        help="Delete a note by id or bulk-delete with --before, --session, --tag or --untagged "
         "(alias: delete).",
     )
     p.add_argument("record_id", nargs="?", default=None)
@@ -4653,6 +4680,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--tag",
         default=None,
         help="Delete notes carrying this tag (use --yes to confirm).",
+    )
+    p.add_argument(
+        "--untagged",
+        action="store_true",
+        help="Delete notes without tags (preview only, unless --yes is given).",
     )
     p.add_argument("--yes", action="store_true", help="Confirm bulk deletion without prompting.")
     p.add_argument("--format", choices=("json",), help="Print a single-line JSON deletion summary.")

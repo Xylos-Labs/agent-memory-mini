@@ -5170,3 +5170,41 @@ def test_resolve_value_only_reports_missing_values_and_conflicting_options(tmp_p
     assert (invalid.returncode, invalid.stdout) == (2, "")
     assert "--explain" in invalid.stderr and "--value-only" in invalid.stderr
     assert not (tmp_path / "memory.jsonl").exists()
+
+
+def test_forget_untagged_preview_and_confirm(tmp_path):
+    for session in ("one", "two"):
+        assert _run(tmp_path, "remember", "drop " + session, "--session", session).returncode == 0
+    assert _run(tmp_path, "remember", "keep", "--tags", "work").returncode == 0
+    path = tmp_path / "memory.jsonl"
+    before = path.read_bytes()
+    preview = _run(tmp_path, "forget", "--untagged")
+    assert preview.returncode == 0
+    assert "Would delete 2 untagged notes" in preview.stdout
+    assert path.read_bytes() == before
+    dry = _run(tmp_path, "forget", "--untagged", "--yes", "--dry-run", "--format", "json")
+    assert json.loads(dry.stdout) == {"matched": 2, "deleted": 0, "dry_run": True}
+    assert path.read_bytes() == before
+    done = _run(tmp_path, "forget", "--untagged", "--yes", "--format", "json")
+    assert json.loads(done.stdout) == {"matched": 2, "deleted": 2, "dry_run": False}
+    assert [r["text"] for r in store_mod.load_all(path)] == ["keep"]
+
+
+@pytest.mark.parametrize(
+    "target", [["abc"], ["--tag", "x"], ["--session", "a"], ["--before", "2026-01-01"]]
+)
+def test_forget_untagged_rejects_other_targets(tmp_path, target):
+    assert _run(tmp_path, "remember", "keep").returncode == 0
+    path = tmp_path / "memory.jsonl"
+    before = path.read_bytes()
+    result = _run(tmp_path, "forget", "--untagged", *target, "--yes")
+    assert result.returncode == 2
+    assert "--untagged" in result.stderr
+    assert path.read_bytes() == before
+
+
+def test_forget_untagged_missing_store(tmp_path):
+    result = _run(tmp_path, "forget", "--untagged", "--yes")
+    assert result.returncode == 0
+    assert "Deleted 0 untagged notes" in result.stdout
+    assert not (tmp_path / "memory.jsonl").exists()
