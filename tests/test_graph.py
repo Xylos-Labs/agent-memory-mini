@@ -333,3 +333,26 @@ def test_python_api_graph(tmp_path):
         memory.remember("bad link", links=["nope1234"])
     with pytest.raises(ValueError):
         memory.graph("nope1234")
+
+
+def test_cli_graph_limit_caps_records_and_validates(tmp_path, capsys):
+    path = tmp_path / "memory.jsonl"
+    records = [
+        _rec("aa11", "first"),
+        _rec("bb22", "second", links=["aa11"]),
+        _rec("cc33", "third", links=["bb22"]),
+    ]
+    path.write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
+    args = ("--store", str(path), "graph")
+    code, out, err = _run(capsys, *args, "--format", "dot", "--limit", "2")
+    assert (code, err) == (0, "")
+    assert '"aa11"' in out and '"bb22"' in out and '"cc33"' not in out
+    code, out, err = _run(capsys, *args, "aa11", "--depth", "2", "--limit", "2")
+    assert (code, err) == (0, "")
+    payload = json.loads(out)
+    assert payload["note"]["id"] == "aa11"
+    assert [item["id"] for item in payload["neighbours"]] == ["bb22"]
+    for bad in ("0", "-2"):
+        code, out, err = _run(capsys, *args, "--format", "dot", "--limit", bad)
+        assert (code, out) == (2, "")
+        assert "--limit must be a positive integer" in err
