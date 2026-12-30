@@ -4219,6 +4219,20 @@ def test_cli_conflicts_lists_both_source_ids(tmp_path):
     assert out["conflicts"][0]["source_ids"] == ["aaaa0001", "aaaa0002"]
 
 
+def test_cli_conflicts_format_json_is_single_line(tmp_path):
+    _login_decision_store(tmp_path)
+    default = _run(tmp_path, "conflicts", "login.rate_limit")
+    assert default.returncode == 0, default.stderr
+    result = _run(tmp_path, "conflicts", "login.rate_limit", "--format", "json")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.count(chr(10)) == 1
+    assert json.loads(result.stdout) == json.loads(default.stdout)
+
+    bad = _run(tmp_path, "conflicts", "login.rate_limit", "--format", "yaml")
+    assert bad.returncode == 2
+    assert "invalid choice" in bad.stderr
+
+
 def test_cli_conflicts_empty_store_has_no_conflicts(tmp_path):
     result = _run(tmp_path, "conflicts", "login.rate_limit")
     assert result.returncode == 0, result.stderr

@@ -565,6 +565,8 @@ python -m agent_memory resolve login.rate_limit --at 2026-12-12 --scope mobile
 
 # Proactively check whether two decision notes contradict each other
 python -m agent_memory conflicts login.rate_limit
+# Same conflict report as single-line JSON
+python -m agent_memory conflicts login.rate_limit --format json
 # lists each conflicting pair with both source ids and the overlap window
 ```
 

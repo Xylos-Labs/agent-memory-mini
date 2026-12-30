@@ -1,9 +1,11 @@
-## What changed
+## What changed?
 
-## Why
+## Why?
 
-## Checks
-- [ ] Tests added or updated, full suite green
-- [ ] CHANGELOG entry added under Unreleased
+## How was it tested?
+- `python -m pytest -q` — result:
 
-If this project helped you, a star helps other developers find it. Thank you.
+## Checklist
+- [ ] One focused change per PR
+- [ ] Tests added or updated
+- [ ] `python -m pytest -q` passes
