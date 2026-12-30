@@ -1490,6 +1490,14 @@ def cmd_sessions(args) -> int:
         counts = dict(sorted(counts.items(), key=lambda item: item[0]))
     if args.limit is not None:
         counts = dict(list(counts.items())[: args.limit])
+    if args.json and args.format != "json":
+        print(f"error: --json cannot be combined with --format {args.format}", file=sys.stderr)
+        return 2
+    if args.format == "csv":
+        writer = csv.writer(sys.stdout, lineterminator="\n")
+        writer.writerow(["session", "count"])
+        writer.writerows(counts.items())
+        return 0
     _print_json(counts, single_line=args.json)
     return 0
 
@@ -1507,6 +1515,9 @@ def cmd_sessions_prune(args) -> int:
         return 2
     if getattr(args, "sort", None):
         print("error: --sort cannot be used with sessions prune", file=sys.stderr)
+        return 2
+    if getattr(args, "format", "json") != "json":
+        print("error: --format only applies to listing sessions", file=sys.stderr)
         return 2
     days = None
     if args.older_than is not None:
@@ -1594,6 +1605,9 @@ def cmd_sessions_rename(args) -> int:
     """Rename a session on every note; mirrors tags rename."""
     if getattr(args, "json", False):
         print("error: --json cannot be used with sessions rename", file=sys.stderr)
+        return 2
+    if getattr(args, "format", "json") != "json":
+        print("error: --format only applies to listing sessions", file=sys.stderr)
         return 2
     old = (args.old_name or "").strip()
     new = (args.new_name or "").strip()
@@ -4540,6 +4554,12 @@ def build_parser() -> argparse.ArgumentParser:
         "sessions", aliases=["groups"], help="List sessions and their note counts (alias: groups)."
     )
     p.add_argument("--json", action="store_true", help="Print the session counts on one JSON line.")
+    p.add_argument(
+        "--format",
+        choices=("json", "csv"),
+        default="json",
+        help="Print session counts as JSON (default) or CSV with session,count columns.",
+    )
     p.add_argument(
         "--sort",
         choices=("count", "name"),

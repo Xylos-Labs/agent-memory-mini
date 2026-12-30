@@ -3281,6 +3281,36 @@ def test_cli_sessions_lists_most_populated_first(tmp_path):
     assert list(json.loads(result.stdout).items()) == [("auth", 2), ("billing", 1)]
 
 
+def test_cli_sessions_csv_output(tmp_path):
+    for note, session in [("one", "auth"), ("two", "auth"), ("three", "billing"), ("four", "a,b")]:
+        saved = _run(tmp_path, "remember", note, "--session", session)
+        assert saved.returncode == 0, saved.stderr
+
+    result = _run(tmp_path, "sessions", "--format", "csv")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == 'session,count\nauth,2\nbilling,1\n"a,b",1\n'
+
+    limited = _run(tmp_path, "sessions", "--format", "csv", "--sort", "name", "--limit", "2")
+    assert limited.returncode == 0, limited.stderr
+    assert limited.stdout == 'session,count\n"a,b",1\nauth,2\n'
+
+    conflict = _run(tmp_path, "sessions", "--json", "--format", "csv")
+    assert conflict.returncode == 2
+    assert conflict.stdout == ""
+    assert "--json cannot be combined with --format csv" in conflict.stderr
+
+    for command in (("prune", "--empty"), ("rename", "old", "new")):
+        rejected = _run(tmp_path, "sessions", "--format", "csv", *command)
+        assert rejected.returncode == 2
+        assert "--format only applies to listing sessions" in rejected.stderr
+
+
+def test_cli_sessions_csv_empty_store(empty_store_dir):
+    result = _run(empty_store_dir, "sessions", "--format", "csv")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "session,count\n"
+
+
 def test_cli_sessions_empty_store(empty_store_dir):
     result = _run(empty_store_dir, "sessions")
     assert result.returncode == 0, result.stderr
