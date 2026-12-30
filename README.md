@@ -376,6 +376,7 @@ python -m agent_memory tags --session auth
 # Keep tags used in at least two notes in auth, then show the five most frequent
 python -m agent_memory tags --session auth --min-count 2 --sort count --limit 5
 python -m agent_memory tags --json   # one line, for scripts
+python -m agent_memory tags --format csv  # tag,count CSV rows for spreadsheets
 
 # Rename a tag on every note, for bulk tag cleanup; the changed count is
 # printed. Renaming into an existing tag merges them (a note carrying both

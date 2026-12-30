@@ -1586,6 +1586,14 @@ def cmd_tags(args) -> int:
         counts = dict(sorted(counts.items(), key=lambda item: item[0]))
     if args.limit is not None:
         counts = dict(list(counts.items())[: args.limit])
+    if args.json and args.format != "json":
+        print(f"error: --json cannot be combined with --format {args.format}", file=sys.stderr)
+        return 2
+    if args.format == "csv":
+        writer = csv.writer(sys.stdout, lineterminator="\n")
+        writer.writerow(["tag", "count"])
+        writer.writerows(counts.items())
+        return 0
     _print_json(counts, single_line=args.json)
     return 0
 
@@ -1627,6 +1635,7 @@ def cmd_tags_rename(args) -> int:
         or getattr(args, "sort", None)
         or getattr(args, "limit", None) is not None
         or getattr(args, "json", False)
+        or getattr(args, "format", "json") != "json"
     ):
         print(
             "error: --session, --sort, --limit, and --json only apply to listing tags; "
@@ -4599,6 +4608,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Order tags by count (highest first) or name.",
     )
     p.add_argument("--json", action="store_true", help="Print the JSON result on one line.")
+    p.add_argument(
+        "--format",
+        choices=("json", "csv"),
+        default="json",
+        help="Print tag counts as JSON (default) or CSV with tag,count columns.",
+    )
     p.add_argument(
         "--limit", type=int, help="Show only the first N tags after sorting (default: all)."
     )

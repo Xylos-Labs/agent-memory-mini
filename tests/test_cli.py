@@ -3507,6 +3507,36 @@ def test_cli_tags_lists_most_used_first(tmp_path):
     ]
 
 
+def test_cli_tags_csv_output(tmp_path):
+    _run(tmp_path, "remember", "note 1", "--tags", "bug,auth", "--session", "work")
+    _run(tmp_path, "remember", "note 2", "--tags", "bug", "--session", "work")
+
+    result = _run(tmp_path, "tags", "--session", "work", "--format", "csv")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "tag,count\nbug,2\nauth,1\n"
+
+    limited = _run(
+        tmp_path, "tags", "--session", "work", "--format", "csv", "--sort", "name", "--limit", "1"
+    )
+    assert limited.returncode == 0, limited.stderr
+    assert limited.stdout == "tag,count\nauth,1\n"
+
+    conflict = _run(tmp_path, "tags", "--json", "--format", "csv")
+    assert conflict.returncode == 2
+    assert conflict.stdout == ""
+    assert "--json cannot be combined with --format csv" in conflict.stderr
+
+    rejected = _run(tmp_path, "tags", "--format", "csv", "rename", "bug", "defect")
+    assert rejected.returncode == 2
+    assert "only apply to listing tags" in rejected.stderr
+
+
+def test_cli_tags_csv_empty_store(empty_store_dir):
+    result = _run(empty_store_dir, "tags", "--format", "csv")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "tag,count\n"
+
+
 def test_cli_tags_empty_store(empty_store_dir):
     result = _run(empty_store_dir, "tags")
     assert result.returncode == 0, result.stderr
