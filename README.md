@@ -218,6 +218,10 @@ printf '%s\n' "login review notes" | python -m agent_memory remember --stdin --t
 python -m agent_memory remember --from-file notes.txt --tags auth --session auth
 python -m agent_memory remember "login rollout" --date 2026-11-25 --tags auth --session auth
 
+# Record where the note came from (stored as the note's source field;
+# a blank --source fails with exit code 2)
+python -m agent_memory remember "fixed login bug" --tags bug --source "slack #auth"
+
 # Expire a short-lived note after a relative span instead of typing a full
 # --valid-until date: --expires takes hours, days or weeks (12h, 7d, 2w)
 # and stores the computed valid_until. It works on plain notes and on
@@ -311,6 +315,7 @@ python -m agent_memory sessions --sort count   # most notes first, ties by name
 python -m agent_memory sessions --sort name    # alphabetical
 python -m agent_memory sessions --sort count --limit 5  # five most active sessions
 python -m agent_memory sessions --json         # same counts on one line, for scripts
+python -m agent_memory sessions --format csv   # session,count CSV rows for spreadsheets
 python -m agent_memory sessions rename work office   # move every note in one session
 
 # Prune stale sessions: preview first, then confirm with --yes
@@ -467,6 +472,11 @@ python -m agent_memory summary --format csv --out summary.csv
 
 # Show only the top three tags
 python -m agent_memory summary --top 3
+
+# Summarise only notes carrying a tag (works with --smart too)
+python -m agent_memory summary --tag bug
+python -m agent_memory summary --tag bug --session auth --days 30
+python -m agent_memory summary --tag bug --format csv
 
 # Extractive smart summary: the most representative notes, ranked by
 # TF-IDF centrality (no LLM, the notes themselves, best first).
@@ -627,6 +637,7 @@ agent-memory graph a1b2c3d4            # neighbours, with depth and weight
 agent-memory graph a1b2c3d4 --depth 2  # walk two hops
 agent-memory graph a1b2c3d4 --session work  # neighbours within work
 agent-memory graph --session work --format dot > work.dot
+agent-memory graph --limit 50 --format dot > first50.dot  # only the first 50 notes
 agent-memory graph --format dot > memory.dot  # export the whole graph
 agent-memory graph a1b2c3d4 --depth 2 --format dot > nearby.dot
 agent-memory graph --format mermaid > memory.mmd  # export for Mermaid
@@ -641,6 +652,10 @@ including isolated notes, and label edges with their weight and link or tag
 reason, but do not include note text.
 The DOT file includes note IDs (even isolated ones), edge weights and link
 or tag labels, not note text. Review IDs and tags before sharing it.
+
+With `--limit N`, the graph includes only the first N notes (in store order)
+after `--session` filtering, for JSON, DOT and Mermaid output alike. A
+`record_id` outside those N notes is reported as not found.
 
 By default `graph` includes all sessions. With `--session NAME`, only notes
 in that session count when resolving ID prefixes, weighing tags and walking
@@ -697,7 +712,7 @@ hits = soc.recall("credential stuffing", schema_name="incident")
 ```
 
 ```bash
-agent-memory packs list
+agent-memory packs list --format json  # list built-in packs as JSON
 agent-memory packs show soc
 agent-memory packs validate examples/packs/bank_pack.example.json
 python examples/packs/demo_packs.py
@@ -985,6 +1000,8 @@ agent-memory workspace list
 #   default (.agent-memory/memory.jsonl)
 # * myproject (/home/user/projects/myproject/.agent-memory/memory.jsonl)
 agent-memory workspace list --json
+# Same JSON with --format json
+agent-memory workspace list --format json
 
 # Show the current workspace first, then sort the rest by name
 agent-memory workspace list --sort current

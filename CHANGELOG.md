@@ -9,6 +9,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - `conflicts --format json` prints the conflict JSON on one line; without it the default multi-line JSON is unchanged.
+- `sessions --format csv` prints session counts as `session,count` CSV rows;
+  `--json` cannot be combined with `--format csv` (#497).
+- `remember --source TEXT` stores where a note came from in the note's
+  `source` field; a blank value is rejected with exit code 2.
+- `workspace list --format json` prints the workspace names, stores and current marker as JSON, the same as `--json`.
+- `summary --tag TAG` filters the counts, latest notes and Markdown/CSV
+  output to notes carrying that tag, without needing `--smart`.
+- `packs list --format json` prints the built-in pack manifests as JSON, the same as `--json`.
+- `graph --limit N` includes only the first N notes (after `--session` filtering)
+  in JSON, DOT and Mermaid output (#495).
 - Try the Python API with an isolated store in `examples/quickstart.py` (#413).
 - `graph --format mermaid` exports all notes or a selected note's
   neighbours as a Mermaid flowchart, including isolated note IDs and
