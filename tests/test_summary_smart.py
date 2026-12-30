@@ -109,10 +109,12 @@ def test_cli_summary_plain_output_unchanged_and_smart_flags_rejected(tmp_path):
     payload = json.loads(plain.stdout)
     assert "smart" not in payload
     assert payload["total"] == 1
-    for args in (("summary", "--limit", "2"), ("summary", "--tag", "bug")):
-        rejected = _run(tmp_path, *args)
-        assert rejected.returncode == 2
-        assert "--smart" in rejected.stderr
+    rejected = _run(tmp_path, "summary", "--limit", "2")
+    assert rejected.returncode == 2
+    assert "--smart" in rejected.stderr
+    tagged = _run(tmp_path, "summary", "--tag", "bug")
+    assert tagged.returncode == 0, tagged.stderr
+    assert json.loads(tagged.stdout)["total"] == 0
     bad_limit = _run(tmp_path, "summary", "--smart", "--limit", "0")
     assert bad_limit.returncode == 2
     assert "--limit" in bad_limit.stderr

@@ -468,6 +468,11 @@ python -m agent_memory summary --format csv --out summary.csv
 # Show only the top three tags
 python -m agent_memory summary --top 3
 
+# Summarise only notes carrying a tag (works with --smart too)
+python -m agent_memory summary --tag bug
+python -m agent_memory summary --tag bug --session auth --days 30
+python -m agent_memory summary --tag bug --format csv
+
 # Extractive smart summary: the most representative notes, ranked by
 # TF-IDF centrality (no LLM, the notes themselves, best first).
 # --limit caps how many are shown (default 5); --session, --tag and

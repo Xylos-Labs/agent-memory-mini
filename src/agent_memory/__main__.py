@@ -1333,8 +1333,11 @@ def cmd_summary(args) -> int:
     if args.format == "csv" and (smart or args.json):
         print("error: --format csv cannot be combined with --smart or --json", file=sys.stderr)
         return 2
-    if not smart and (getattr(args, "limit", None) is not None or getattr(args, "tag", None)):
-        print("error: --limit and --tag need --smart", file=sys.stderr)
+    if getattr(args, "tag", None) is not None and not args.tag.strip():
+        print("error: --tag must not be empty", file=sys.stderr)
+        return 2
+    if not smart and getattr(args, "limit", None) is not None:
+        print("error: --limit needs --smart", file=sys.stderr)
         return 2
     if smart and args.top is not None:
         print("error: --top cannot be used with --smart (use --limit)", file=sys.stderr)
@@ -1348,10 +1351,10 @@ def cmd_summary(args) -> int:
         records = [r for r in records if r.get("session") == session]
     if args.session:
         records = [r for r in records if r.get("session") == args.session]
+    if args.tag:
+        tag = args.tag.strip().lower()
+        records = [r for r in records if tag in {t.lower() for t in r.get("tags", [])}]
     if smart:
-        if args.tag:
-            tag = args.tag.strip().lower()
-            records = [r for r in records if tag in {t.lower() for t in r.get("tags", [])}]
         records = summary_mod.recent_records(records, args.days)
         result = summary_mod.smart_summary(
             records, limit=args.limit if args.limit is not None else 5
@@ -4466,7 +4469,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="With --smart, maximum representative notes to show (default: 5).",
     )
-    p.add_argument("--tag", default=None, help="With --smart, only rank notes having this tag.")
+    p.add_argument("--tag", default=None, help="Only summarise notes having this tag.")
     p.add_argument(
         "--format",
         choices=("json", "markdown", "csv"),
