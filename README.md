@@ -630,6 +630,7 @@ agent-memory graph a1b2c3d4            # neighbours, with depth and weight
 agent-memory graph a1b2c3d4 --depth 2  # walk two hops
 agent-memory graph a1b2c3d4 --session work  # neighbours within work
 agent-memory graph --session work --format dot > work.dot
+agent-memory graph --limit 50 --format dot > first50.dot  # only the first 50 notes
 agent-memory graph --format dot > memory.dot  # export the whole graph
 agent-memory graph a1b2c3d4 --depth 2 --format dot > nearby.dot
 agent-memory graph --format mermaid > memory.mmd  # export for Mermaid
@@ -644,6 +645,10 @@ including isolated notes, and label edges with their weight and link or tag
 reason, but do not include note text.
 The DOT file includes note IDs (even isolated ones), edge weights and link
 or tag labels, not note text. Review IDs and tags before sharing it.
+
+With `--limit N`, the graph includes only the first N notes (in store order)
+after `--session` filtering, for JSON, DOT and Mermaid output alike. A
+`record_id` outside those N notes is reported as not found.
 
 By default `graph` includes all sessions. With `--session NAME`, only notes
 in that session count when resolving ID prefixes, weighing tags and walking
@@ -700,7 +705,7 @@ hits = soc.recall("credential stuffing", schema_name="incident")
 ```
 
 ```bash
-agent-memory packs list
+agent-memory packs list --format json  # list built-in packs as JSON
 agent-memory packs show soc
 agent-memory packs validate examples/packs/bank_pack.example.json
 python examples/packs/demo_packs.py
