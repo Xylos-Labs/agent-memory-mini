@@ -39,6 +39,10 @@ agent-memory ask "what did the supervisor say"
 
 ## Quick start
 
+New to the terminal? Follow the step-by-step
+[student quickstart guide](docs/STUDENT-QUICKSTART.md) for a first session
+with the command line.
+
 To try the Python API from a source checkout, run these commands at the repository root.
 The example writes two sample notes to a temporary store, opens it again, and
 prints matching notes. It removes the temporary directory on exit and leaves

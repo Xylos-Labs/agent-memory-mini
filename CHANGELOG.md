@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Student quickstart guide in `docs/STUDENT-QUICKSTART.md`, linked from the
+  README Quick start, for installing and running first commands (#509).
 - Try the Python API with an isolated store in `examples/quickstart.py` (#413).
 - `graph --format mermaid` exports all notes or a selected note's
   neighbours as a Mermaid flowchart, including isolated note IDs and
