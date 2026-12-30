@@ -1380,6 +1380,18 @@ def cmd_count(args) -> int:
     if args.days is not None and args.days < 1:
         print("error: --days must be a positive integer", file=sys.stderr)
         return 2
+    after = before = None
+    if args.after is not None:
+        after = _parse_date(args.after, "--after")
+        if after is None:
+            return 2
+    if args.before is not None:
+        before = _parse_date(args.before, "--before")
+        if before is None:
+            return 2
+    if after is not None and before is not None and after > before:
+        print("error: --after must be on or before --before", file=sys.stderr)
+        return 2
     records = store_mod.load_all(_store_path(args), passphrase=_passphrase_for(_store_path(args)))
     session = _default_session(args)
     if session:
@@ -1389,6 +1401,7 @@ def cmd_count(args) -> int:
         records = [r for r in records if tag in {t.lower() for t in r.get("tags", [])}]
     if args.days is not None:
         records = summary_mod.recent_records(records, args.days)
+    records = summary_mod.filter_by_date(records, after, before)
     print(json.dumps({"count": len(records)}, ensure_ascii=False))
     return 0
 
@@ -1706,6 +1719,17 @@ def cmd_export(args) -> int:
         records = records[: args.limit]
     if args.format == "obsidian":
         return _export_obsidian(args, records)
+    if args.format == "xml":
+        # Validate the whole document before opening (and truncating) --out.
+        document = _render_export_xml(records)
+        if args.out:
+            Path(args.out).write_text(document, encoding="utf-8", newline="")
+        else:
+            # XML without a declaration defaults to UTF-8, regardless of the shell's encoding.
+            if sys.stdout.encoding != "utf-8":
+                document = document.encode("ascii", "xmlcharrefreplace").decode("ascii")
+            sys.stdout.write(document)
+        return 0
     if args.out:
         with open(args.out, "w", newline="", encoding="utf-8") as out:
             return _export_records(args, records, out, columns)
@@ -1741,6 +1765,32 @@ def _export_column_value(record, column: str) -> str:
     if column == "tags":
         return ";".join(record.get("tags", []))
     return record.get(column, "")
+
+
+def _render_export_xml(records) -> str:
+    """Render one XML document, including when no notes match."""
+    import xml.etree.ElementTree as ET
+
+    root = ET.Element("notes")
+    for record in records:
+        note = ET.SubElement(root, "note")
+        for field in ("id", "timestamp", "session", "title", "text"):
+            if field == "title" and not record.get(field):
+                continue
+            ET.SubElement(note, field).text = str(record.get(field, ""))
+        values = record.get("tags", [])
+        if not isinstance(values, list):
+            raise ValueError("note tags must be a list for XML export")
+        tags = ET.SubElement(note, "tags")
+        for tag in values:
+            ET.SubElement(tags, "tag").text = tag
+
+    document = ET.tostring(root, encoding="unicode")
+    # ElementTree escapes markup but allows characters forbidden by XML 1.0.
+    if re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]", document):
+        raise ValueError("selected notes contain a character that XML 1.0 cannot represent")
+    # XML parsers normalize literal carriage returns to newlines.
+    return document.replace("\r", "&#13;") + "\n"
 
 
 def _render_export_html(records) -> str:
@@ -4442,6 +4492,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--tag", default=None, help="Only count notes having this tag.")
     p.add_argument("--days", type=int, help="Only count notes from the last N days.")
+    p.add_argument("--after", help="Count notes on or after this UTC date (YYYY-MM-DD).")
+    p.add_argument("--before", help="Count notes on or before this UTC date (YYYY-MM-DD).")
     p.set_defaults(func=cmd_count)
 
     p = sub.add_parser(
@@ -4571,12 +4623,12 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser(
         "export",
         aliases=["download"],
-        help="Export notes as CSV, JSONL, JSON, Markdown, HTML, plain text, an Obsidian vault "
+        help="Export notes as CSV, JSONL, JSON, XML, Markdown, HTML, plain text, an Obsidian vault "
         "directory or a handoff brief.",
     )
     p.add_argument(
         "--format",
-        choices=("csv", "jsonl", "json", "markdown", "html", "obsidian", "handoff", "txt"),
+        choices=("csv", "jsonl", "json", "xml", "markdown", "html", "obsidian", "handoff", "txt"),
         default="csv",
         help="Output format (default csv). Use txt for note text separated by blank lines.",
     )

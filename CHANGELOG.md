@@ -9,6 +9,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - Preview untagged notes with `forget --untagged` and confirm deletion with `--yes` (#409).
+- `export --format xml` writes selected notes and their tags as one XML document (#397).
+- `count --after DATE --before DATE` counts notes in an inclusive UTC date range.
 - `graph --format mermaid` exports all notes or a selected note's
   neighbours as a Mermaid flowchart, including isolated note IDs and
   edge reasons and weights; JSON and DOT output are unchanged.
