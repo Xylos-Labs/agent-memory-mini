@@ -3825,7 +3825,7 @@ def cmd_packs(args) -> int:
     """List, show or validate sector pack manifests (Pack SDK)."""
     registry = packs_mod.builtin_registry()
     if args.packs_command == "list":
-        if args.json:
+        if args.json or args.format == "json":
             _print_json([pack.to_dict() for pack in registry.list()])
         else:
             for pack in registry.list():
@@ -5070,6 +5070,11 @@ def build_parser() -> argparse.ArgumentParser:
     pack_sub = p.add_subparsers(dest="packs_command", required=True)
     pp = pack_sub.add_parser("list", help="List the built-in reference packs.")
     pp.add_argument("--json", action="store_true", help="Print manifests as JSON.")
+    pp.add_argument(
+        "--format",
+        choices=("json",),
+        help="Print manifests as JSON (same as --json).",
+    )
     pp.set_defaults(func=cmd_packs)
     pp = pack_sub.add_parser("show", help="Show one built-in reference pack.")
     pp.add_argument("name", help="Pack name, for example soc.")

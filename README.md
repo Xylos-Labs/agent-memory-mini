@@ -695,7 +695,7 @@ hits = soc.recall("credential stuffing", schema_name="incident")
 ```
 
 ```bash
-agent-memory packs list
+agent-memory packs list --format json  # list built-in packs as JSON
 agent-memory packs show soc
 agent-memory packs validate examples/packs/bank_pack.example.json
 python examples/packs/demo_packs.py
