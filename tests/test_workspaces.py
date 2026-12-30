@@ -189,6 +189,20 @@ def test_cli_workspace_list_json_empty_and_populated(tmp_path):
     ]
 
 
+def test_cli_workspace_list_format_json(tmp_path):
+    default_store = str(Path(".agent-memory") / "memory.jsonl")
+    result = _run_ws(tmp_path, "workspace", "list", "--format", "json")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.count(chr(10)) == 1
+    assert json.loads(result.stdout) == [
+        {"name": "default", "store": default_store, "current": True}
+    ]
+
+    bad = _run_ws(tmp_path, "workspace", "list", "--format", "xml")
+    assert bad.returncode == 2
+    assert "invalid choice" in bad.stderr
+
+
 def test_cli_workspace_requires_subcommand(tmp_path):
     result = _run_ws(tmp_path, "workspace")
     assert result.returncode == 2
