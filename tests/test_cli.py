@@ -10,6 +10,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -97,6 +98,26 @@ def test_cli_remember_quiet_saves_without_printing(tmp_path):
     assert invalid.returncode == 2
     assert "remember requires text" in invalid.stderr
     assert store.read_bytes() == before
+
+
+def test_cli_count_accepts_inclusive_date_bounds(tmp_path):
+    timestamps = (
+        "2026-01-03T00:30:00+01:00",  # January 2 in UTC
+        "2026-01-03T00:00:00+00:00",
+        "2026-01-06T00:30:00+01:00",  # January 5 in UTC
+    )
+    for i, timestamp in enumerate(timestamps):
+        result = _run(tmp_path, "remember", f"note {i}", "--date", timestamp)
+        assert result.returncode == 0, result.stderr
+    assert json.loads(_run(tmp_path, "count").stdout) == {"count": 3}
+    bounded = _run(tmp_path, "count", "--after", "2026-01-03", "--before", "2026-01-05")
+    assert bounded.returncode == 0, bounded.stderr
+    assert json.loads(bounded.stdout) == {"count": 2}
+    for flags in (["--after", "invalid"], ["--after", "2026-01-05", "--before", "2026-01-03"]):
+        invalid = _run(tmp_path, "count", *flags)
+        assert invalid.returncode == 2
+        assert "--after" in invalid.stderr
+        assert not invalid.stdout
 
 
 def test_cli_version_without_subcommand(tmp_path):
@@ -2791,8 +2812,72 @@ def test_cli_export_days_rejects_nonpositive_values(tmp_path, days):
     assert out.read_text(encoding="utf-8") == "keep this"
 
 
-def test_cli_export_unknown_format(tmp_path):
+def test_cli_export_xml_preserves_note_content(tmp_path):
+    note = {
+        "id": "a1",
+        "timestamp": "2026-12-20T09:00:00+00:00",
+        "session": "R&D",
+        "title": "A < B",
+        "text": "café 中文 📌\r\n</text><note/>\t& ]]>",
+        "tags": ["a&b", "one,two"],
+    }
+    store_mod.write_all(tmp_path / "memory.jsonl", [note, {"id": "b2", "text": "plain"}])
+    result = _run(tmp_path, "export", "--format", "xml", extra_env={"PYTHONIOENCODING": "ascii"})
+    assert result.returncode == 0, result.stderr
+    root = ET.fromstring(result.stdout)
+    assert root.tag == "notes"
+    first, second = root.findall("note")
+    for field in ("id", "timestamp", "session", "title", "text"):
+        assert first.findtext(field) == note[field]
+    assert [tag.text for tag in first.findall("tags/tag")] == note["tags"]
+    assert second.findtext("id") == "b2"
+    assert second.find("title") is None
+    assert second.find("tags") is not None
+    assert second.findall("tags/tag") == []
+
+
+def test_cli_export_xml_filters_before_sort_and_limit(tmp_path):
+    for text, tag in [("apple", "skip"), ("pear", "keep"), ("banana", "keep")]:
+        assert _run(tmp_path, "remember", text, "--tags", tag).returncode == 0
+    out = tmp_path / "notes.xml"
+    args = ("export", "--format", "xml", "--tag", "keep", "--sort", "title", "--limit", "1")
+    result = _run(tmp_path, *args, "--out", str(out))
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == ""
+    assert [node.text for node in ET.parse(out).findall("note/text")] == ["banana"]
+
+
+def test_cli_export_xml_empty_store(tmp_path):
     result = _run(tmp_path, "export", "--format", "xml")
+    assert result.returncode == 0, result.stderr
+    root = ET.fromstring(result.stdout)
+    assert root.tag == "notes"
+    assert len(root) == 0
+
+
+@pytest.mark.parametrize("bad_char", ["\0", "\ufffe"])
+def test_cli_export_xml_rejects_invalid_characters_before_writing(tmp_path, bad_char):
+    store_mod.write_all(tmp_path / "memory.jsonl", [{"id": "a1", "text": f"a{bad_char}b"}])
+    out = tmp_path / "notes.xml"
+    out.write_text("keep me", encoding="utf-8")
+    result = _run(tmp_path, "export", "--format", "xml", "--out", str(out))
+    assert result.returncode == 2
+    assert "XML 1.0" in result.stderr
+    assert result.stdout == ""
+    assert out.read_text(encoding="utf-8") == "keep me"
+
+
+@pytest.mark.parametrize("tags", [None, "one,two"])
+def test_cli_export_xml_rejects_malformed_tags(tmp_path, tags):
+    store_mod.write_all(tmp_path / "memory.jsonl", [{"id": "a1", "text": "test", "tags": tags}])
+    result = _run(tmp_path, "export", "--format", "xml")
+    assert result.returncode == 2
+    assert "tags must be a list" in result.stderr
+    assert result.stdout == ""
+
+
+def test_cli_export_unknown_format(tmp_path):
+    result = _run(tmp_path, "export", "--format", "unknown")
     assert result.returncode == 2
     assert "invalid choice" in result.stderr
 
@@ -5169,4 +5254,42 @@ def test_resolve_value_only_reports_missing_values_and_conflicting_options(tmp_p
     invalid = _run(tmp_path, "resolve", "missing", "--value-only", "--explain")
     assert (invalid.returncode, invalid.stdout) == (2, "")
     assert "--explain" in invalid.stderr and "--value-only" in invalid.stderr
+    assert not (tmp_path / "memory.jsonl").exists()
+
+
+def test_forget_untagged_preview_and_confirm(tmp_path):
+    for session in ("one", "two"):
+        assert _run(tmp_path, "remember", "drop " + session, "--session", session).returncode == 0
+    assert _run(tmp_path, "remember", "keep", "--tags", "work").returncode == 0
+    path = tmp_path / "memory.jsonl"
+    before = path.read_bytes()
+    preview = _run(tmp_path, "forget", "--untagged")
+    assert preview.returncode == 0
+    assert "Would delete 2 untagged notes" in preview.stdout
+    assert path.read_bytes() == before
+    dry = _run(tmp_path, "forget", "--untagged", "--yes", "--dry-run", "--format", "json")
+    assert json.loads(dry.stdout) == {"matched": 2, "deleted": 0, "dry_run": True}
+    assert path.read_bytes() == before
+    done = _run(tmp_path, "forget", "--untagged", "--yes", "--format", "json")
+    assert json.loads(done.stdout) == {"matched": 2, "deleted": 2, "dry_run": False}
+    assert [r["text"] for r in store_mod.load_all(path)] == ["keep"]
+
+
+@pytest.mark.parametrize(
+    "target", [["abc"], ["--tag", "x"], ["--session", "a"], ["--before", "2026-01-01"]]
+)
+def test_forget_untagged_rejects_other_targets(tmp_path, target):
+    assert _run(tmp_path, "remember", "keep").returncode == 0
+    path = tmp_path / "memory.jsonl"
+    before = path.read_bytes()
+    result = _run(tmp_path, "forget", "--untagged", *target, "--yes")
+    assert result.returncode == 2
+    assert "--untagged" in result.stderr
+    assert path.read_bytes() == before
+
+
+def test_forget_untagged_missing_store(tmp_path):
+    result = _run(tmp_path, "forget", "--untagged", "--yes")
+    assert result.returncode == 0
+    assert "Deleted 0 untagged notes" in result.stdout
     assert not (tmp_path / "memory.jsonl").exists()
