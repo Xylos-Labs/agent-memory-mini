@@ -44,6 +44,8 @@ agent-memory packs list
 agent-memory packs show soc
 agent-memory packs validate examples/packs/bank_pack.example.json
 agent-memory packs list --json
+# Same JSON manifests with --format json
+agent-memory packs list --format json
 ```
 
 ## Concepts

@@ -3281,6 +3281,36 @@ def test_cli_sessions_lists_most_populated_first(tmp_path):
     assert list(json.loads(result.stdout).items()) == [("auth", 2), ("billing", 1)]
 
 
+def test_cli_sessions_csv_output(tmp_path):
+    for note, session in [("one", "auth"), ("two", "auth"), ("three", "billing"), ("four", "a,b")]:
+        saved = _run(tmp_path, "remember", note, "--session", session)
+        assert saved.returncode == 0, saved.stderr
+
+    result = _run(tmp_path, "sessions", "--format", "csv")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == 'session,count\nauth,2\nbilling,1\n"a,b",1\n'
+
+    limited = _run(tmp_path, "sessions", "--format", "csv", "--sort", "name", "--limit", "2")
+    assert limited.returncode == 0, limited.stderr
+    assert limited.stdout == 'session,count\n"a,b",1\nauth,2\n'
+
+    conflict = _run(tmp_path, "sessions", "--json", "--format", "csv")
+    assert conflict.returncode == 2
+    assert conflict.stdout == ""
+    assert "--json cannot be combined with --format csv" in conflict.stderr
+
+    for command in (("prune", "--empty"), ("rename", "old", "new")):
+        rejected = _run(tmp_path, "sessions", "--format", "csv", *command)
+        assert rejected.returncode == 2
+        assert "--format only applies to listing sessions" in rejected.stderr
+
+
+def test_cli_sessions_csv_empty_store(empty_store_dir):
+    result = _run(empty_store_dir, "sessions", "--format", "csv")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "session,count\n"
+
+
 def test_cli_sessions_empty_store(empty_store_dir):
     result = _run(empty_store_dir, "sessions")
     assert result.returncode == 0, result.stderr
@@ -3505,6 +3535,36 @@ def test_cli_tags_lists_most_used_first(tmp_path):
         ("bug", 2),
         ("copy", 1),
     ]
+
+
+def test_cli_tags_csv_output(tmp_path):
+    _run(tmp_path, "remember", "note 1", "--tags", "bug,auth", "--session", "work")
+    _run(tmp_path, "remember", "note 2", "--tags", "bug", "--session", "work")
+
+    result = _run(tmp_path, "tags", "--session", "work", "--format", "csv")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "tag,count\nbug,2\nauth,1\n"
+
+    limited = _run(
+        tmp_path, "tags", "--session", "work", "--format", "csv", "--sort", "name", "--limit", "1"
+    )
+    assert limited.returncode == 0, limited.stderr
+    assert limited.stdout == "tag,count\nauth,1\n"
+
+    conflict = _run(tmp_path, "tags", "--json", "--format", "csv")
+    assert conflict.returncode == 2
+    assert conflict.stdout == ""
+    assert "--json cannot be combined with --format csv" in conflict.stderr
+
+    rejected = _run(tmp_path, "tags", "--format", "csv", "rename", "bug", "defect")
+    assert rejected.returncode == 2
+    assert "only apply to listing tags" in rejected.stderr
+
+
+def test_cli_tags_csv_empty_store(empty_store_dir):
+    result = _run(empty_store_dir, "tags", "--format", "csv")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "tag,count\n"
 
 
 def test_cli_tags_empty_store(empty_store_dir):
@@ -4217,6 +4277,20 @@ def test_cli_conflicts_lists_both_source_ids(tmp_path):
     assert out["policy_key"] == "login.rate_limit"
     assert out["count"] == 1
     assert out["conflicts"][0]["source_ids"] == ["aaaa0001", "aaaa0002"]
+
+
+def test_cli_conflicts_format_json_is_single_line(tmp_path):
+    _login_decision_store(tmp_path)
+    default = _run(tmp_path, "conflicts", "login.rate_limit")
+    assert default.returncode == 0, default.stderr
+    result = _run(tmp_path, "conflicts", "login.rate_limit", "--format", "json")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.count(chr(10)) == 1
+    assert json.loads(result.stdout) == json.loads(default.stdout)
+
+    bad = _run(tmp_path, "conflicts", "login.rate_limit", "--format", "yaml")
+    assert bad.returncode == 2
+    assert "invalid choice" in bad.stderr
 
 
 def test_cli_conflicts_empty_store_has_no_conflicts(tmp_path):

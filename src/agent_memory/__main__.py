@@ -554,6 +554,10 @@ def cmd_remember(args) -> int:
     elif getattr(args, "suggest_tags_limit", None) is not None:
         print("error: --suggest-tags-limit needs --suggest-tags", file=sys.stderr)
         return 2
+    source = args.source.strip() if getattr(args, "source", None) is not None else None
+    if source == "":
+        print("error: --source must not be empty", file=sys.stderr)
+        return 2
     if not args.no_duplicate_check and not getattr(args, "dedupe", False):
         duplicate = store_mod.find_recent_duplicate(
             store_mod.load_all(store_path, passphrase=passphrase), text
@@ -580,6 +584,7 @@ def cmd_remember(args) -> int:
             passphrase=passphrase,
             dedupe=getattr(args, "dedupe", False),
             supersede_similar=getattr(args, "supersede_similar", False),
+            extra={"source": source} if source is not None else None,
         )
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -718,7 +723,8 @@ def cmd_conflicts(args) -> int:
             "scope": args.scope,
             "conflicts": found,
             "count": len(found),
-        }
+        },
+        single_line=args.format == "json",
     )
     return 0
 
@@ -759,7 +765,7 @@ def cmd_similar(args) -> int:
             ],
             "count": len(found),
         },
-        single_line=args.json,
+        single_line=args.json or args.format == "json",
     )
     return 0
 
@@ -1159,6 +1165,9 @@ def cmd_graph(args) -> int:
     if args.session is not None and not args.session.strip():
         print("error: --session must not be empty", file=sys.stderr)
         return 2
+    if args.limit is not None and not _validate_limit(args.limit):
+        print("error: --limit must be a positive integer", file=sys.stderr)
+        return 2
     if args.json and args.format != "json":
         print(f"error: --json cannot be combined with --format {args.format}", file=sys.stderr)
         return 2
@@ -1178,6 +1187,8 @@ def cmd_graph(args) -> int:
     records = store_mod.load_all(_store_path(args), passphrase=_passphrase_for(_store_path(args)))
     if args.session is not None:
         records = [r for r in records if summary_mod.record_session(r) == args.session]
+    if args.limit is not None:
+        records = records[: args.limit]
     try:
         if args.format == "dot":
             print(graph_mod.to_dot(records, args.record_id, depth=depth))
@@ -1333,8 +1344,11 @@ def cmd_summary(args) -> int:
     if args.format == "csv" and (smart or args.json):
         print("error: --format csv cannot be combined with --smart or --json", file=sys.stderr)
         return 2
-    if not smart and (getattr(args, "limit", None) is not None or getattr(args, "tag", None)):
-        print("error: --limit and --tag need --smart", file=sys.stderr)
+    if getattr(args, "tag", None) is not None and not args.tag.strip():
+        print("error: --tag must not be empty", file=sys.stderr)
+        return 2
+    if not smart and getattr(args, "limit", None) is not None:
+        print("error: --limit needs --smart", file=sys.stderr)
         return 2
     if smart and args.top is not None:
         print("error: --top cannot be used with --smart (use --limit)", file=sys.stderr)
@@ -1348,10 +1362,10 @@ def cmd_summary(args) -> int:
         records = [r for r in records if r.get("session") == session]
     if args.session:
         records = [r for r in records if r.get("session") == args.session]
+    if args.tag:
+        tag = args.tag.strip().lower()
+        records = [r for r in records if tag in {t.lower() for t in r.get("tags", [])}]
     if smart:
-        if args.tag:
-            tag = args.tag.strip().lower()
-            records = [r for r in records if tag in {t.lower() for t in r.get("tags", [])}]
         records = summary_mod.recent_records(records, args.days)
         result = summary_mod.smart_summary(
             records, limit=args.limit if args.limit is not None else 5
@@ -1490,6 +1504,14 @@ def cmd_sessions(args) -> int:
         counts = dict(sorted(counts.items(), key=lambda item: item[0]))
     if args.limit is not None:
         counts = dict(list(counts.items())[: args.limit])
+    if args.json and args.format != "json":
+        print(f"error: --json cannot be combined with --format {args.format}", file=sys.stderr)
+        return 2
+    if args.format == "csv":
+        writer = csv.writer(sys.stdout, lineterminator="\n")
+        writer.writerow(["session", "count"])
+        writer.writerows(counts.items())
+        return 0
     _print_json(counts, single_line=args.json)
     return 0
 
@@ -1507,6 +1529,9 @@ def cmd_sessions_prune(args) -> int:
         return 2
     if getattr(args, "sort", None):
         print("error: --sort cannot be used with sessions prune", file=sys.stderr)
+        return 2
+    if getattr(args, "format", "json") != "json":
+        print("error: --format only applies to listing sessions", file=sys.stderr)
         return 2
     days = None
     if args.older_than is not None:
@@ -1586,6 +1611,14 @@ def cmd_tags(args) -> int:
         counts = dict(sorted(counts.items(), key=lambda item: item[0]))
     if args.limit is not None:
         counts = dict(list(counts.items())[: args.limit])
+    if args.json and args.format != "json":
+        print(f"error: --json cannot be combined with --format {args.format}", file=sys.stderr)
+        return 2
+    if args.format == "csv":
+        writer = csv.writer(sys.stdout, lineterminator="\n")
+        writer.writerow(["tag", "count"])
+        writer.writerows(counts.items())
+        return 0
     _print_json(counts, single_line=args.json)
     return 0
 
@@ -1594,6 +1627,9 @@ def cmd_sessions_rename(args) -> int:
     """Rename a session on every note; mirrors tags rename."""
     if getattr(args, "json", False):
         print("error: --json cannot be used with sessions rename", file=sys.stderr)
+        return 2
+    if getattr(args, "format", "json") != "json":
+        print("error: --format only applies to listing sessions", file=sys.stderr)
         return 2
     old = (args.old_name or "").strip()
     new = (args.new_name or "").strip()
@@ -1627,6 +1663,7 @@ def cmd_tags_rename(args) -> int:
         or getattr(args, "sort", None)
         or getattr(args, "limit", None) is not None
         or getattr(args, "json", False)
+        or getattr(args, "format", "json") != "json"
     ):
         print(
             "error: --session, --sort, --limit, and --json only apply to listing tags; "
@@ -3086,7 +3123,7 @@ def cmd_workspace_list(args) -> int:
         rows.sort(key=lambda row: (row["store"], row["name"]))
     elif args.sort == "current":
         rows.sort(key=lambda row: (not row["current"], row["name"]))
-    if args.json:
+    if args.json or args.format == "json":
         print(json.dumps(rows, ensure_ascii=False))
         return 0
     for row in rows:
@@ -3825,7 +3862,7 @@ def cmd_packs(args) -> int:
     """List, show or validate sector pack manifests (Pack SDK)."""
     registry = packs_mod.builtin_registry()
     if args.packs_command == "list":
-        if args.json:
+        if args.json or args.format == "json":
             _print_json([pack.to_dict() for pack in registry.list()])
         else:
             for pack in registry.list():
@@ -4064,6 +4101,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Session for the note (default: the config file session, else 'default').",
     )
     p.add_argument(
+        "--source",
+        default=None,
+        help="Record where the note came from, e.g. a chat channel or file path; stored as source.",
+    )
+    p.add_argument(
         "--stdin", action="store_true", help="Read the note text from stdin instead of an argument."
     )
     p.add_argument(
@@ -4233,6 +4275,11 @@ def build_parser() -> argparse.ArgumentParser:
         default="all",
         help="Only check notes applying to this app (default: all scopes).",
     )
+    p.add_argument(
+        "--format",
+        choices=("json",),
+        help="Print the JSON result on one line.",
+    )
     p.set_defaults(func=cmd_conflicts)
 
     p = sub.add_parser(
@@ -4255,6 +4302,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Also compare against outdated notes (skipped by default).",
     )
     p.add_argument("--json", action="store_true", help="Print the JSON result on one line.")
+    p.add_argument(
+        "--format",
+        choices=("json",),
+        help="Print the JSON result on one line (same as --json).",
+    )
     p.set_defaults(func=cmd_similar)
 
     p = sub.add_parser(
@@ -4357,6 +4409,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--depth", type=int, help="Hops to walk from the note (default: 1).")
     p.add_argument("--session", help="Limit the graph to one session (default: all sessions).")
+    p.add_argument(
+        "--limit",
+        type=int,
+        metavar="N",
+        help="Include at most the first N notes in the graph after --session filtering "
+        "(default: all notes).",
+    )
     p.add_argument(
         "--format",
         choices=("json", "dot", "mermaid"),
@@ -4466,7 +4525,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="With --smart, maximum representative notes to show (default: 5).",
     )
-    p.add_argument("--tag", default=None, help="With --smart, only rank notes having this tag.")
+    p.add_argument("--tag", default=None, help="Only summarise notes having this tag.")
     p.add_argument(
         "--format",
         choices=("json", "markdown", "csv"),
@@ -4541,6 +4600,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--json", action="store_true", help="Print the session counts on one JSON line.")
     p.add_argument(
+        "--format",
+        choices=("json", "csv"),
+        default="json",
+        help="Print session counts as JSON (default) or CSV with session,count columns.",
+    )
+    p.add_argument(
         "--sort",
         choices=("count", "name"),
         default=None,
@@ -4599,6 +4664,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Order tags by count (highest first) or name.",
     )
     p.add_argument("--json", action="store_true", help="Print the JSON result on one line.")
+    p.add_argument(
+        "--format",
+        choices=("json", "csv"),
+        default="json",
+        help="Print tag counts as JSON (default) or CSV with tag,count columns.",
+    )
     p.add_argument(
         "--limit", type=int, help="Show only the first N tags after sorting (default: all)."
     )
@@ -4947,6 +5018,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Print the workspaces as a single-line JSON array of name, store and current.",
     )
     wp.add_argument(
+        "--format",
+        choices=("json",),
+        help="Print the workspaces as JSON (same as --json).",
+    )
+    wp.add_argument(
         "--sort",
         choices=("name", "store", "current"),
         help="Order by workspace name, store path, or current workspace first.",
@@ -5070,6 +5146,11 @@ def build_parser() -> argparse.ArgumentParser:
     pack_sub = p.add_subparsers(dest="packs_command", required=True)
     pp = pack_sub.add_parser("list", help="List the built-in reference packs.")
     pp.add_argument("--json", action="store_true", help="Print manifests as JSON.")
+    pp.add_argument(
+        "--format",
+        choices=("json",),
+        help="Print manifests as JSON (same as --json).",
+    )
     pp.set_defaults(func=cmd_packs)
     pp = pack_sub.add_parser("show", help="Show one built-in reference pack.")
     pp.add_argument("name", help="Pack name, for example soc.")
