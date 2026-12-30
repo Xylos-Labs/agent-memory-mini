@@ -285,6 +285,7 @@ python -m agent_memory extract "I live in Colombo. We decided to use PostgreSQL.
 # plain notes, no --policy-key needed. similar finds the active notes
 # a candidate fact overlaps, before you save it
 python -m agent_memory similar "User lives in Kandy with family"
+python -m agent_memory similar "User lives in Kandy with family" --format json
 python -m agent_memory remember "User lives in Kandy" --supersedes a1b2c3d4
 python -m agent_memory remember "User lives in Kandy" --dedupe
 # --dedupe returns the existing note instead of saving an exact duplicate

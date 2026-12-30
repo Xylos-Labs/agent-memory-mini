@@ -759,7 +759,7 @@ def cmd_similar(args) -> int:
             ],
             "count": len(found),
         },
-        single_line=args.json,
+        single_line=args.json or args.format == "json",
     )
     return 0
 
@@ -4255,6 +4255,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Also compare against outdated notes (skipped by default).",
     )
     p.add_argument("--json", action="store_true", help="Print the JSON result on one line.")
+    p.add_argument(
+        "--format",
+        choices=("json",),
+        help="Print the JSON result on one line (same as --json).",
+    )
     p.set_defaults(func=cmd_similar)
 
     p = sub.add_parser(
