@@ -218,6 +218,10 @@ printf '%s\n' "login review notes" | python -m agent_memory remember --stdin --t
 python -m agent_memory remember --from-file notes.txt --tags auth --session auth
 python -m agent_memory remember "login rollout" --date 2026-11-25 --tags auth --session auth
 
+# Record where the note came from (stored as the note's source field;
+# a blank --source fails with exit code 2)
+python -m agent_memory remember "fixed login bug" --tags bug --source "slack #auth"
+
 # Expire a short-lived note after a relative span instead of typing a full
 # --valid-until date: --expires takes hours, days or weeks (12h, 7d, 2w)
 # and stores the computed valid_until. It works on plain notes and on

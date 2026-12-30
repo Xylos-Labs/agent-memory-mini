@@ -554,6 +554,10 @@ def cmd_remember(args) -> int:
     elif getattr(args, "suggest_tags_limit", None) is not None:
         print("error: --suggest-tags-limit needs --suggest-tags", file=sys.stderr)
         return 2
+    source = args.source.strip() if getattr(args, "source", None) is not None else None
+    if source == "":
+        print("error: --source must not be empty", file=sys.stderr)
+        return 2
     if not args.no_duplicate_check and not getattr(args, "dedupe", False):
         duplicate = store_mod.find_recent_duplicate(
             store_mod.load_all(store_path, passphrase=passphrase), text
@@ -580,6 +584,7 @@ def cmd_remember(args) -> int:
             passphrase=passphrase,
             dedupe=getattr(args, "dedupe", False),
             supersede_similar=getattr(args, "supersede_similar", False),
+            extra={"source": source} if source is not None else None,
         )
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -4062,6 +4067,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--session",
         default=None,
         help="Session for the note (default: the config file session, else 'default').",
+    )
+    p.add_argument(
+        "--source",
+        default=None,
+        help="Record where the note came from, e.g. a chat channel or file path; stored as source.",
     )
     p.add_argument(
         "--stdin", action="store_true", help="Read the note text from stdin instead of an argument."
