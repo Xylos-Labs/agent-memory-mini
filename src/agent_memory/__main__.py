@@ -1159,6 +1159,9 @@ def cmd_graph(args) -> int:
     if args.session is not None and not args.session.strip():
         print("error: --session must not be empty", file=sys.stderr)
         return 2
+    if args.limit is not None and not _validate_limit(args.limit):
+        print("error: --limit must be a positive integer", file=sys.stderr)
+        return 2
     if args.json and args.format != "json":
         print(f"error: --json cannot be combined with --format {args.format}", file=sys.stderr)
         return 2
@@ -1178,6 +1181,8 @@ def cmd_graph(args) -> int:
     records = store_mod.load_all(_store_path(args), passphrase=_passphrase_for(_store_path(args)))
     if args.session is not None:
         records = [r for r in records if summary_mod.record_session(r) == args.session]
+    if args.limit is not None:
+        records = records[: args.limit]
     try:
         if args.format == "dot":
             print(graph_mod.to_dot(records, args.record_id, depth=depth))
@@ -1333,8 +1338,11 @@ def cmd_summary(args) -> int:
     if args.format == "csv" and (smart or args.json):
         print("error: --format csv cannot be combined with --smart or --json", file=sys.stderr)
         return 2
-    if not smart and (getattr(args, "limit", None) is not None or getattr(args, "tag", None)):
-        print("error: --limit and --tag need --smart", file=sys.stderr)
+    if getattr(args, "tag", None) is not None and not args.tag.strip():
+        print("error: --tag must not be empty", file=sys.stderr)
+        return 2
+    if not smart and getattr(args, "limit", None) is not None:
+        print("error: --limit needs --smart", file=sys.stderr)
         return 2
     if smart and args.top is not None:
         print("error: --top cannot be used with --smart (use --limit)", file=sys.stderr)
@@ -1348,10 +1356,10 @@ def cmd_summary(args) -> int:
         records = [r for r in records if r.get("session") == session]
     if args.session:
         records = [r for r in records if r.get("session") == args.session]
+    if args.tag:
+        tag = args.tag.strip().lower()
+        records = [r for r in records if tag in {t.lower() for t in r.get("tags", [])}]
     if smart:
-        if args.tag:
-            tag = args.tag.strip().lower()
-            records = [r for r in records if tag in {t.lower() for t in r.get("tags", [])}]
         records = summary_mod.recent_records(records, args.days)
         result = summary_mod.smart_summary(
             records, limit=args.limit if args.limit is not None else 5
@@ -3825,7 +3833,7 @@ def cmd_packs(args) -> int:
     """List, show or validate sector pack manifests (Pack SDK)."""
     registry = packs_mod.builtin_registry()
     if args.packs_command == "list":
-        if args.json:
+        if args.json or args.format == "json":
             _print_json([pack.to_dict() for pack in registry.list()])
         else:
             for pack in registry.list():
@@ -4358,6 +4366,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--depth", type=int, help="Hops to walk from the note (default: 1).")
     p.add_argument("--session", help="Limit the graph to one session (default: all sessions).")
     p.add_argument(
+        "--limit",
+        type=int,
+        metavar="N",
+        help="Include at most the first N notes in the graph after --session filtering "
+        "(default: all notes).",
+    )
+    p.add_argument(
         "--format",
         choices=("json", "dot", "mermaid"),
         default="json",
@@ -4466,7 +4481,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="With --smart, maximum representative notes to show (default: 5).",
     )
-    p.add_argument("--tag", default=None, help="With --smart, only rank notes having this tag.")
+    p.add_argument("--tag", default=None, help="Only summarise notes having this tag.")
     p.add_argument(
         "--format",
         choices=("json", "markdown", "csv"),
@@ -5075,6 +5090,11 @@ def build_parser() -> argparse.ArgumentParser:
     pack_sub = p.add_subparsers(dest="packs_command", required=True)
     pp = pack_sub.add_parser("list", help="List the built-in reference packs.")
     pp.add_argument("--json", action="store_true", help="Print manifests as JSON.")
+    pp.add_argument(
+        "--format",
+        choices=("json",),
+        help="Print manifests as JSON (same as --json).",
+    )
     pp.set_defaults(func=cmd_packs)
     pp = pack_sub.add_parser("show", help="Show one built-in reference pack.")
     pp.add_argument("name", help="Pack name, for example soc.")
