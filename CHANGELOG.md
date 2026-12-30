@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `workspace list --format json` prints the workspace names, stores and current marker as JSON, the same as `--json`.
 - Try the Python API with an isolated store in `examples/quickstart.py` (#413).
 - `graph --format mermaid` exports all notes or a selected note's
   neighbours as a Mermaid flowchart, including isolated note IDs and

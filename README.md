@@ -983,6 +983,8 @@ agent-memory workspace list
 #   default (.agent-memory/memory.jsonl)
 # * myproject (/home/user/projects/myproject/.agent-memory/memory.jsonl)
 agent-memory workspace list --json
+# Same JSON with --format json
+agent-memory workspace list --format json
 
 # Show the current workspace first, then sort the rest by name
 agent-memory workspace list --sort current
