@@ -247,6 +247,14 @@ def test_cli_packs_list_show_validate(tmp_path, capsys):
     listed = json.loads(capsys.readouterr().out)
     assert [item["name"] for item in listed] == ["coding", "soc", "university"]
 
+    assert main(["packs", "list", "--format", "json"]) == 0
+    assert json.loads(capsys.readouterr().out) == listed
+
+    with pytest.raises(SystemExit) as exc:
+        main(["packs", "list", "--format", "xml"])
+    assert exc.value.code == 2
+    assert "invalid choice" in capsys.readouterr().err
+
     assert main(["packs", "show", "soc"]) == 0
     shown = capsys.readouterr().out
     assert "incident" in shown and "Hard limits" in shown
