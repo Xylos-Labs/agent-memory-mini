@@ -1159,6 +1159,9 @@ def cmd_graph(args) -> int:
     if args.session is not None and not args.session.strip():
         print("error: --session must not be empty", file=sys.stderr)
         return 2
+    if args.limit is not None and not _validate_limit(args.limit):
+        print("error: --limit must be a positive integer", file=sys.stderr)
+        return 2
     if args.json and args.format != "json":
         print(f"error: --json cannot be combined with --format {args.format}", file=sys.stderr)
         return 2
@@ -1178,6 +1181,8 @@ def cmd_graph(args) -> int:
     records = store_mod.load_all(_store_path(args), passphrase=_passphrase_for(_store_path(args)))
     if args.session is not None:
         records = [r for r in records if summary_mod.record_session(r) == args.session]
+    if args.limit is not None:
+        records = records[: args.limit]
     try:
         if args.format == "dot":
             print(graph_mod.to_dot(records, args.record_id, depth=depth))
@@ -4357,6 +4362,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--depth", type=int, help="Hops to walk from the note (default: 1).")
     p.add_argument("--session", help="Limit the graph to one session (default: all sessions).")
+    p.add_argument(
+        "--limit",
+        type=int,
+        metavar="N",
+        help="Include at most the first N notes in the graph after --session filtering "
+        "(default: all notes).",
+    )
     p.add_argument(
         "--format",
         choices=("json", "dot", "mermaid"),
