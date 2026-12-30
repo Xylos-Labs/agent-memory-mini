@@ -172,6 +172,15 @@ def test_cli_supersedes_recall_and_similar(tmp_path):
     assert out["count"] == 1
     assert out["similar"][0]["id"] == json.loads(second.stdout)["id"]
 
+    formatted = _run(tmp_path, "similar", "User lives in Galle with family", "--format", "json")
+    assert formatted.returncode == 0, formatted.stderr
+    assert formatted.stdout.count(chr(10)) == 1
+    assert json.loads(formatted.stdout) == out
+
+    bad = _run(tmp_path, "similar", "User lives in Galle with family", "--format", "xml")
+    assert bad.returncode == 2
+    assert "invalid choice" in bad.stderr
+
     unknown = _run(tmp_path, "remember", "x", "--supersedes", "deadbeef")
     assert unknown.returncode == 2
 
