@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-31
+
 ### Added
 
 - Student quickstart guide in `docs/STUDENT-QUICKSTART.md`, linked from the
@@ -77,6 +79,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Nushell completion: `agent-memory completion nushell` generates an
   importable module with native completion declarations for commands,
   aliases, nested commands, flags, choices and paths.
+- `count --after DATE` and `count --before DATE` count only notes in an
+  inclusive UTC date range (#405).
+- `export --format xml` exports selected notes as an XML document (#397).
+- `forget --untagged` previews notes with no tags and deletes them only
+  with `--yes` (#409).
 
 ## [0.15.0] - 2026-12-26
 
