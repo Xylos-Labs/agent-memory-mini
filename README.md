@@ -647,6 +647,7 @@ agent-memory remember "mobile login allows 3" --link a1b2c3d4
 agent-memory graph a1b2c3d4            # neighbours, with depth and weight
 agent-memory graph a1b2c3d4 --depth 2  # walk two hops
 agent-memory graph a1b2c3d4 --session work  # neighbours within work
+agent-memory graph --format json > memory.json
 agent-memory graph --session work --format dot > work.dot
 agent-memory graph --limit 50 --format dot > first50.dot  # only the first 50 notes
 agent-memory graph --format dot > memory.dot  # export the whole graph
@@ -655,7 +656,14 @@ agent-memory graph --format mermaid > memory.mmd  # export for Mermaid
 agent-memory recall "rate limit" --graph
 ```
 
-`graph` still prints JSON for a note by default. Use `--format dot` to
+`graph` still prints JSON for a note by default. With no note ID, pass
+`--format json` explicitly to export the full graph. The `nodes` array contains
+sorted note IDs, including isolated notes. Each undirected edge appears once
+in `edges` with `source`, `target`, `weight` and a list of reasons in `via`.
+This export omits note text. Review IDs and tag names before sharing.
+Add `--json` for single-line output. A bare `graph` still requires a note ID.
+
+Use `--format dot` to
 render the graph with Graphviz, for example `dot -Tsvg memory.dot -o memory.svg`.
 Use `--format mermaid` to export the same graph as a Mermaid flowchart; paste
 the output into a Mermaid-compatible viewer. Both formats show note IDs,

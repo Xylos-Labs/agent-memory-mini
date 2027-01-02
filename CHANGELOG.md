@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `graph --format json` without a note ID exports sorted node IDs and weighted edges (#494).
 - `similar --session NAME` and `Memory.similar(..., session=...)` restrict matches to one session before applying the result limit (#402).
 
 ### Fixed

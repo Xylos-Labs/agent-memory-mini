@@ -1169,12 +1169,12 @@ def cmd_graph(args) -> int:
     if args.limit is not None and not _validate_limit(args.limit):
         print("error: --limit must be a positive integer", file=sys.stderr)
         return 2
-    if args.json and args.format != "json":
+    if args.json and args.format in ("dot", "mermaid"):
         print(f"error: --json cannot be combined with --format {args.format}", file=sys.stderr)
         return 2
-    if args.record_id is None and args.format not in ("dot", "mermaid"):
+    if args.record_id is None and args.format is None:
         print(
-            "error: record_id is required unless using --format dot or mermaid",
+            "error: record_id is required unless using --format json, dot or mermaid",
             file=sys.stderr,
         )
         return 2
@@ -1196,6 +1196,9 @@ def cmd_graph(args) -> int:
             return 0
         if args.format == "mermaid":
             print(graph_mod.to_mermaid(records, args.record_id, depth=depth))
+            return 0
+        if args.record_id is None:
+            _print_json(graph_mod.graph_data(records), single_line=args.json)
             return 0
         found = graph_mod.neighbours(records, args.record_id, depth=depth)
     except ValueError as exc:
@@ -4405,12 +4408,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_recall)
 
     p = sub.add_parser(
-        "graph", help="Show neighbours of one note or export the graph as DOT or Mermaid."
+        "graph", help="Show neighbours of one note or export the graph as JSON, DOT or Mermaid."
     )
     p.add_argument(
         "record_id",
         nargs="?",
-        help="Note id or unique prefix. Omit for the full DOT or Mermaid graph.",
+        help="Note id or unique prefix. Omit with --format to export the full graph.",
     )
     p.add_argument("--depth", type=int, help="Hops to walk from the note (default: 1).")
     p.add_argument("--session", help="Limit the graph to one session (default: all sessions).")
@@ -4424,8 +4427,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--format",
         choices=("json", "dot", "mermaid"),
-        default="json",
-        help="JSON (default), Graphviz DOT, or Mermaid.",
+        help="Use json without a note for nodes and edges, or export dot or mermaid.",
     )
     p.add_argument("--json", action="store_true", help="Print the JSON result on one line.")
     p.set_defaults(func=cmd_graph)

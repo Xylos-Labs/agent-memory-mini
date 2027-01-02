@@ -356,3 +356,55 @@ def test_cli_graph_limit_caps_records_and_validates(tmp_path, capsys):
         code, out, err = _run(capsys, *args, "--format", "dot", "--limit", bad)
         assert (code, out) == (2, "")
         assert "--limit must be a positive integer" in err
+
+
+def test_graph_json_export_has_sorted_ids_and_unique_edges(tmp_path, capsys):
+    path = tmp_path / "memory.jsonl"
+    records = [
+        _rec("bbbb", "hidden text", links=["aaaa"], tags=["ops"]),
+        _rec("aaaa", "hidden text", links=["bbbb"]),
+        _rec("cccc", "hidden text", tags=["ops"]),
+        _rec("dddd", "hidden text", links=["missing"]),
+    ]
+    path.write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
+    args = ("--store", str(path), "graph", "--format", "json")
+    code, out, err = _run(capsys, *args)
+    assert (code, err) == (0, "")
+    assert "hidden text" not in out
+    assert json.loads(out) == {
+        "nodes": ["aaaa", "bbbb", "cccc", "dddd"],
+        "edges": [
+            {"source": "aaaa", "target": "bbbb", "weight": 1.0, "via": ["link"]},
+            {"source": "bbbb", "target": "cccc", "weight": 0.5, "via": ["tag:ops"]},
+        ],
+    }
+
+
+def test_graph_json_filters_before_limit_and_keeps_note_response(tmp_path, capsys):
+    path = tmp_path / "memory.jsonl"
+    records = [
+        dict(_rec("aaaa", "other"), session="other"),
+        _rec("bbbb", "first", links=["aaaa", "cccc"]),
+        _rec("cccc", "second"),
+    ]
+    path.write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
+    args = ("--store", str(path), "graph")
+    code, out, err = _run(
+        capsys, *args, "--format", "json", "--json", "--session", "default", "--limit", "1"
+    )
+    assert (code, err, len(out.splitlines())) == (0, "", 1)
+    assert json.loads(out) == {"nodes": ["bbbb"], "edges": []}
+    default = _run(capsys, *args, "bb")
+    assert default[0] == 0 and "neighbours" in json.loads(default[1])
+    assert _run(capsys, *args, "bb", "--format", "json") == default
+
+
+def test_graph_json_empty_and_missing_root(tmp_path, capsys):
+    args = ("--store", _store(tmp_path), "graph")
+    code, out, err = _run(capsys, *args, "--format", "json")
+    assert (code, err) == (0, "")
+    assert json.loads(out) == {"nodes": [], "edges": []}
+    for options in (["--json"], ["--format", "json", "--depth", "2"]):
+        code, out, err = _run(capsys, *args, *options)
+        assert (code, out) == (2, "")
+        assert "record_id" in err
