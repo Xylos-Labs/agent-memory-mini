@@ -6,10 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `graph --format json` without a note ID exports sorted node IDs and weighted edges (#494).
+- `similar --session NAME` and `Memory.similar(..., session=...)` restrict matches to one session before applying the result limit (#402).
+
 ### Changed
 
 - `forget --help` now says `--dry-run` works with every target and takes priority over
   `--yes`, and the error for giving several targets lists `--tag` as well (#506).
+  
+### Fixed
+
+- `count --tag` rejects empty and whitespace-only values with exit code 2 (#492).
 
 ## [0.16.0] - 2026-12-31
 

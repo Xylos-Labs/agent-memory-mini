@@ -294,6 +294,10 @@ python -m agent_memory extract "I live in Colombo. We decided to use PostgreSQL.
 # a candidate fact overlaps, before you save it
 python -m agent_memory similar "User lives in Kandy with family"
 python -m agent_memory similar "User lives in Kandy with family" --format json
+# similar checks all sessions by default.
+# --session filters matches before --limit. A replacement in another
+# session still hides the old note unless you pass --include-superseded.
+python -m agent_memory similar "User lives in Kandy with family" --session work --limit 3
 python -m agent_memory remember "User lives in Kandy" --supersedes a1b2c3d4
 python -m agent_memory remember "User lives in Kandy" --dedupe
 # --dedupe returns the existing note instead of saving an exact duplicate
@@ -333,6 +337,7 @@ python -m agent_memory sessions prune --older-than 30d --yes
 python -m agent_memory sessions prune --empty --dry-run
 
 # Count notes, or filter by session, tag (case-insensitive), and/or recent days
+# When supplied, --tag must contain a non-whitespace character
 python -m agent_memory count
 python -m agent_memory count --session auth-refactor
 python -m agent_memory count --tag bug
@@ -644,6 +649,7 @@ agent-memory remember "mobile login allows 3" --link a1b2c3d4
 agent-memory graph a1b2c3d4            # neighbours, with depth and weight
 agent-memory graph a1b2c3d4 --depth 2  # walk two hops
 agent-memory graph a1b2c3d4 --session work  # neighbours within work
+agent-memory graph --format json > memory.json
 agent-memory graph --session work --format dot > work.dot
 agent-memory graph --limit 50 --format dot > first50.dot  # only the first 50 notes
 agent-memory graph --format dot > memory.dot  # export the whole graph
@@ -652,7 +658,14 @@ agent-memory graph --format mermaid > memory.mmd  # export for Mermaid
 agent-memory recall "rate limit" --graph
 ```
 
-`graph` still prints JSON for a note by default. Use `--format dot` to
+`graph` still prints JSON for a note by default. With no note ID, pass
+`--format json` explicitly to export the full graph. The `nodes` array contains
+sorted note IDs, including isolated notes. Each undirected edge appears once
+in `edges` with `source`, `target`, `weight` and a list of reasons in `via`.
+This export omits note text. Review IDs and tag names before sharing.
+Add `--json` for single-line output. A bare `graph` still requires a note ID.
+
+Use `--format dot` to
 render the graph with Graphviz, for example `dot -Tsvg memory.dot -o memory.svg`.
 Use `--format mermaid` to export the same graph as a Mermaid flowchart; paste
 the output into a Mermaid-compatible viewer. Both formats show note IDs,
@@ -698,7 +711,7 @@ print(hits[0]["text"])
 `Memory(store=path, session="default")` takes an explicit store path or
 falls back to the CLI rules (`AGENT_MEMORY_STORE`, current workspace,
 config file, then `.agent-memory/memory.jsonl`). Methods: `remember`
-(with tags, session and the decision fields), `recall`, `search`,
+(with tags, session and the decision fields), `recall`, `search`, `similar`,
 `list`, `count`, `graph` and `resolve` for point-in-time decisions. Notes
 written through the API are visible to the CLI and the MCP server, and
 the other way round. No extra dependencies.
@@ -1052,6 +1065,9 @@ Set the default store and session once, instead of repeating `--store` and `--se
 A global config file, `~/.config/agent-memory/config.json`, works the same way when there is no project-local one; the project-local file wins per key when both exist, so a local `session` can sit on top of a global `store`. Point at a different config file with `AGENT_MEMORY_CONFIG`. Either key may be left out, and a missing config file means the defaults are unchanged.
 
 Precedence for the store: `--store PATH` first, then `AGENT_MEMORY_STORE`, then the current workspace, then the config file, then the default path (`.agent-memory/memory.jsonl`). For the session, `--session` beats the config file, which beats the built-in default (`default` for `remember`, no filter for the commands that filter by session). A config file that is not valid JSON, or whose `store` or `session` is not a non-empty string, fails with a clear error and exit code 2.
+
+`similar` always checks all sessions unless you pass `--session NAME`
+explicitly. The equivalent Python call is `memory.similar(text, session="work")`.
 
 Inspect the effective settings and update the config file from the CLI:
 

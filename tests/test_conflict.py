@@ -133,6 +133,48 @@ def test_similar_notes_conflict_detection(tmp_path):
     assert old["id"] not in [item["note"]["id"] for item in found]
 
 
+def test_similar_session_respects_cross_session_supersession(tmp_path):
+    memory = Memory(tmp_path / "memory.jsonl")
+    old = memory.remember("Deploy on Friday", session="work")
+    memory.remember("Deploy on Monday", session="ops", supersedes=old["id"])
+
+    assert memory.similar("Deploy on Friday", session="work") == []
+    hits = memory.similar("Deploy on Friday", session="work", include_superseded=True)
+    assert [item["note"]["id"] for item in hits] == [old["id"]]
+
+
+def test_cli_similar_session_filters_before_limit(tmp_path, monkeypatch):
+    memory = Memory(tmp_path / "memory.jsonl")
+    work = memory.remember("Deploy staging Friday", session="work")
+    other = memory.remember("Deploy staging", session="other")
+    config = tmp_path / "config.json"
+    config.write_text('{"session": "work"}', encoding="utf-8")
+    monkeypatch.setenv("AGENT_MEMORY_CONFIG", str(config))
+
+    args = ("similar", "Deploy staging", "--limit", "1", "--json")
+    # Without an explicit filter, similar still compares across all sessions.
+    default = _run(tmp_path, *args)
+    assert default.returncode == 0, default.stderr
+    assert json.loads(default.stdout)["similar"][0]["id"] == other["id"]
+
+    filtered = _run(tmp_path, *args, "--session", "work")
+    assert filtered.returncode == 0, filtered.stderr
+    out = json.loads(filtered.stdout)
+    assert out["count"] == 1
+    assert [item["id"] for item in out["similar"]] == [work["id"]]
+
+    missing = _run(tmp_path, *args, "--session", "unknown")
+    assert missing.returncode == 0, missing.stderr
+    assert json.loads(missing.stdout)["similar"] == []
+
+
+@pytest.mark.parametrize("session", ["", "   "])
+def test_cli_similar_rejects_blank_session(tmp_path, session):
+    result = _run(tmp_path, "similar", "Deploy staging", "--session", session)
+    assert result.returncode == 2
+    assert "session must be a non-empty string" in result.stderr
+
+
 def test_conflict_helpers():
     records = [
         {"id": "aaaa0001", "text": "old fact", "tags": []},
