@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- `forget --help` now says `--dry-run` works with every target and takes priority over
+  `--yes`, and the error for giving several targets lists `--tag` as well (#506).
+
 ## [0.16.0] - 2026-12-31
 
 ### Added
