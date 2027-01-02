@@ -10,6 +10,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - `similar --session NAME` and `Memory.similar(..., session=...)` restrict matches to one session before applying the result limit (#402).
 
+### Fixed
+
+- `count --tag` rejects empty and whitespace-only values with exit code 2 (#492).
+
 ## [0.16.0] - 2026-12-31
 
 ### Added

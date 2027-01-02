@@ -1395,6 +1395,9 @@ def cmd_count(args) -> int:
     if args.days is not None and args.days < 1:
         print("error: --days must be a positive integer", file=sys.stderr)
         return 2
+    if args.tag is not None and not args.tag.strip():
+        print("error: --tag must not be empty", file=sys.stderr)
+        return 2
     after = before = None
     if args.after is not None:
         after = _parse_date(args.after, "--after")
@@ -4551,7 +4554,9 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Only use notes in this session (default: the config file session).",
     )
-    p.add_argument("--tag", default=None, help="Only count notes having this tag.")
+    p.add_argument(
+        "--tag", default=None, help="Only count notes with this non-empty tag (case-insensitive)."
+    )
     p.add_argument("--days", type=int, help="Only count notes from the last N days.")
     p.add_argument("--after", help="Count notes on or after this UTC date (YYYY-MM-DD).")
     p.add_argument("--before", help="Count notes on or before this UTC date (YYYY-MM-DD).")

@@ -337,6 +337,7 @@ python -m agent_memory sessions prune --older-than 30d --yes
 python -m agent_memory sessions prune --empty --dry-run
 
 # Count notes, or filter by session, tag (case-insensitive), and/or recent days
+# When supplied, --tag must contain a non-whitespace character
 python -m agent_memory count
 python -m agent_memory count --session auth-refactor
 python -m agent_memory count --tag bug

@@ -3851,6 +3851,21 @@ def test_cli_count_tag_filter(tmp_path):
     assert json.loads(result.stdout) == {"count": 2}
 
 
+@pytest.mark.parametrize("tag", ["", "   "])
+def test_cli_count_rejects_blank_tag(tmp_path, tag):
+    added = _run(tmp_path, "remember", "fixed login bug", "--tags", "bug")
+    assert added.returncode == 0, added.stderr
+    store = tmp_path / "memory.jsonl"
+    original = store.read_bytes()
+
+    result = _run(tmp_path, "count", f"--tag={tag}")
+
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert "--tag must not be empty" in result.stderr
+    assert store.read_bytes() == original
+
+
 def test_cli_count_session_and_tag_filters(tmp_path):
     _run(tmp_path, "remember", "fixed login bug", "--tags", "bug,auth", "--session", "work")
     _run(tmp_path, "remember", "login page copy", "--tags", "copy", "--session", "work")
