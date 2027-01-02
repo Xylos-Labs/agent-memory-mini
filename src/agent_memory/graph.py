@@ -143,6 +143,24 @@ def neighbours(records: list, note_id: str, depth: int = 1) -> list:
     return out
 
 
+def graph_data(records: list) -> dict:
+    """Return the full graph as stable JSON-ready data without note text."""
+    graph = build_graph(records)
+    nodes = sorted(graph)
+    edges = [
+        {
+            "source": src,
+            "target": dst,
+            "weight": round(graph[src][dst]["weight"], 4),
+            "via": sorted(graph[src][dst]["via"]),
+        }
+        for src in nodes
+        for dst in sorted(graph[src])
+        if src < dst
+    ]
+    return {"nodes": nodes, "edges": edges}
+
+
 def to_dot(records: list, note_id: str | None = None, depth: int = 1) -> str:
     """Export all notes or the subgraph within ``depth`` hops as undirected Graphviz DOT."""
     graph, nodes = _export_graph(records, note_id, depth)
