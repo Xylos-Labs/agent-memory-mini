@@ -5262,6 +5262,57 @@ def test_forget_json_previews_and_deletes_bulk_matches(tmp_path, target):
     assert [note["text"] for note in json.loads(listed.stdout)] == ["keep me"]
 
 
+@pytest.mark.parametrize(
+    "target", [("--session", "old"), ("--tag", "old"), ("--before", "2026-01-02")]
+)
+def test_forget_dry_run_overrides_yes(tmp_path, target):
+    assert (
+        _run(
+            tmp_path,
+            "remember",
+            "keep me",
+            "--session",
+            "old",
+            "--tags",
+            "old",
+            "--date",
+            "2026-01-01",
+        ).returncode
+        == 0
+    )
+    path = tmp_path / "memory.jsonl"
+    before = path.read_bytes()
+
+    result = _run(tmp_path, "forget", *target, "--yes", "--dry-run")
+    assert result.returncode == 0, result.stderr
+    assert "Would delete 1 note" in result.stdout
+    assert path.read_bytes() == before
+
+    as_json = _run(tmp_path, "forget", *target, "--yes", "--dry-run", "--format", "json")
+    assert json.loads(as_json.stdout) == {"matched": 1, "deleted": 0, "dry_run": True}
+    assert path.read_bytes() == before
+
+
+def test_forget_dry_run_invalid_input_changes_nothing(tmp_path):
+    assert _run(tmp_path, "remember", "keep me").returncode == 0
+    path = tmp_path / "memory.jsonl"
+    before = path.read_bytes()
+
+    no_target = _run(tmp_path, "forget", "--dry-run")
+    assert no_target.returncode == 2
+    assert "forget requires a record_id" in no_target.stderr
+
+    bad_date = _run(tmp_path, "forget", "--before", "banana", "--dry-run")
+    assert bad_date.returncode == 2
+    assert "--before must be a YYYY-MM-DD date" in bad_date.stderr
+
+    two_targets = _run(tmp_path, "forget", "--session", "old", "--tag", "old", "--dry-run")
+    assert two_targets.returncode == 2
+    assert "one target at a time" in two_targets.stderr
+    assert "--tag" in two_targets.stderr
+    assert path.read_bytes() == before
+
+
 def test_forget_json_by_id_and_invalid_format(tmp_path):
     saved = _run(tmp_path, "remember", "delete me")
     assert saved.returncode == 0, saved.stderr

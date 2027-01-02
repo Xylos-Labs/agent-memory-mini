@@ -2349,7 +2349,7 @@ def cmd_forget(args) -> int:
     targets = [bool(args.record_id), bool(args.before), bool(args.session), bool(args.tag)]
     if sum(targets) > 1:
         print(
-            "error: forget takes one target at a time: record_id, --before or --session",
+            "error: forget takes one target at a time: record_id, --before, --session or --tag",
             file=sys.stderr,
         )
         return 2
@@ -4800,7 +4800,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--dry-run",
         action="store_true",
-        help="Print the record that would be deleted, without deleting it.",
+        help="Show what would be deleted without deleting anything. "
+        "Works with every target and takes priority over --yes.",
     )
     p.add_argument("--before", default=None, help="Delete notes dated on or before YYYY-MM-DD.")
     p.add_argument(

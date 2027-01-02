@@ -514,6 +514,8 @@ python -m agent_memory stats --format markdown
 
 # Preview a date-based deletion without changing the store
 python -m agent_memory forget --before 2026-11-30 --dry-run
+# --dry-run works with every forget target and wins over --yes
+python -m agent_memory forget --tag old --yes --dry-run
 
 # Preview deleting every note carrying a tag without changing the store
 python -m agent_memory forget --tag old
